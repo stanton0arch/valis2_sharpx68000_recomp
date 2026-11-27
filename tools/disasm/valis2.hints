@@ -1,0 +1,56 @@
+# Analysis hints for valis2_disasm.
+#
+# Hints fix what static analysis cannot find on its own, or give names to
+# addresses, one per line:
+#
+#   MODULE entry ADDRESS          code reached in a way the analysis cannot see
+#   MODULE noreturn ADDRESS       a routine that never returns to its caller
+#   MODULE data START END         bytes that must not be decoded as code
+#   MODULE name ADDRESS LABEL     a label replacing the generated one (sub_,
+#                                 loc_, dat_...) in the listings, the symbol
+#                                 table and the sources
+#
+# MODULE is VBOOT, GLANG, SND_XDRV, VAL1, ACT3, ACT4, ACT5, MMODE or ENDING.
+# Addresses are hexadecimal, in the analysis address space (the addresses of
+# the listings), with or without a leading '$'. A label is an assembler
+# identifier, unique in its module. '#' starts a comment.
+#
+# The analysis needs no entry, noreturn or data hint so far: every program is
+# covered from its entry point.
+
+# ---- Entry points
+
+VBOOT    name 800000 start
+GLANG    name 040000 start
+SND_XDRV name 900000 start
+VAL1     name 080000 start
+ACT3     name 008000 start
+ACT4     name 008000 start
+ACT5     name 008000 start
+MMODE    name 008000 start
+ENDING   name 008000 start
+
+# ---- Script engine (GLANG, copied into VAL1)
+
+GLANG    name 04207A glang_commands       # 54 command routines, then the keyword table
+VAL1     name 08B48A glang_commands
+
+# ---- Overlays
+
+VAL1     name 08F02A load_overlay         # d0: 0 MMODE, 1 ACT3, 2 ACT4, 3 ACT5, 4 ENDING
+VAL1     name 09C6C8 overlay_files        # pointers to the 13-byte entries: flag, byte, 8.3 name
+
+# ---- Interrupt handlers, as installed by the programs
+
+VBOOT    name 800104 nmi_handler
+GLANG    name 049976 opm_timer_handler    # IOCS _OPMINTST
+GLANG    name 04A288 adpcm_end_handler    # vector $6A, DMAC channel 3
+GLANG    name 04A268 adpcm_error_handler  # vector $6B
+SND_XDRV name 9008D2 opm_timer_handler
+SND_XDRV name 901186 timer_d_handler      # IOCS _TIMERDST
+SND_XDRV name 90151E adpcm_end_handler
+SND_XDRV name 90154A adpcm_error_handler
+ENDING   name 010648 opm_timer_handler    # ENDING carries its own copy of the sound driver
+ENDING   name 010EFC timer_d_handler
+ENDING   name 011294 adpcm_end_handler
+ENDING   name 0112C0 adpcm_error_handler

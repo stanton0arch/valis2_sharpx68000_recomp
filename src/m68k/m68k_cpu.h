@@ -1,0 +1,179 @@
+/*
+ * Motorola 68000 interpreter.
+ *
+ * Instructions are decoded by v2_m68k_decode() and kept in a direct-mapped
+ * cache. Each cache entry stores the bytes it was decoded from and is only
+ * reused while memory still holds the same bytes, so code that is loaded,
+ * unpacked or patched at run time (overlays, self-modifying routines) never
+ * runs from a stale decoding.
+ *
+ * The host provides the bus: byte and word accesses (long accesses are made of
+ * two word accesses, high word first, as on the 68000), instruction fetches,
+ * interrupt acknowledge and the RESET line. Addresses passed to the bus are
+ * masked to 24 bits.
+ *
+ * Exceptions follow the 68000 rules: stack frame of PC and SR (plus the access
+ * information for bus and address errors), supervisor mode, vector table at
+ * address 0. Interrupts are taken between instructions when the requested
+ * level is above the mask in SR (level 7 is edge-triggered).
+ *
+ * Cycle counts are approximate: four cycles per instruction word fetched and
+ * per word read or written, plus a per-instruction estimate for internal
+ * operations (multiplications, divisions, shifts, branches, exceptions).
+ *
+ * The host can also:
+ *  - reserve an address range whose execution calls a hook instead of
+ *    decoding memory (high-level emulation of system services);
+ *  - watch a few addresses and be called before they execute;
+ *  - get a bitmap of every executed instruction address.
+ */
+#ifndef V2_M68K_M68K_CPU_H
+#define V2_M68K_M68K_CPU_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "m68k/m68k.h"
+
+enum {
+    V2_SR_C = 0x0001,
+    V2_SR_V = 0x0002,
+    V2_SR_Z = 0x0004,
+    V2_SR_N = 0x0008,
+    V2_SR_X = 0x0010,
+    V2_SR_IPL = 0x0700,
+    V2_SR_S = 0x2000,
+    V2_SR_T = 0x8000,
+    V2_SR_MASK = 0xA71F
+};
+
+/* Exception vector numbers. */
+enum {
+    V2_VEC_BUS_ERROR = 2,
+    V2_VEC_ADDRESS_ERROR = 3,
+    V2_VEC_ILLEGAL = 4,
+    V2_VEC_ZERO_DIVIDE = 5,
+    V2_VEC_CHK = 6,
+    V2_VEC_TRAPV = 7,
+    V2_VEC_PRIVILEGE = 8,
+    V2_VEC_TRACE = 9,
+    V2_VEC_LINE_A = 10,
+    V2_VEC_LINE_F = 11,
+    V2_VEC_SPURIOUS = 24,
+    V2_VEC_AUTOVECTOR = 24, /* + level */
+    V2_VEC_TRAP = 32        /* + trap number */
+};
+
+/* Returned by the interrupt acknowledge callback to request the autovector. */
+enum { V2_M68K_AUTOVECTOR = -1, V2_M68K_WATCH_MAX = 4, V2_M68K_HISTORY = 64 };
+
+typedef struct v2_m68k_bus {
+    void *context;
+    uint8_t (*read8)(void *context, uint32_t address);
+    uint16_t (*read16)(void *context, uint32_t address); /* address is even */
+    void (*write8)(void *context, uint32_t address, uint8_t value);
+    void (*write16)(void *context, uint32_t address, uint16_t value);
+    /* Copies up to capacity instruction bytes at address; returns how many are readable. */
+    size_t (*fetch)(void *context, uint32_t address, uint8_t *out, size_t capacity);
+    /* Vector number for an interrupt of this level, or V2_M68K_AUTOVECTOR. Optional. */
+    int (*acknowledge)(void *context, unsigned level);
+    /* RESET instruction. Optional. */
+    void (*reset)(void *context);
+} v2_m68k_bus;
+
+typedef struct v2_m68k_cpu v2_m68k_cpu;
+
+/*
+ * Called instead of executing an instruction in the hook range. The hook must
+ * move the PC (or halt or stop the CPU); returning false halts the CPU.
+ */
+typedef bool (*v2_m68k_hook)(void *context, v2_m68k_cpu *cpu, uint32_t pc);
+/* Called before the instruction at a watched address executes. */
+typedef void (*v2_m68k_watcher)(void *context, v2_m68k_cpu *cpu, uint32_t pc);
+/* Called when an exception is taken (after the stack frame is built). Optional. */
+typedef void (*v2_m68k_exception_observer)(void *context, v2_m68k_cpu *cpu, unsigned vector,
+                                           uint32_t stacked_pc);
+
+struct v2_m68k_cpu {
+    uint32_t d[8];
+    uint32_t a[8]; /* a[7] is the stack pointer of the current mode */
+    uint32_t pc;
+    uint16_t sr;
+    uint32_t usp; /* user stack pointer while in supervisor mode */
+    uint32_t ssp; /* supervisor stack pointer while in user mode */
+
+    bool stopped;       /* STOP: waiting for an interrupt */
+    bool halted;        /* double fault or hook failure; only a reset leaves this state */
+    bool yield;         /* set by the host (from a callback) to leave v2_m68k_run() early */
+    unsigned irq_level; /* interrupt level requested by the devices, 0-7 */
+
+    uint64_t cycles;       /* total cycles */
+    uint64_t instructions; /* total instructions executed */
+    uint32_t last_pc;      /* address of the last instruction started */
+    /* Addresses of the last instructions, the newest at (instructions - 1) % V2_M68K_HISTORY. */
+    uint32_t history[V2_M68K_HISTORY];
+
+    v2_m68k_bus bus;
+
+    uint32_t hook_start, hook_end; /* [start, end): v2_m68k_hook instead of execution */
+    v2_m68k_hook hook;
+    void *hook_context;
+
+    uint32_t watch[V2_M68K_WATCH_MAX];
+    unsigned watch_count;
+    v2_m68k_watcher watcher;
+    void *watch_context;
+
+    v2_m68k_exception_observer on_exception;
+    void *exception_context;
+
+    /* Optional: one bit per even address, set when an instruction starts there (1 MiB). */
+    uint8_t *exec_map;
+
+    struct v2_m68k_internal *internal;
+};
+
+enum { V2_M68K_EXEC_MAP_SIZE = (1u << 24) / 16 };
+
+/* Allocates the decoding cache. Returns false when out of memory. */
+bool v2_m68k_init(v2_m68k_cpu *cpu, const v2_m68k_bus *bus);
+void v2_m68k_free(v2_m68k_cpu *cpu);
+
+/* Reset exception: supervisor mode, IPL 7, SSP and PC read from addresses 0 and 4. */
+void v2_m68k_reset(v2_m68k_cpu *cpu);
+
+/* Runs for about this many cycles (less if halted, stopped or asked to yield). Returns the cycles
+ * run. */
+uint64_t v2_m68k_run(v2_m68k_cpu *cpu, uint64_t cycles);
+
+/* Writes SR, switching the stack pointers when the S bit changes. */
+void v2_m68k_set_sr(v2_m68k_cpu *cpu, uint16_t sr);
+/* The user and supervisor stack pointers whatever the current mode. */
+uint32_t v2_m68k_get_usp(const v2_m68k_cpu *cpu);
+uint32_t v2_m68k_get_ssp(const v2_m68k_cpu *cpu);
+void v2_m68k_set_usp(v2_m68k_cpu *cpu, uint32_t value);
+void v2_m68k_set_ssp(v2_m68k_cpu *cpu, uint32_t value);
+
+/* Takes an exception as the CPU would (frame on the supervisor stack, vector fetch). */
+void v2_m68k_exception(v2_m68k_cpu *cpu, unsigned vector, uint32_t stacked_pc);
+
+/* Stack and memory helpers for hooks; they use the bus like the CPU does. */
+void v2_m68k_push16(v2_m68k_cpu *cpu, uint16_t value);
+void v2_m68k_push32(v2_m68k_cpu *cpu, uint32_t value);
+uint16_t v2_m68k_pop16(v2_m68k_cpu *cpu);
+uint32_t v2_m68k_pop32(v2_m68k_cpu *cpu);
+uint8_t v2_m68k_read8(v2_m68k_cpu *cpu, uint32_t address);
+uint16_t v2_m68k_read16(v2_m68k_cpu *cpu, uint32_t address);
+uint32_t v2_m68k_read32(v2_m68k_cpu *cpu, uint32_t address);
+void v2_m68k_write8(v2_m68k_cpu *cpu, uint32_t address, uint8_t value);
+void v2_m68k_write16(v2_m68k_cpu *cpu, uint32_t address, uint16_t value);
+void v2_m68k_write32(v2_m68k_cpu *cpu, uint32_t address, uint32_t value);
+
+/* Returns from an exception handler: pops SR then PC (RTE). */
+void v2_m68k_return_from_exception(v2_m68k_cpu *cpu);
+
+/* Number of decoding cache hits and misses since init (statistics). */
+void v2_m68k_cache_stats(const v2_m68k_cpu *cpu, uint64_t *hits, uint64_t *misses);
+
+#endif

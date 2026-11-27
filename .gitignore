@@ -1,0 +1,37 @@
+# Build output
+/build/
+/out/
+
+# Game data is never versioned: disk images and anything extracted from them
+/rom/
+/extracted/
+/analysis/
+*.dim
+*.xdf
+*.hdm
+*.d88
+
+# Gameplay recordings used as a visual reference
+/longplay/
+
+# Third-party packages are provided locally (see third_party/README.md)
+/third_party/*
+!/third_party/README.md
+
+# Third-party documentation kept locally for reference
+/docs/
+
+# Local working notes
+/AGENTS.md
+/project-context.MD
+/project-status.md
+
+# Runtime output
+*.log
+
+# Editor and tool state
+/.vs/
+/.vscode/
+/.idea/
+/.claude/
+/.cache/

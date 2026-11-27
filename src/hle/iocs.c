@@ -1,0 +1,787 @@
+/*
+ * IOCS calls (TRAP #15).
+ *
+ * Register conventions and results follow docs/x68000-dev-guide where it
+ * describes the call, and the standard IOCS call list otherwise. Display
+ * calls set the video registers the same way the game sets them itself; text
+ * output is logged (glyph drawing needs the character ROM, absent here).
+ * Sound calls are accepted and logged: sound comes with a later stage.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "base/log.h"
+#include "hle/hle_internal.h"
+#include "x68k/x68k_names.h"
+
+#define LOG_TAG "iocs"
+
+static v2_m68k_cpu *cpu_of(v2_hle *h)
+{
+    return &h->m->cpu;
+}
+
+static void set_d0(v2_hle *h, uint32_t value)
+{
+    cpu_of(h)->d[0] = value;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Display modes
+ */
+
+typedef struct crt_timing {
+    uint16_t r[9];      /* R00-R08 */
+    uint16_t r20_size;  /* R20 bits 4-0 */
+    uint16_t sprite[4]; /* $EB080A-$EB0810 */
+} crt_timing;
+
+/* Timings of the 31 kHz and 15 kHz, 512 and 256 dot modes. */
+static const crt_timing k_timing_512_31k = {
+    {0x5B, 0x09, 0x11, 0x51, 0x237, 0x05, 0x28, 0x228, 0x1B}, 0x15, {0xFF, 0x15, 0x28, 0x11}};
+static const crt_timing k_timing_256_31k = {
+    {0x2D, 0x04, 0x06, 0x26, 0x237, 0x05, 0x28, 0x228, 0x1B}, 0x10, {0x25, 0x0A, 0x28, 0x10}};
+static const crt_timing k_timing_512_15k = {
+    {0x4B, 0x03, 0x05, 0x45, 0x103, 0x02, 0x10, 0x100, 0x44}, 0x05, {0xFF, 0x09, 0x10, 0x15}};
+static const crt_timing k_timing_256_15k = {
+    {0x25, 0x01, 0x00, 0x20, 0x103, 0x02, 0x10, 0x100, 0x24}, 0x00, {0x25, 0x04, 0x10, 0x00}};
+static const crt_timing k_timing_768_31k = {
+    {0x89, 0x0E, 0x1C, 0x7C, 0x237, 0x05, 0x28, 0x228, 0x1B}, 0x16, {0, 0, 0, 0}};
+
+/*
+ * Modes 0-15: colours by groups of four (0-3 16 colours on a 1024-dot
+ * graphic screen, 4-7 16 colours, 8-11 256 colours, 12-15 65536 colours),
+ * then 512 or 256 dots, 31 or 15 kHz. Mode 16: 768x512, 16 colours.
+ */
+static void set_crt_mode(v2_hle *h, unsigned mode)
+{
+    v2_machine *m = h->m;
+    const crt_timing *t;
+    unsigned colours;
+    bool size1024 = false;
+
+    if (mode >= 16) {
+        t = &k_timing_768_31k;
+        colours = 0;
+        size1024 = true;
+    } else {
+        const bool dots256 = (mode & 2u) != 0;
+        const bool khz15 = (mode & 1u) != 0;
+
+        t = dots256 ? (khz15 ? &k_timing_256_15k : &k_timing_256_31k)
+                    : (khz15 ? &k_timing_512_15k : &k_timing_512_31k);
+        switch (mode >> 2) {
+        case 0:
+            colours = 0;
+            size1024 = true;
+            break;
+        case 1:
+            colours = 0;
+            break;
+        case 2:
+            colours = 1;
+            break;
+        default:
+            colours = 3;
+            break;
+        }
+    }
+    for (unsigned i = 0; i < 9; ++i) {
+        v2_bus_write16(m, 0xE80000u + 2u * i, t->r[i]);
+    }
+    v2_bus_write16(m, 0xE80028, (uint16_t)(colours << 8 | (size1024 ? 0x400u : 0u) | t->r20_size));
+    v2_bus_write16(m, 0xE82400, (uint16_t)(colours | (size1024 ? 4u : 0u)));
+    if (mode < 16) {
+        for (unsigned i = 0; i < 4; ++i) {
+            v2_bus_write16(m, 0xEB080Au + 2u * i, t->sprite[i]);
+        }
+    }
+    /* Graphics off, text on, default priorities. */
+    v2_bus_write16(m, 0xE82500, 0x06E4);
+    v2_bus_write16(m, 0xE82600, 0x0020);
+    h->crt_mode = (int)mode;
+    h->apage = 0;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Text output (logged)
+ */
+
+static void log_text(v2_hle *h, const char *what, const char *text)
+{
+    char printable[512];
+
+    hle_printable(text, printable, sizeof printable);
+    V2_LOGI(LOG_TAG, "%s at (%u,%u) colour %u: \"%s\"", what, h->text_x, h->text_y, h->text_color,
+            printable);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Disks
+ */
+
+static bool floppy_drive(uint32_t d1, unsigned *drive)
+{
+    const unsigned pda = (d1 >> 8) & 0xFFu;
+
+    if ((pda & 0xF0u) != 0x90u || (pda & 0x0Fu) >= V2_FDD_DRIVES) {
+        return false;
+    }
+    *drive = pda & 0x0Fu;
+    return true;
+}
+
+/* Sector address of the 2HD floppy format: size code, cylinder, head, sector (1-8). */
+static bool sector_address(uint32_t d2, unsigned *lba)
+{
+    const unsigned n = d2 >> 24;
+    const unsigned c = (d2 >> 16) & 0xFFu;
+    const unsigned head = (d2 >> 8) & 0xFFu;
+    const unsigned r = d2 & 0xFFu;
+
+    if (n != 3 || c > 76 || head > 1 || r < 1 || r > 8) {
+        return false;
+    }
+    *lba = (c * 2u + head) * 8u + (r - 1u);
+    return true;
+}
+
+static void disk_transfer(v2_hle *h, bool write)
+{
+    v2_m68k_cpu *cpu = cpu_of(h);
+    const uint32_t bytes = cpu->d[3];
+    const uint32_t buffer = cpu->a[1];
+    unsigned drive;
+    unsigned lba;
+    unsigned count;
+    uint8_t *data;
+
+    if (!floppy_drive(cpu->d[1], &drive) || !sector_address(cpu->d[2], &lba) || bytes == 0 ||
+        bytes > V2_FDD_SECTORS * V2_FDD_SECTOR_SIZE) {
+        V2_LOGW(LOG_TAG, "%s: unsupported parameters d1=$%08X d2=$%08X d3=$%08X",
+                write ? "_B_WRITE" : "_B_READ", cpu->d[1], cpu->d[2], bytes);
+        set_d0(h, 0xFFFFFFFFu);
+        return;
+    }
+    count = (bytes + V2_FDD_SECTOR_SIZE - 1) / V2_FDD_SECTOR_SIZE;
+    data = malloc((size_t)count * V2_FDD_SECTOR_SIZE);
+    if (data == NULL) {
+        set_d0(h, 0xFFFFFFFFu);
+        return;
+    }
+    if (write) {
+        memset(data, 0, (size_t)count * V2_FDD_SECTOR_SIZE);
+        if (bytes % V2_FDD_SECTOR_SIZE != 0) {
+            v2_fdd_read(&h->fdd, drive, lba, count, data); /* keep the end of the last sector */
+        }
+        hle_copy_out(h, buffer, data, bytes);
+        if (!v2_fdd_write(&h->fdd, drive, lba, count, data)) {
+            set_d0(h, 0x48000000u); /* abnormal termination, not ready */
+        } else {
+            set_d0(h, 0);
+        }
+    } else if (!v2_fdd_read(&h->fdd, drive, lba, count, data)) {
+        V2_LOGD(LOG_TAG, "_B_READ: drive %u empty or sector %u out of range", drive, lba);
+        set_d0(h, 0x48000000u);
+    } else {
+        hle_copy_in(h, buffer, data, bytes);
+        V2_LOGT(LOG_TAG, "_B_READ drive %u (disk %u) sector %u, %u bytes to $%06X", drive,
+                v2_fdd_disk(&h->fdd, drive), lba, bytes, buffer);
+        set_d0(h, 0);
+    }
+    free(data);
+}
+
+static void drive_check(v2_hle *h)
+{
+    v2_m68k_cpu *cpu = cpu_of(h);
+    const unsigned mode = cpu->d[2] & 0xFFFFu;
+    unsigned drive;
+
+    if (!floppy_drive(cpu->d[1], &drive)) {
+        set_d0(h, 0xFFFFFFFFu);
+        return;
+    }
+    switch (mode) {
+    case 0:
+        set_d0(h, v2_fdd_status(&h->fdd, drive));
+        return;
+    case 1:
+    case 2:
+        h->fdd.drive[drive].eject_inhibit = true;
+        break;
+    case 3:
+        h->fdd.drive[drive].eject_inhibit = false;
+        break;
+    case 4:
+    case 5:
+    case 6:
+    case 7:
+        break; /* LED control */
+    default:
+        V2_LOGD(LOG_TAG, "_B_DRVCHK mode %u on drive %u: not a known mode, -1 returned", mode,
+                drive);
+        set_d0(h, 0xFFFFFFFFu);
+        return;
+    }
+    set_d0(h,
+           (v2_fdd_disk(&h->fdd, drive) != 0 ? V2_FDD_STATUS_INSERTED : V2_FDD_STATUS_NOT_READY) |
+               (h->fdd.drive[drive].eject_inhibit ? V2_FDD_STATUS_EJECT_INHIBIT : 0u));
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Interrupt handlers
+ */
+
+static void mfp_write(v2_hle *h, unsigned reg, uint8_t value)
+{
+    v2_bus_write8(h->m, 0xE88001u + 2u * reg, value);
+}
+
+static uint8_t mfp_read(v2_hle *h, unsigned reg)
+{
+    return v2_bus_read8(h->m, 0xE88001u + 2u * reg);
+}
+
+/*
+ * Installs (handler != 0) or removes an MFP interrupt handler. ier and imr
+ * are the IERA/IMRA (high) or IERB/IMRB (low) register pair, bit the channel bit.
+ */
+static void mfp_handler(v2_hle *h, unsigned vector, uint32_t handler, bool group_a, uint8_t bit)
+{
+    const unsigned ier = group_a ? V2_MFP_IERA : V2_MFP_IERB;
+    const unsigned imr = group_a ? V2_MFP_IMRA : V2_MFP_IMRB;
+
+    if (handler != 0) {
+        hle_write32(h, vector * 4u, handler);
+        mfp_write(h, ier, (uint8_t)(mfp_read(h, ier) | bit));
+        mfp_write(h, imr, (uint8_t)(mfp_read(h, imr) | bit));
+    } else {
+        mfp_write(h, ier, (uint8_t)(mfp_read(h, ier) & ~bit));
+        mfp_write(h, imr, (uint8_t)(mfp_read(h, imr) & ~bit));
+        hle_write32(h, vector * 4u, HLE_VECTOR_ENTRY(vector));
+    }
+}
+
+static void install_interrupt(v2_hle *h, unsigned number)
+{
+    v2_m68k_cpu *cpu = cpu_of(h);
+    const uint32_t handler = cpu->a[1];
+
+    switch (number) {
+    case 0x6A: /* _OPMINTST: OPM interrupt on GPIP3 */
+        if (handler != 0) {
+            mfp_write(h, V2_MFP_AER, (uint8_t)(mfp_read(h, V2_MFP_AER) & ~0x08u));
+        }
+        mfp_handler(h, 0x43, handler, false, 0x08);
+        break;
+    case 0x6B: /* _TIMERDST: timer D, D1 = prescaler << 8 | count */
+        if (handler != 0) {
+            mfp_write(h, V2_MFP_TCDCR,
+                      (uint8_t)((mfp_read(h, V2_MFP_TCDCR) & 0x70u) | ((cpu->d[1] >> 8) & 7u)));
+            mfp_write(h, V2_MFP_TDDR, (uint8_t)cpu->d[1]);
+        } else {
+            mfp_write(h, V2_MFP_TCDCR, (uint8_t)(mfp_read(h, V2_MFP_TCDCR) & 0x70u));
+        }
+        mfp_handler(h, 0x44, handler, false, 0x10);
+        break;
+    case 0x6C: /* _VDISPST: timer A counting V-DISP, one interrupt every D1.B frames */
+        if (handler != 0) {
+            mfp_write(h, V2_MFP_TACR, 0x00);
+            mfp_write(h, V2_MFP_TADR, (uint8_t)cpu->d[1]);
+            mfp_write(h, V2_MFP_AER, (uint8_t)(mfp_read(h, V2_MFP_AER) & ~0x10u));
+            mfp_write(h, V2_MFP_TACR, 0x08);
+        } else {
+            mfp_write(h, V2_MFP_TACR, 0x00);
+        }
+        mfp_handler(h, 0x4D, handler, true, 0x20);
+        break;
+    case 0x6D: /* _CRTCRAS: raster interrupt at line D1 */
+        if (handler != 0) {
+            v2_bus_write16(h->m, 0xE80012, (uint16_t)cpu->d[1]);
+        }
+        mfp_handler(h, 0x4E, handler, true, 0x40);
+        break;
+    default: /* _HSYNCST */
+        mfp_handler(h, 0x4F, handler, true, 0x80);
+        break;
+    }
+    V2_LOGD(LOG_TAG, "%s: handler $%06X (%s), d1=$%X", v2_iocs_name(number), handler,
+            handler != 0 ? hle_module_at(h, handler) : "removed", cpu->d[1]);
+    set_d0(h, 0);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Graphics
+ */
+
+static uint32_t gvram_address(v2_hle *h, int x, int y)
+{
+    return 0xC00000u + h->apage * 0x80000u + (uint32_t)y * 1024u + (uint32_t)x * 2u;
+}
+
+static void fill_rect(v2_hle *h, int x1, int y1, int x2, int y2, uint16_t colour)
+{
+    if (x1 > x2) {
+        const int t = x1;
+        x1 = x2;
+        x2 = t;
+    }
+    if (y1 > y2) {
+        const int t = y1;
+        y1 = y2;
+        y2 = t;
+    }
+    x1 = x1 < 0 ? 0 : x1;
+    y1 = y1 < 0 ? 0 : y1;
+    x2 = x2 > 511 ? 511 : x2;
+    y2 = y2 > 511 ? 511 : y2;
+    for (int y = y1; y <= y2; ++y) {
+        for (int x = x1; x <= x2; ++x) {
+            v2_bus_write16(h->m, gvram_address(h, x, y), colour);
+        }
+    }
+}
+
+static void clear_gvram(v2_hle *h)
+{
+    memset(h->m->gvram, 0, V2_GVRAM_WORDS * sizeof *h->m->gvram);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Sprites and BG
+ */
+
+static void bg_control(v2_hle *h)
+{
+    v2_m68k_cpu *cpu = cpu_of(h);
+    const unsigned bg = cpu->d[1] & 1u;
+    const int32_t page = (int32_t)cpu->d[2];
+    const int32_t on = (int32_t)cpu->d[3];
+    uint16_t control = v2_bus_read16(h->m, 0xEB0808);
+    const unsigned shift = bg * 3u;
+
+    if (page >= 0) {
+        control = (uint16_t)((control & ~(6u << shift)) | ((unsigned)(page & 1) << (shift + 1)));
+    }
+    if (on >= 0) {
+        control = (uint16_t)((control & ~(1u << shift)) | ((on != 0 ? 1u : 0u) << shift));
+    }
+    v2_bus_write16(h->m, 0xEB0808, control);
+    set_d0(h, 0);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Dispatch
+ */
+
+static void log_first_call(v2_hle *h, unsigned number, bool implemented)
+{
+    v2_m68k_cpu *cpu = cpu_of(h);
+    const char *name = v2_iocs_name(number);
+
+    if (h->iocs_logged[number]) {
+        return;
+    }
+    h->iocs_logged[number] = 1;
+    V2_LOG_AT(implemented ? V2_LOG_DEBUG : V2_LOG_WARN, LOG_TAG,
+              "%s IOCS $%02X %s from %s: d1=$%08X d2=$%08X d3=$%08X a1=$%06X",
+              implemented ? "first call of" : "not implemented:", number,
+              name != NULL ? name : "(unknown)", hle_module_at(h, cpu->last_pc), cpu->d[1],
+              cpu->d[2], cpu->d[3], cpu->a[1]);
+}
+
+/* Return address of the TRAP #15 being served (the caller's next instruction). */
+static uint32_t caller_pc(v2_hle *h)
+{
+    return hle_read32(h, cpu_of(h)->a[7] + 2u);
+}
+
+bool iocs_call(v2_hle *h, unsigned number)
+{
+    v2_machine *m = h->m;
+    v2_m68k_cpu *cpu = &m->cpu;
+    bool implemented = true;
+
+    switch (number) {
+    case 0x00: /* _B_KEYINP: no key buffer; returns nothing pressed */
+    case 0x01: /* _B_KEYSNS */
+        set_d0(h, 0);
+        break;
+    case 0x02: { /* _B_SFTSNS */
+        const uint8_t group14 = h->keys[14];
+        uint32_t state = 0;
+
+        if (group14 & 0x01) {
+            state |= 0x01; /* SHIFT */
+        }
+        if (group14 & 0x02) {
+            state |= 0x02; /* CTRL */
+        }
+        if (group14 & 0x04) {
+            state |= 0x04; /* OPT.1 */
+        }
+        if (group14 & 0x08) {
+            state |= 0x08; /* OPT.2 */
+        }
+        set_d0(h, state);
+        break;
+    }
+    case 0x03: /* _KEY_INIT */
+        set_d0(h, 0);
+        break;
+    case 0x04: /* _BITSNS */
+        set_d0(h, h->keys[cpu->d[1] & 15u]);
+        break;
+    case 0x10: { /* _CRTMOD */
+        const int32_t mode = (int16_t)(uint16_t)cpu->d[1];
+        const int previous = h->crt_mode;
+
+        if (mode >= 0) {
+            set_crt_mode(h, (unsigned)mode & 0xFFu);
+            V2_LOGD(LOG_TAG, "_CRTMOD %d", mode & 0xFF);
+        }
+        set_d0(h, (uint32_t)previous);
+        break;
+    }
+    case 0x13: { /* _TPALET: 0-3 one by one, 4 sets 4-7, 8 sets 8-15 */
+        const unsigned index = cpu->d[1] & 0xFFu;
+        const uint32_t colour = cpu->d[2];
+        const uint32_t address = 0xE82200u + 2u * (index & 15u);
+
+        set_d0(h, v2_bus_read16(m, address));
+        if (colour != 0xFFFFFFFFu && index < 16) {
+            const unsigned last = index == 4 ? 7u : (index == 8 ? 15u : index);
+
+            for (unsigned i = index; i <= last; ++i) {
+                v2_bus_write16(m, 0xE82200u + 2u * i, (uint16_t)colour);
+            }
+        }
+        break;
+    }
+    case 0x16: { /* _FNTADR: the character ROM is absent; its address is returned */
+        const unsigned code = cpu->d[1] & 0xFFFFu;
+        const unsigned size = cpu->d[2] & 0xFFu;
+        uint32_t address;
+
+        if (code < 0x100) {
+            address = (size >= 12 ? 0xF3B800u : 0xF3A000u) + code * (size >= 12 ? 48u : 16u);
+            cpu->d[1] = size >= 12 ? 1u : 0u; /* bytes per row - 1 */
+        } else {
+            address = 0xF00000u + (((code >> 8) & 0x7Fu) * 94u + (code & 0xFFu)) * 32u;
+            cpu->d[1] = 1;
+        }
+        cpu->d[2] = size >= 12 ? 23u : 15u;
+        set_d0(h, address & 0xFFFFFFu);
+        break;
+    }
+    case 0x1D: { /* _SCROLL: D1 = 0-3 graphic page, 8 text */
+        const unsigned plane = cpu->d[1] & 0xFFu;
+        const uint32_t reg = plane == 8 ? 0xE80014u : 0xE80018u + 4u * (plane & 3u);
+
+        v2_bus_write16(m, reg, (uint16_t)cpu->d[2]);
+        v2_bus_write16(m, reg + 2, (uint16_t)cpu->d[3]);
+        set_d0(h, 0);
+        break;
+    }
+    case 0x1E: /* _B_CURON */
+        h->cursor_on = true;
+        set_d0(h, 0);
+        break;
+    case 0x1F: /* _B_CUROFF */
+        h->cursor_on = false;
+        set_d0(h, 0);
+        break;
+    case 0x20: { /* _B_PUTC */
+        char text[2] = {(char)(cpu->d[1] & 0xFF), 0};
+
+        log_text(h, "_B_PUTC", text);
+        ++h->text_x;
+        set_d0(h, (uint32_t)h->text_x << 16 | h->text_y);
+        break;
+    }
+    case 0x21: { /* _B_PRINT */
+        char text[256];
+        const size_t length = hle_read_string(h, cpu->a[1], text, sizeof text);
+
+        log_text(h, "_B_PRINT", text);
+        h->text_x += (unsigned)length;
+        cpu->a[1] += (uint32_t)length + 1u;
+        set_d0(h, (uint32_t)h->text_x << 16 | h->text_y);
+        break;
+    }
+    case 0x22: { /* _B_COLOR */
+        const unsigned previous = h->text_color;
+
+        if ((int32_t)cpu->d[1] >= 0) {
+            h->text_color = cpu->d[1] & 0xFFu;
+        }
+        set_d0(h, previous);
+        break;
+    }
+    case 0x23: { /* _B_LOCATE */
+        const uint32_t previous = (uint32_t)h->text_x << 16 | h->text_y;
+
+        if (cpu->d[1] != 0xFFFFFFFFu) {
+            h->text_x = cpu->d[1] & 0xFFu;
+            h->text_y = cpu->d[2] & 0xFFu;
+        }
+        set_d0(h, previous);
+        break;
+    }
+    case 0x3B: /* _JOYGET */
+        set_d0(h, m->joystick[cpu->d[1] & 1u]);
+        break;
+    case 0x40: /* _B_SEEK */
+    case 0x43: /* _B_DSKINI */
+    case 0x47: /* _B_RECALI */
+        set_d0(h, 0);
+        break;
+    case 0x44: { /* _B_DRVSNS */
+        unsigned drive;
+
+        set_d0(h, floppy_drive(cpu->d[1], &drive) ? v2_fdd_status(&h->fdd, drive) : 0xFFFFFFFFu);
+        break;
+    }
+    case 0x45: /* _B_WRITE */
+        disk_transfer(h, true);
+        break;
+    case 0x46: /* _B_READ */
+        disk_transfer(h, false);
+        break;
+    case 0x4E: /* _B_DRVCHK */
+        drive_check(h);
+        break;
+    case 0x4F: { /* _B_EJECT */
+        unsigned drive;
+
+        if (floppy_drive(cpu->d[1], &drive)) {
+            v2_fdd_eject(&h->fdd, drive, hle_wanted_disk(h, drive, caller_pc(h)));
+            set_d0(h, 0);
+        } else {
+            set_d0(h, 0xFFFFFFFFu);
+        }
+        break;
+    }
+    case 0x60: /* _ADPCMOUT */
+    case 0x61: /* _ADPCMINP */
+    case 0x62: /* _ADPCMAOT */
+    case 0x63: /* _ADPCMAIN */
+    case 0x64: /* _ADPCMLOT */
+    case 0x65: /* _ADPCMLIN */
+    case 0x67: /* _ADPCMMOD */
+        if (!h->iocs_logged[number]) {
+            V2_LOGI(LOG_TAG, "%s accepted without sound (d1=$%X d2=$%X a1=$%06X)",
+                    v2_iocs_name(number), cpu->d[1], cpu->d[2], cpu->a[1]);
+        }
+        set_d0(h, 0);
+        break;
+    case 0x66: /* _ADPCMSNS: idle */
+        set_d0(h, 0);
+        break;
+    case 0x68: /* _OPMSET */
+        v2_bus_write8(m, 0xE90001, (uint8_t)cpu->d[1]);
+        v2_bus_write8(m, 0xE90003, (uint8_t)cpu->d[2]);
+        set_d0(h, 0);
+        break;
+    case 0x69: /* _OPMSNS */
+        set_d0(h, v2_bus_read8(m, 0xE90003));
+        break;
+    case 0x6A: /* _OPMINTST */
+    case 0x6B: /* _TIMERDST */
+    case 0x6C: /* _VDISPST */
+    case 0x6D: /* _CRTCRAS */
+    case 0x6E: /* _HSYNCST */
+        install_interrupt(h, number);
+        break;
+    case 0x70: /* mouse calls: no mouse movement, no button */
+    case 0x71:
+    case 0x72:
+    case 0x73:
+    case 0x74:
+    case 0x75:
+    case 0x76:
+    case 0x77:
+    case 0x78:
+    case 0x79:
+    case 0x7A:
+    case 0x7B:
+    case 0x7C:
+    case 0x7D: /* _SKEY_MOD */
+        set_d0(h, 0);
+        break;
+    case 0x80: { /* _B_INTVCS */
+        const unsigned vector = cpu->d[1] & 0x1FFu;
+        const uint32_t slot =
+            vector < 0x100 ? vector * 4u : HLE_IOCS_TABLE + (vector - 0x100u) * 4u;
+
+        set_d0(h, hle_read32(h, slot));
+        hle_write32(h, slot, cpu->a[1]);
+        V2_LOGD(LOG_TAG, "_B_INTVCS $%03X -> $%06X", vector, cpu->a[1]);
+        break;
+    }
+    case 0x8E: /* _BOOTINF: booted from floppy drive 0 */
+        set_d0(h, 0x90);
+        break;
+    case 0x8F: /* _ROMVER */
+        set_d0(h, 0x10870101u);
+        break;
+    case 0x90: /* _G_CLR_ON */
+        clear_gvram(h);
+        v2_bus_write16(m, 0xE82600, (uint16_t)((v2_bus_read16(m, 0xE82600) & ~0x1Fu) | 0x0Fu));
+        h->apage = 0;
+        set_d0(h, 0);
+        break;
+    case 0x94: { /* _GPALET */
+        const uint32_t address = 0xE82000u + 2u * (cpu->d[1] & 0xFFu);
+
+        set_d0(h, v2_bus_read16(m, address));
+        if (cpu->d[2] != 0xFFFFFFFFu) {
+            v2_bus_write16(m, address, (uint16_t)cpu->d[2]);
+        }
+        break;
+    }
+    case 0xB1: { /* _APAGE */
+        const unsigned previous = h->apage;
+
+        if ((int8_t)(uint8_t)cpu->d[1] >= 0) {
+            h->apage = cpu->d[1] & 3u;
+        }
+        set_d0(h, previous);
+        break;
+    }
+    case 0xB2: /* _VPAGE */
+        v2_bus_write16(m, 0xE82600,
+                       (uint16_t)((v2_bus_read16(m, 0xE82600) & ~0x0Fu) | (cpu->d[1] & 0x0Fu)));
+        set_d0(h, 0);
+        break;
+    case 0xB3: /* _HOME: D1 page bits, D2 x, D3 y */
+        for (unsigned page = 0; page < 4; ++page) {
+            if (cpu->d[1] & (1u << page)) {
+                v2_bus_write16(m, 0xE80018u + 4u * page, (uint16_t)cpu->d[2]);
+                v2_bus_write16(m, 0xE8001Au + 4u * page, (uint16_t)cpu->d[3]);
+            }
+        }
+        set_d0(h, 0);
+        break;
+    case 0xB5: /* _WIPE */
+        fill_rect(h, 0, 0, 511, 511, 0);
+        set_d0(h, 0);
+        break;
+    case 0xB6: /* _PSET */
+        fill_rect(h, (int16_t)hle_read16(h, cpu->a[1]), (int16_t)hle_read16(h, cpu->a[1] + 2),
+                  (int16_t)hle_read16(h, cpu->a[1]), (int16_t)hle_read16(h, cpu->a[1] + 2),
+                  hle_read16(h, cpu->a[1] + 4));
+        set_d0(h, 0);
+        break;
+    case 0xBA: /* _FILL */
+        fill_rect(h, (int16_t)hle_read16(h, cpu->a[1]), (int16_t)hle_read16(h, cpu->a[1] + 2),
+                  (int16_t)hle_read16(h, cpu->a[1] + 4), (int16_t)hle_read16(h, cpu->a[1] + 6),
+                  hle_read16(h, cpu->a[1] + 8));
+        set_d0(h, 0);
+        break;
+    case 0xC0: /* _SP_INIT */
+        for (uint32_t a = 0xEB0000; a < 0xEB0400; a += 2) {
+            v2_bus_write16(m, a, 0);
+        }
+        set_d0(h, 0);
+        break;
+    case 0xC1: /* _SP_ON */
+        v2_bus_write16(m, 0xEB0808, (uint16_t)(v2_bus_read16(m, 0xEB0808) | 0x200u));
+        v2_bus_write16(m, 0xE82600, (uint16_t)(v2_bus_read16(m, 0xE82600) | 0x40u));
+        set_d0(h, 0);
+        break;
+    case 0xC2: /* _SP_OFF */
+        v2_bus_write16(m, 0xEB0808, (uint16_t)(v2_bus_read16(m, 0xEB0808) & ~0x200u));
+        v2_bus_write16(m, 0xE82600, (uint16_t)(v2_bus_read16(m, 0xE82600) & ~0x40u));
+        set_d0(h, 0);
+        break;
+    case 0xC4: { /* _SP_DEFCG: D1 pattern, D2 size (0 8x8, 1 16x16), A1 data */
+        const uint32_t bytes = (cpu->d[2] & 0xFFu) ? 128u : 32u;
+        const uint32_t base = 0xEB8000u + (cpu->d[1] & 0xFFu) * bytes;
+
+        for (uint32_t i = 0; i < bytes; i += 2) {
+            v2_bus_write16(m, base + i, hle_read16(h, cpu->a[1] + i));
+        }
+        set_d0(h, 0);
+        break;
+    }
+    case 0xC6: { /* _SP_REGST: D1 sprite, D2 x, D3 y, D4 code, D5 priority */
+        const uint32_t base = 0xEB0000u + (cpu->d[1] & 0x7Fu) * 8u;
+
+        if ((int32_t)cpu->d[2] >= 0) {
+            v2_bus_write16(m, base, (uint16_t)cpu->d[2]);
+        }
+        if ((int32_t)cpu->d[3] >= 0) {
+            v2_bus_write16(m, base + 2, (uint16_t)cpu->d[3]);
+        }
+        if ((int32_t)cpu->d[4] >= 0) {
+            v2_bus_write16(m, base + 4, (uint16_t)cpu->d[4]);
+        }
+        if ((int32_t)cpu->d[5] >= 0) {
+            v2_bus_write16(m, base + 6, (uint16_t)cpu->d[5]);
+        }
+        set_d0(h, 0);
+        break;
+    }
+    case 0xC8: { /* _BGSCRLST: D1 BG, D2 x, D3 y */
+        const uint32_t base = 0xEB0800u + (cpu->d[1] & 1u) * 4u;
+
+        if ((int32_t)cpu->d[2] >= 0) {
+            v2_bus_write16(m, base, (uint16_t)cpu->d[2]);
+        }
+        if ((int32_t)cpu->d[3] >= 0) {
+            v2_bus_write16(m, base + 2, (uint16_t)cpu->d[3]);
+        }
+        set_d0(h, 0);
+        break;
+    }
+    case 0xCA: /* _BGCTRLST */
+        bg_control(h);
+        break;
+    case 0xCC: { /* _BGTEXTCL: D1 page, D2 code */
+        const uint32_t base = (cpu->d[1] & 1u) ? 0xEBE000u : 0xEBC000u;
+
+        for (uint32_t i = 0; i < 0x2000; i += 2) {
+            v2_bus_write16(m, base + i, (uint16_t)cpu->d[2]);
+        }
+        set_d0(h, 0);
+        break;
+    }
+    case 0xCD: { /* _BGTEXTST: D1 page, D2 x, D3 y, D4 code */
+        const uint32_t base = (cpu->d[1] & 1u) ? 0xEBE000u : 0xEBC000u;
+
+        v2_bus_write16(m, base + ((cpu->d[3] & 63u) * 64u + (cpu->d[2] & 63u)) * 2u,
+                       (uint16_t)cpu->d[4]);
+        set_d0(h, 0);
+        break;
+    }
+    case 0xCF: { /* _SPALET: D1 colour code, D2 palette block, D3 colour */
+        const uint32_t address = 0xE82200u + ((cpu->d[2] & 15u) * 16u + (cpu->d[1] & 15u)) * 2u;
+
+        set_d0(h, v2_bus_read16(m, address));
+        if ((int32_t)cpu->d[3] >= 0) {
+            v2_bus_write16(m, address, (uint16_t)cpu->d[3]);
+        }
+        break;
+    }
+    default:
+        implemented = false;
+        set_d0(h, 0xFFFFFFFFu);
+        break;
+    }
+    log_first_call(h, number, implemented);
+    return true;
+}
+
+void iocs_init(v2_hle *h)
+{
+    h->text_x = 0;
+    h->text_y = 0;
+    h->text_color = 3;
+    h->cursor_on = true;
+    h->apage = 0;
+    memset(h->keys, 0, sizeof h->keys);
+    set_crt_mode(h, 16);
+}

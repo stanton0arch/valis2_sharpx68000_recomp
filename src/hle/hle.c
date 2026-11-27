@@ -1,0 +1,719 @@
+/*
+ * System software entry points, exception handling and boot.
+ */
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "base/log.h"
+#include "hle/hle_internal.h"
+#include "x68k/x68k_names.h"
+
+#define LOG_TAG "hle"
+
+/* Where the boot program and the overlays are entered. */
+enum {
+    GLANG_HEADER = 0x03FFE4, /* VBOOT calls the .Z header of GLANG, whose first word branches on */
+    OVERLAY_TEXT = 0x008000, /* VAL1 calls the overlays at the start of their text */
+    Z_HEADER = 0x1C
+};
+
+/* ---------------------------------------------------------------------------------------------
+ * Memory helpers
+ */
+
+uint8_t hle_read8(v2_hle *h, uint32_t address)
+{
+    return v2_bus_read8(h->m, address);
+}
+
+uint16_t hle_read16(v2_hle *h, uint32_t address)
+{
+    return v2_bus_read16(h->m, address);
+}
+
+uint32_t hle_read32(v2_hle *h, uint32_t address)
+{
+    return v2_bus_read32(h->m, address);
+}
+
+void hle_write8(v2_hle *h, uint32_t address, uint8_t value)
+{
+    v2_bus_write8(h->m, address, value);
+}
+
+void hle_write16(v2_hle *h, uint32_t address, uint16_t value)
+{
+    v2_bus_write16(h->m, address, value);
+}
+
+void hle_write32(v2_hle *h, uint32_t address, uint32_t value)
+{
+    v2_bus_write32(h->m, address, value);
+}
+
+size_t hle_read_string(v2_hle *h, uint32_t address, char *out, size_t capacity)
+{
+    size_t length = 0;
+
+    if (capacity == 0) {
+        return 0;
+    }
+    while (length + 1 < capacity) {
+        const uint8_t c = hle_read8(h, address + (uint32_t)length);
+
+        if (c == 0) {
+            break;
+        }
+        out[length++] = (char)c;
+    }
+    out[length] = '\0';
+    return length;
+}
+
+void hle_copy_out(v2_hle *h, uint32_t address, uint8_t *out, size_t size)
+{
+    uint8_t *ram = v2_machine_ram(h->m, address, (uint32_t)size);
+
+    if (ram != NULL) {
+        memcpy(out, ram, size);
+        return;
+    }
+    for (size_t i = 0; i < size; ++i) {
+        out[i] = hle_read8(h, address + (uint32_t)i);
+    }
+}
+
+void hle_copy_in(v2_hle *h, uint32_t address, const uint8_t *data, size_t size)
+{
+    uint8_t *ram = v2_machine_ram(h->m, address, (uint32_t)size);
+
+    if (ram != NULL) {
+        memcpy(ram, data, size);
+        return;
+    }
+    for (size_t i = 0; i < size; ++i) {
+        hle_write8(h, address + (uint32_t)i, data[i]);
+    }
+}
+
+void hle_printable(const char *text, char *out, size_t capacity)
+{
+    size_t length = 0;
+
+    for (const unsigned char *p = (const unsigned char *)text; *p != '\0'; ++p) {
+        if (length + 5 >= capacity) {
+            break;
+        }
+        if (*p >= 0x20 && *p < 0x7F && *p != '\\' && *p != '"') {
+            out[length++] = (char)*p;
+        } else if (*p == '\r') {
+            continue;
+        } else {
+            length += (size_t)snprintf(out + length, capacity - length, "\\x%02X", *p);
+        }
+    }
+    out[length] = '\0';
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Diagnostics
+ */
+
+const char *hle_module_at(const v2_hle *h, uint32_t address)
+{
+    address &= V2_M68K_ADDRESS_MASK;
+    for (size_t i = h->trace.count; i-- > 0;) {
+        const v2_trace_module *mod = &h->trace.module[i];
+
+        if (mod->active && address >= mod->start && address < mod->start + mod->size) {
+            return mod->name;
+        }
+    }
+    if (address >= V2_ROM_BASE) {
+        return "ROM";
+    }
+    return "?";
+}
+
+void hle_log_cpu(v2_hle *h, int level)
+{
+    const v2_m68k_cpu *cpu = &h->m->cpu;
+    char line[256];
+    size_t length;
+
+    v2_log_write((v2_log_level)level, LOG_TAG,
+                 "CPU: PC $%06X (%s) SR $%04X (%s, IPL %u) USP $%08X SSP $%08X, %llu instructions",
+                 cpu->pc, hle_module_at(h, cpu->pc), cpu->sr,
+                 (cpu->sr & V2_SR_S) ? "supervisor" : "user", (cpu->sr >> 8) & 7u,
+                 v2_m68k_get_usp(cpu), v2_m68k_get_ssp(cpu), (unsigned long long)cpu->instructions);
+    v2_log_write((v2_log_level)level, LOG_TAG, "D0-D7: %08X %08X %08X %08X %08X %08X %08X %08X",
+                 cpu->d[0], cpu->d[1], cpu->d[2], cpu->d[3], cpu->d[4], cpu->d[5], cpu->d[6],
+                 cpu->d[7]);
+    v2_log_write((v2_log_level)level, LOG_TAG, "A0-A7: %08X %08X %08X %08X %08X %08X %08X %08X",
+                 cpu->a[0], cpu->a[1], cpu->a[2], cpu->a[3], cpu->a[4], cpu->a[5], cpu->a[6],
+                 cpu->a[7]);
+    length = (size_t)snprintf(line, sizeof line, "last instructions:");
+    for (unsigned i = 0; i < 16; ++i) {
+        const uint64_t index = cpu->instructions >= 16 ? cpu->instructions - 16 + i : i;
+
+        if (index >= cpu->instructions) {
+            break;
+        }
+        length += (size_t)snprintf(line + length, sizeof line - length, " %06X",
+                                   cpu->history[index % V2_M68K_HISTORY]);
+        if (length >= sizeof line) {
+            break;
+        }
+    }
+    v2_log_write((v2_log_level)level, LOG_TAG, "%s", line);
+    length = (size_t)snprintf(line, sizeof line, "stack at $%06X:", cpu->a[7]);
+    for (unsigned i = 0; i < 8; ++i) {
+        const uint8_t *p = v2_machine_ram(h->m, cpu->a[7] + 4u * i, 4);
+
+        if (p == NULL) {
+            break; /* outside RAM: not read, to avoid device side effects */
+        }
+        length += (size_t)snprintf(line + length, sizeof line - length, " %02X%02X%02X%02X", p[0],
+                                   p[1], p[2], p[3]);
+        if (length >= sizeof line) {
+            break;
+        }
+    }
+    v2_log_write((v2_log_level)level, LOG_TAG, "%s", line);
+}
+
+void hle_fatal(v2_hle *h, const char *format, ...)
+{
+    va_list args;
+
+    va_start(args, format);
+    vsnprintf(h->stop_reason, sizeof h->stop_reason, format, args);
+    va_end(args);
+    V2_LOGE(LOG_TAG, "machine stopped: %s", h->stop_reason);
+    hle_log_cpu(h, V2_LOG_ERROR);
+    h->stopped = true;
+    h->m->cpu.halted = true;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Programs
+ */
+
+void hle_program_loaded(v2_hle *h, const char *name, uint32_t text, uint32_t size,
+                        uint32_t listing_base)
+{
+    V2_LOGI(LOG_TAG, "%s starts at frame %llu (%.1f s of machine time)", name,
+            (unsigned long long)h->m->raster.frame,
+            (double)h->m->cpu.cycles / (double)V2_CPU_CLOCK_HZ);
+    if (h->trace_ready) {
+        v2_trace_activate(&h->trace, name, text, size, listing_base);
+    }
+}
+
+/* A .Z program is entered at header_address (its header) or at its text. */
+static void identify_program(v2_hle *h, uint32_t header_address)
+{
+    v2_machine *m = h->m;
+    const v2_trace_known *k;
+    const char *active = hle_module_at(h, header_address + Z_HEADER);
+
+    if (!h->trace_ready) {
+        return;
+    }
+    k = v2_trace_identify(&h->trace, m->ram, m->ram_size, header_address);
+    if (k != NULL) {
+        if (strcmp(active, k->name) == 0) {
+            return;
+        }
+        V2_LOGI(LOG_TAG,
+                "%s unpacked by the game at $%06X: %zu bytes, identical to the program on the disk",
+                k->name, header_address + Z_HEADER, k->size);
+        hle_program_loaded(h, k->name, k->load_address, k->text_size + k->data_size,
+                           k->listing_base);
+        return;
+    }
+    {
+        const uint8_t *header = v2_machine_ram(m, header_address, Z_HEADER);
+        uint32_t size = 0x1000;
+
+        if (header != NULL && header[0] == 0x60 && header[1] == 0x1A) {
+            size = (uint32_t)(header[2] << 24 | header[3] << 16 | header[4] << 8 | header[5]) +
+                   (uint32_t)(header[6] << 24 | header[7] << 16 | header[8] << 8 | header[9]);
+            if (size > 0x100000) {
+                size = 0x1000;
+            }
+        }
+        V2_LOGW(LOG_TAG, "program entered at $%06X matches none of the game's programs (header %s)",
+                header_address + Z_HEADER,
+                header != NULL && header[0] == 0x60 && header[1] == 0x1A ? "$601A" : "absent");
+        hle_program_loaded(h, "UNKNOWN", header_address + Z_HEADER, size,
+                           header_address + Z_HEADER);
+    }
+}
+
+static void on_watch(void *context, v2_m68k_cpu *cpu, uint32_t pc)
+{
+    v2_hle *h = context;
+
+    (void)cpu;
+    if (pc == GLANG_HEADER) {
+        identify_program(h, GLANG_HEADER);
+    } else if (pc == OVERLAY_TEXT) {
+        identify_program(h, OVERLAY_TEXT - Z_HEADER);
+    }
+}
+
+unsigned hle_wanted_disk(v2_hle *h, unsigned drive, uint32_t caller_pc)
+{
+    /*
+     * VAL1 checks the disk in a drive by reading its DISKNO.TXT: the routine at
+     * $091188 compares it with the word at $091184 (disk wanted) for the drive
+     * in $091186, and ejects through $091206 when it differs.
+     */
+    if (strcmp(hle_module_at(h, 0x091206), "VAL1") == 0 && caller_pc >= 0x091206 &&
+        caller_pc < 0x091232 && hle_read16(h, 0x091186) == drive) {
+        const unsigned wanted = hle_read16(h, 0x091184);
+
+        if (wanted >= 1 && wanted <= 9) {
+            return wanted;
+        }
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Mode switches
+ */
+
+void hle_super(v2_hle *h, uint32_t stack, uint32_t return_pc)
+{
+    v2_m68k_cpu *cpu = &h->m->cpu;
+    const uint32_t frame = cpu->a[7];
+    const uint16_t caller_sr = hle_read16(h, frame);
+    const bool caller_super = (caller_sr & V2_SR_S) != 0;
+    const uint32_t caller_ssp = frame + 6;
+
+    if (stack == 0) {
+        if (caller_super) {
+            /* Already in supervisor mode: nothing changes. */
+            ++h->b_super_nested;
+            cpu->d[0] = 0xFFFFFFFFu;
+            cpu->a[7] = caller_ssp;
+            cpu->sr = caller_sr;
+            cpu->pc = return_pc;
+            return;
+        }
+        /* Supervisor mode on the caller's stack; the system stack pointer is returned. */
+        cpu->d[0] = caller_ssp;
+        cpu->a[7] = cpu->usp;
+        cpu->sr = (uint16_t)(caller_sr | V2_SR_S);
+        cpu->pc = return_pc;
+        return;
+    }
+    if (!caller_super || stack == 0xFFFFFFFFu) {
+        /* Already in user mode, or the value of a nested call: nothing changes. */
+        if (stack == 0xFFFFFFFFu) {
+            ++h->b_super_nested;
+        }
+        cpu->d[0] = 0;
+        cpu->a[7] = caller_ssp;
+        v2_m68k_set_sr(cpu, caller_sr);
+        cpu->pc = return_pc;
+        return;
+    }
+    /* Back to user mode: the caller's stack becomes the user stack. */
+    cpu->usp = caller_ssp;
+    cpu->a[7] = stack;
+    v2_m68k_set_sr(cpu, (uint16_t)(caller_sr & ~V2_SR_S));
+    cpu->d[0] = 0;
+    cpu->pc = return_pc;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Entry points
+ */
+
+static void dispatch_trap15(v2_hle *h)
+{
+    v2_m68k_cpu *cpu = &h->m->cpu;
+    const unsigned number = cpu->d[0] & 0xFFu;
+    const uint32_t routine = hle_read32(h, HLE_IOCS_TABLE + 4u * number);
+
+    /* Accesses made on behalf of the program are logged at its TRAP #15. */
+    cpu->last_pc = hle_read32(h, cpu->a[7] + 2) - 2;
+    ++h->iocs_count[number];
+    if (routine == HLE_IOCS_ENTRY(number)) {
+        if (number == 0x81) {
+            hle_super(h, cpu->a[1], hle_read32(h, cpu->a[7] + 2));
+            cpu->cycles += 40;
+            return;
+        }
+        if (!iocs_call(h, number)) {
+            cpu->cycles += 100; /* waiting: the call runs again */
+            return;
+        }
+        if (!cpu->halted) {
+            v2_m68k_return_from_exception(cpu);
+        }
+        cpu->cycles += 40;
+        return;
+    }
+    /* A routine installed by a program: called like the IPL does, ended by IOCS_RETURN. */
+    if (!h->iocs_logged[number]) {
+        h->iocs_logged[number] = 1;
+        V2_LOGI(LOG_TAG, "IOCS $%02X %s goes to the program's routine at $%06X (%s)", number,
+                v2_iocs_name(number) != NULL ? v2_iocs_name(number) : "", routine,
+                hle_module_at(h, routine));
+    }
+    v2_m68k_push32(cpu, HLE_IOCS_RETURN);
+    cpu->pc = routine;
+}
+
+static void dispatch_line_f(v2_hle *h)
+{
+    v2_m68k_cpu *cpu = &h->m->cpu;
+    const uint32_t frame = cpu->a[7];
+    const uint16_t sr = hle_read16(h, frame);
+    const uint32_t pc = hle_read32(h, frame + 2);
+    const uint16_t opcode = hle_read16(h, pc);
+    const uint32_t args = (sr & V2_SR_S) ? frame + 6 : cpu->usp;
+    uint32_t result = 0;
+
+    if ((opcode & 0xFF00u) != 0xFF00u) {
+        hle_fatal(h, "line-F instruction $%04X at $%06X (%s) is not a DOS call", opcode, pc,
+                  hle_module_at(h, pc));
+        return;
+    }
+    ++h->dos_count[opcode & 0xFFu];
+    h->dos_caller = pc;
+    cpu->last_pc = pc;
+    if (dos_call(h, opcode & 0xFFu, args, &result)) {
+        cpu->d[0] = result;
+        hle_write32(h, frame + 2, pc + 2);
+        v2_m68k_return_from_exception(cpu);
+    }
+    cpu->cycles += 100;
+}
+
+static bool is_interrupt_vector(unsigned vector)
+{
+    return (vector >= V2_VEC_SPURIOUS && vector <= 31) || vector >= 64;
+}
+
+static void default_exception(v2_hle *h, unsigned vector)
+{
+    v2_m68k_cpu *cpu = &h->m->cpu;
+    const char *name = v2_vector_name(vector);
+    const uint32_t frame = cpu->a[7];
+
+    ++h->vector_count[vector];
+    if (vector >= 0x64 && vector <= 0x6B) {
+        /* DMAC interrupt without a handler: acknowledge it as the IPL does (clear CSR). */
+        v2_bus_write8(h->m, 0xE84000u + 0x40u * ((vector - 0x64u) / 2u), 0xFF);
+    }
+    if (vector == V2_VEC_TRACE || is_interrupt_vector(vector) ||
+        (vector >= V2_VEC_TRAP && vector < V2_VEC_TRAP + 15)) {
+        if (!h->vector_logged[vector]) {
+            h->vector_logged[vector] = 1;
+            V2_LOGW(LOG_TAG,
+                    "exception vector $%02X%s%s%s has no handler: ignored (from $%06X, %s)", vector,
+                    name != NULL ? " (" : "", name != NULL ? name : "", name != NULL ? ")" : "",
+                    hle_read32(h, frame + 2), hle_module_at(h, hle_read32(h, frame + 2)));
+        }
+        v2_m68k_return_from_exception(cpu);
+        return;
+    }
+    if (vector == V2_VEC_BUS_ERROR || vector == V2_VEC_ADDRESS_ERROR) {
+        const uint32_t address = hle_read32(h, frame + 2);
+        const uint32_t pc = hle_read32(h, frame + 10);
+
+        hle_fatal(h, "%s: access to $%06X, instruction near $%06X (%s)",
+                  vector == V2_VEC_BUS_ERROR ? "bus error" : "address error", address, pc,
+                  hle_module_at(h, pc));
+        return;
+    }
+    {
+        const uint32_t pc = hle_read32(h, frame + 2);
+
+        hle_fatal(h, "exception vector $%02X%s%s%s at $%06X (%s), opcode $%04X", vector,
+                  name != NULL ? " (" : "", name != NULL ? name : "", name != NULL ? ")" : "", pc,
+                  hle_module_at(h, pc), hle_read16(h, pc));
+    }
+}
+
+static bool hle_hook(void *context, v2_m68k_cpu *cpu, uint32_t pc)
+{
+    v2_hle *h = context;
+    const uint32_t offset = pc - V2_ROM_BASE;
+
+    if (offset < 0x200) {
+        /* IOCS routine called directly (through the IOCS table): ends with RTS. */
+        const unsigned number = offset / 2;
+
+        ++h->iocs_count[number];
+        if (iocs_call(h, number) && !cpu->halted) {
+            cpu->pc = v2_m68k_pop32(cpu);
+        }
+        return true;
+    }
+    if (offset < 0x400) {
+        const unsigned vector = (offset - 0x200) / 2;
+
+        if (vector == V2_VEC_TRAP + 15) {
+            dispatch_trap15(h);
+        } else if (vector == V2_VEC_LINE_F) {
+            dispatch_line_f(h);
+        } else {
+            default_exception(h, vector);
+        }
+        return true;
+    }
+    if (pc == HLE_IOCS_RETURN) {
+        v2_m68k_return_from_exception(cpu);
+        return true;
+    }
+    if (pc == HLE_PROCESS_EXIT) {
+        dos_exit_process(h, 0);
+        return true;
+    }
+    hle_fatal(h, "execution reached the IPL ROM area at $%06X", pc);
+    return true;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Life cycle
+ */
+
+v2_hle *v2_hle_create(v2_machine *machine, v2_disk_set *disks, const char *save_dir)
+{
+    v2_hle *h = calloc(1, sizeof *h);
+
+    if (h == NULL) {
+        return NULL;
+    }
+    h->m = machine;
+    h->disks = disks;
+    v2_fdd_init(&h->fdd, disks, save_dir);
+    h->trace_ready = v2_trace_init(&h->trace, &machine->cpu, disks);
+    if (!h->trace_ready) {
+        V2_LOGW(LOG_TAG, "not enough memory for the execution trace");
+    }
+    return h;
+}
+
+void v2_hle_destroy(v2_hle *h)
+{
+    if (h == NULL) {
+        return;
+    }
+    dos_shutdown(h);
+    if (h->trace_ready) {
+        v2_trace_free(&h->trace);
+    }
+    free(h);
+}
+
+/* Name of the program the boot disk starts, from TITLE.SYS (offset 8), or VBOOT.X. */
+static void boot_program_name(v2_hle *h, char *out, size_t capacity)
+{
+    const v2_fat_volume *volume = v2_fdd_volume(&h->fdd, 0);
+    uint8_t *data = NULL;
+    size_t size = 0;
+
+    snprintf(out, capacity, "VBOOT.X");
+    if (volume != NULL && v2_fat_read_path(volume, "TITLE.SYS", &data, &size, NULL)) {
+        if (size >= 0x18) {
+            char name[17];
+            size_t length = 0;
+
+            while (length < 16 && data[8 + length] > 0x20 && data[8 + length] < 0x7F) {
+                name[length] = (char)data[8 + length];
+                ++length;
+            }
+            name[length] = '\0';
+            if (length > 0) {
+                snprintf(out, capacity, "%s", name);
+            }
+        }
+        free(data);
+        V2_LOGI(LOG_TAG, "TITLE.SYS names %s as the program to start", out);
+    } else {
+        V2_LOGW(LOG_TAG, "no TITLE.SYS on the boot disk: starting %s", out);
+    }
+}
+
+bool v2_hle_boot(v2_hle *h)
+{
+    v2_machine *m = h->m;
+    v2_m68k_cpu *cpu = &m->cpu;
+    char program[32];
+
+    v2_machine_reset(m);
+
+    /* IPL ROM area: every entry point holds an RTE, in case a program reads them. */
+    for (uint32_t offset = 0; offset < HLE_HOOK_END - V2_ROM_BASE; offset += 2) {
+        m->rom[offset] = 0x4E;
+        m->rom[offset + 1] = 0x73;
+    }
+    /* Exception vectors and IOCS call table. */
+    hle_write32(h, 0, HLE_SYSTEM_STACK);
+    hle_write32(h, 4, HLE_VECTOR_ENTRY(1));
+    for (unsigned vector = 2; vector < 256; ++vector) {
+        hle_write32(h, vector * 4u, HLE_VECTOR_ENTRY(vector));
+    }
+    for (unsigned number = 0; number < 256; ++number) {
+        hle_write32(h, HLE_IOCS_TABLE + number * 4u, HLE_IOCS_ENTRY(number));
+    }
+    /* MFP: vectors $40-$4F, automatic end of interrupt. */
+    v2_bus_write8(m, 0xE88001u + 2u * V2_MFP_VR, 0x40);
+    /*
+     * DMAC: normal and error interrupt vectors $64-$6B for channels 0-3, as the
+     * IPL sets them; the game installs its ADPCM handlers on $6A/$6B and leaves
+     * these registers alone.
+     */
+    for (unsigned ch = 0; ch < 4; ++ch) {
+        v2_bus_write8(m, 0xE84025u + 0x40u * ch, (uint8_t)(0x64u + 2u * ch));
+        v2_bus_write8(m, 0xE84027u + 0x40u * ch, (uint8_t)(0x65u + 2u * ch));
+    }
+
+    cpu->hook_start = V2_ROM_BASE;
+    cpu->hook_end = HLE_HOOK_END;
+    cpu->hook = hle_hook;
+    cpu->hook_context = h;
+    cpu->watch[0] = GLANG_HEADER;
+    cpu->watch[1] = OVERLAY_TEXT;
+    cpu->watch_count = 2;
+    cpu->watcher = on_watch;
+    cpu->watch_context = h;
+    cpu->sr = V2_SR_S | V2_SR_IPL;
+    cpu->a[7] = HLE_SYSTEM_STACK;
+    cpu->halted = false;
+
+    iocs_init(h);
+    dos_init(h);
+    V2_LOGI(LOG_TAG, "system ready: %u KiB of RAM, programs from $%06X, system stack at $%06X",
+            m->ram_size / 1024u, (unsigned)HLE_USER_MEMORY, (unsigned)HLE_SYSTEM_STACK);
+    boot_program_name(h, program, sizeof program);
+    if (!dos_start_boot_program(h, program)) {
+        snprintf(h->stop_reason, sizeof h->stop_reason, "cannot start %s", program);
+        h->stopped = true;
+        cpu->halted = true;
+        return false;
+    }
+    return true;
+}
+
+void v2_hle_set_key(v2_hle *h, unsigned scancode, bool pressed)
+{
+    if (scancode == 0 || scancode >= 128) {
+        return;
+    }
+    if (pressed) {
+        h->keys[scancode >> 3] |= (uint8_t)(1u << (scancode & 7u));
+    } else {
+        h->keys[scancode >> 3] &= (uint8_t)~(1u << (scancode & 7u));
+    }
+}
+
+void v2_hle_set_joystick(v2_hle *h, unsigned port, uint8_t bits)
+{
+    if (port < 2) {
+        h->m->joystick[port] = bits;
+    }
+}
+
+void v2_hle_begin_frame(v2_hle *h)
+{
+    uint8_t *matrix = v2_machine_ram(h->m, HLE_KEY_MATRIX, sizeof h->keys);
+
+    if (matrix != NULL) {
+        memcpy(matrix, h->keys, sizeof h->keys);
+    }
+}
+
+bool v2_hle_stopped(const v2_hle *h)
+{
+    return h->stopped || h->m->cpu.halted;
+}
+
+const char *v2_hle_stop_reason(const v2_hle *h)
+{
+    return h->stop_reason;
+}
+
+void v2_hle_describe(const v2_hle *h, char *out, size_t capacity)
+{
+    const v2_m68k_cpu *cpu = &h->m->cpu;
+
+    snprintf(out, capacity, "%s PC $%06X%s", hle_module_at(h, cpu->last_pc), cpu->last_pc,
+             cpu->stopped ? " (STOP)" : "");
+}
+
+void v2_hle_log_state(v2_hle *h)
+{
+    hle_log_cpu(h, V2_LOG_INFO);
+}
+
+void v2_hle_shutdown(v2_hle *h, const char *trace_path)
+{
+    char line[512];
+    size_t length = 0;
+
+    for (unsigned n = 0; n < 256; ++n) {
+        if (h->iocs_count[n] != 0 && length + 32 < sizeof line) {
+            const char *name = v2_iocs_name(n);
+
+            length +=
+                (size_t)snprintf(line + length, sizeof line - length, " %s:%llu",
+                                 name != NULL ? name : "?", (unsigned long long)h->iocs_count[n]);
+        }
+    }
+    V2_LOGI(LOG_TAG, "IOCS calls:%s", length > 0 ? line : " none");
+    length = 0;
+    for (unsigned n = 0; n < 256; ++n) {
+        if (h->dos_count[n] != 0 && length + 32 < sizeof line) {
+            const char *name = v2_dos_name(n);
+
+            length +=
+                (size_t)snprintf(line + length, sizeof line - length, " %s:%llu",
+                                 name != NULL ? name : "?", (unsigned long long)h->dos_count[n]);
+        }
+    }
+    V2_LOGI(LOG_TAG, "DOS calls:%s", length > 0 ? line : " none");
+    length = 0;
+    for (unsigned n = 0; n < 256; ++n) {
+        if (h->vector_count[n] != 0 && length + 32 < sizeof line) {
+            length += (size_t)snprintf(line + length, sizeof line - length, " $%02X:%llu", n,
+                                       (unsigned long long)h->vector_count[n]);
+        }
+    }
+    if (length > 0) {
+        V2_LOGI(LOG_TAG, "exceptions without a handler:%s", line);
+    }
+    if (h->b_super_nested > 0) {
+        V2_LOGI(LOG_TAG, "_B_SUPER calls without effect (already in the requested mode): %u",
+                h->b_super_nested);
+    }
+    {
+        const v2_mfp *mfp = &h->m->mfp;
+
+        length = 0;
+        for (unsigned ch = 0; ch < 16; ++ch) {
+            if (mfp->interrupts[ch] != 0 && length + 32 < sizeof line) {
+                length += (size_t)snprintf(line + length, sizeof line - length,
+                                           " vector $%02X:%llu", (mfp->vr & 0xF0u) | ch,
+                                           (unsigned long long)mfp->interrupts[ch]);
+            }
+        }
+        V2_LOGI(LOG_TAG, "MFP interrupts:%s", length > 0 ? line : " none");
+    }
+    V2_LOGI(LOG_TAG, "floppy: %llu sectors read, %llu written, %u disk changes",
+            (unsigned long long)h->fdd.sectors_read, (unsigned long long)h->fdd.sectors_written,
+            h->fdd.ejects);
+    v2_machine_log_io_summary(h->m);
+    if (h->trace_ready && trace_path != NULL) {
+        v2_trace_write(&h->trace, trace_path);
+    }
+}
