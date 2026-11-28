@@ -27,6 +27,7 @@ int main(void)
     test_video();
     test_font();
     test_input();
+    test_sound();
     printf("%d checks, %d failures\n", g_test_checks, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

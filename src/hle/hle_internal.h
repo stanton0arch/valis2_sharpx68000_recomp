@@ -23,7 +23,9 @@
 /* System memory, below the first program (Human68k's place). */
 enum {
     HLE_IOCS_TABLE = 0x000400,
-    HLE_KEY_MATRIX = 0x000800, /* IOCS work: state of the 16 key groups */
+    HLE_KEY_MATRIX = 0x000800,  /* IOCS work: state of the 16 key groups */
+    HLE_ADPCM_CHAIN = 0x000C00, /* IOCS work: DMA array chain of a long _ADPCMOUT */
+    HLE_ADPCM_CHAIN_ENTRIES = 170,
     HLE_ENVIRONMENT = 0x027000,
     HLE_ENVIRONMENT_SIZE = 0x400,
     HLE_SYSTEM_STACK = 0x028000, /* top of the supervisor stack of the system */

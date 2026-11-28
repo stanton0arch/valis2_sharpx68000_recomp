@@ -260,8 +260,18 @@ static void refresh_gpip(v2_machine *m)
 }
 
 /* ---------------------------------------------------------------------------------------------
- * Devices with timing: OPM timers, DMAC transfers
+ * Devices with timing: OPM timers, ADPCM voice, DMAC transfers
  */
+
+enum {
+    DMAC_EMPTY_BLOCKS_MAX = 16, /* empty chained blocks in a row before a count error */
+    DMAC_ERROR_COUNT = 0x0D,    /* error codes (CER) */
+    DMAC_ERROR_SOFTWARE_ABORT = 0x11
+};
+
+static void adpcm_advance(v2_machine *m, uint64_t now);
+static void adpcm_sync(v2_machine *m);
+static void adpcm_configure(v2_machine *m);
 
 static uint32_t opm_period_a(const v2_opm *o)
 {
@@ -312,10 +322,24 @@ static void opm_write(v2_machine *m, uint8_t value)
     const uint8_t reg = o->address;
     const uint8_t previous = o->reg[reg];
 
+    if (reg == 0x1B) {
+        adpcm_sync(m); /* the samples due until now keep the previous ADPCM clock */
+    }
     o->reg[reg] = value;
     ++o->writes;
     ++m->io_log->opm_writes[reg];
+    if (m->sound.opm_write != NULL) {
+        m->sound.opm_write(m->sound.context, m->cpu.cycles, reg, value);
+    }
+    if (reg == 0x1B) {
+        adpcm_configure(m);
+    }
     if (reg == 0x14) {
+        if ((value & 0x80) && !o->csm_warned) {
+            o->csm_warned = true;
+            V2_LOGW(LOG_TAG, "OPM CSM mode (key-on by timer A) requested at PC $%06X: not emulated",
+                    m->cpu.last_pc);
+        }
         if (value & 0x10) {
             o->status &= (uint8_t)~0x01u;
         }
@@ -333,15 +357,85 @@ static void opm_write(v2_machine *m, uint8_t value)
     }
 }
 
-/* ADPCM sample clock: 8 or 4 MHz (OPM CT1) divided by 1024, 768 or 512 (PPI port C bits 2-3). */
-static uint32_t adpcm_cycles_per_byte(const v2_machine *m)
+/*
+ * CPU cycles per ADPCM sample: 8 or 4 MHz (OPM register $1B bit 7, the CT2
+ * output, set for 4 MHz: the game's drivers and the IPL code GLANG carries set
+ * it for the 3.9 and 5.2 kHz rates) divided by 1024, 768 or 512 (PPI port C
+ * bits 2-3). 640 cycles at 15.6 kHz.
+ */
+static uint32_t adpcm_period(const v2_machine *m)
 {
     static const uint32_t dividers[4] = {1024, 768, 512, 512};
     const uint32_t clock = (m->opm.reg[0x1B] & 0x80) ? 4000000u : 8000000u;
     const uint32_t divider = dividers[(m->ppi_c >> 2) & 3u];
 
-    /* Two samples per byte. */
-    return (uint32_t)((uint64_t)V2_CPU_CLOCK_HZ * 2u * divider / clock);
+    return (uint32_t)((uint64_t)V2_CPU_CLOCK_HZ * divider / clock);
+}
+
+/*
+ * Outputs switched on by PPI port C: a set bit 0 cuts the right output, a set
+ * bit 1 the left one. The IPL code (copied in GLANG) turns the IOCS output
+ * mode 1 (left) into bit 0 and mode 2 (right) into bit 1.
+ */
+static unsigned adpcm_outputs(const v2_machine *m)
+{
+    return ((m->ppi_c & 0x02) ? 0u : V2_ADPCM_LEFT) | ((m->ppi_c & 0x01) ? 0u : V2_ADPCM_RIGHT);
+}
+
+static void adpcm_emit(v2_machine *m, uint64_t cycle)
+{
+    const v2_adpcm *a = &m->adpcm;
+
+    if (m->sound.adpcm_output != NULL) {
+        m->sound.adpcm_output(m->sound.context, cycle, a->playing ? a->decoder.signal : 0,
+                              a->outputs);
+    }
+}
+
+/* Takes the clock and outputs set by OPM register $1B and PPI port C. */
+static void adpcm_configure(v2_machine *m)
+{
+    v2_adpcm *a = &m->adpcm;
+    const unsigned outputs = adpcm_outputs(m);
+
+    a->period = adpcm_period(m);
+    if (outputs != a->outputs) {
+        a->outputs = outputs;
+        adpcm_emit(m, m->cpu.cycles);
+    }
+}
+
+/* A data byte (from the DMAC): its low nibble is decoded at the next sample. */
+static void adpcm_receive(v2_machine *m, uint8_t value)
+{
+    m->adpcm.data = value;
+    m->adpcm.high_nibble = false;
+}
+
+/*
+ * Command register: bit 0 stops, bit 1 plays (the decoder starts again from
+ * its reset state), bit 2 records.
+ */
+static void adpcm_command(v2_machine *m, uint8_t value, uint64_t cycle)
+{
+    v2_adpcm *a = &m->adpcm;
+    const bool was_playing = a->playing;
+
+    a->command = value;
+    a->playing = (value & 0x01) == 0 && (value & 0x02) != 0;
+    if (a->playing && !was_playing) {
+        a->high_nibble = false;
+        v2_msm6258_reset(&a->decoder);
+        ++a->starts;
+        V2_LOGT(LOG_TAG, "ADPCM playback starts at frame %llu (%u cycles per sample)",
+                (unsigned long long)m->raster.frame, (unsigned)a->period);
+    } else if (was_playing && !a->playing) {
+        adpcm_emit(m, cycle);
+    }
+    if ((value & 0x05) == 0x04 && !a->record_warned) {
+        a->record_warned = true;
+        V2_LOGW(LOG_TAG, "ADPCM recording requested at PC $%06X: not emulated", m->cpu.last_pc);
+    }
 }
 
 static uint8_t *dmac_channel(v2_machine *m, unsigned ch)
@@ -349,13 +443,25 @@ static uint8_t *dmac_channel(v2_machine *m, unsigned ch)
     return &m->dmac.reg[ch * 0x40u];
 }
 
+/* Bytes per transfer (OCR bits 4-5): byte, word, long word, or byte on an 8-bit port. */
+static uint32_t dmac_unit(const uint8_t *r)
+{
+    switch ((r[0x05] >> 4) & 3u) {
+    case 1:
+        return 2;
+    case 2:
+        return 4;
+    default:
+        return 1;
+    }
+}
+
 /* Bytes of the transfer described by a channel's registers (normal, array chain, link array). */
 static uint32_t dmac_transfer_bytes(v2_machine *m, unsigned ch)
 {
     const uint8_t *r = dmac_channel(m, ch);
     const unsigned chain = (r[0x05] >> 2) & 3u;
-    const unsigned operand = (r[0x05] >> 4) & 3u; /* 0 byte, 1 word, 2 long */
-    const uint32_t unit = operand == 0 ? 1u : (operand == 1 ? 2u : 4u);
+    const uint32_t unit = dmac_unit(r);
     uint32_t bytes = 0;
 
     if (chain == 2 || chain == 3) {
@@ -387,19 +493,183 @@ static uint32_t dmac_transfer_bytes(v2_machine *m, unsigned ch)
     return bytes;
 }
 
+static uint32_t dmac_reg24(const uint8_t *r, unsigned offset)
+{
+    return v2_read_be32(&r[offset]) & 0xFFFFFFu;
+}
+
+/*
+ * Loads the next block of a chained transfer into MAR and MTC: from the array
+ * at BAR (6-byte entries, BTC of them left) or from the link entry at BAR
+ * (10 bytes, the last 4 the address of the next entry, 0 at the end of the
+ * chain). False when the chain is over.
+ */
+static bool dmac_load_block(v2_machine *m, uint8_t *r, bool first)
+{
+    const unsigned chain = (r[0x05] >> 2) & 3u;
+    const uint32_t entry = dmac_reg24(r, 0x1C);
+
+    if (chain == 2) {
+        const uint16_t left = v2_read_be16(&r[0x1A]);
+
+        if (left == 0) {
+            return false;
+        }
+        v2_write_be16(&r[0x1A], (uint16_t)(left - 1u));
+        v2_write_be32(&r[0x1C], entry + 6u);
+    } else if (chain == 3) {
+        if (!first && entry == 0) {
+            return false;
+        }
+        v2_write_be32(&r[0x1C], v2_bus_read32(m, entry + 6u));
+    } else {
+        return false;
+    }
+    v2_write_be32(&r[0x0C], v2_bus_read32(m, entry));
+    v2_write_be16(&r[0x0A], v2_bus_read16(m, entry + 4u));
+    return true;
+}
+
+/* Ends the operation of channel 3 at a CPU cycle: complete, or stopped by an error (CER code). */
+static void dmac_adpcm_end(v2_machine *m, uint8_t *r, uint8_t error, uint64_t cycle)
+{
+    r[0x00] = (uint8_t)((r[0x00] & ~0x08u) | 0x80u | (error != 0 ? 0x10u : 0u));
+    if (error != 0) {
+        r[0x01] = error;
+    }
+    m->dmac.running[3] = false;
+    V2_LOGD("dmac", "channel 3 %s at frame %llu (%.2f s)",
+            error != 0 ? "stopped by an error" : "complete", (unsigned long long)m->raster.frame,
+            (double)cycle / V2_CPU_CLOCK_HZ);
+    v2_machine_update_irq(m);
+}
+
+/* Channel 3 finished its block: goes on with the next one; false once the operation is over. */
+static bool dmac_adpcm_next_block(v2_machine *m, uint8_t *r, uint64_t cycle)
+{
+    const unsigned chain = (r[0x05] >> 2) & 3u;
+
+    if (chain == 2 || chain == 3) {
+        if (dmac_load_block(m, r, false)) {
+            return true;
+        }
+    } else if (r[0x07] & 0x40) {
+        /* Continue mode: the next block comes from BAR and BTC. */
+        memcpy(&r[0x0C], &r[0x1C], 4);
+        memcpy(&r[0x0A], &r[0x1A], 2);
+        r[0x07] &= (uint8_t)~0x40u;
+        r[0x00] |= 0x40; /* block transfer complete */
+        v2_machine_update_irq(m);
+        return true;
+    }
+    dmac_adpcm_end(m, r, 0, cycle);
+    return false;
+}
+
+static uint8_t dmac_read_byte(v2_machine *m, uint32_t address)
+{
+    return address < m->ram_size ? m->ram[address] : v2_bus_read8(m, address);
+}
+
+static void dmac_write_byte(v2_machine *m, uint32_t address, uint8_t value, uint64_t cycle)
+{
+    if (address >= 0xE92000 && address < 0xE94000) {
+        /* The ADPCM voice, without the CPU access bookkeeping. */
+        if ((address & 3u) == 3) {
+            adpcm_receive(m, value);
+        } else if ((address & 3u) == 1) {
+            adpcm_command(m, value, cycle);
+        }
+    } else if (address < m->ram_size) {
+        m->ram[address] = value;
+    } else {
+        v2_bus_write8(m, address, value);
+    }
+}
+
+static uint32_t dmac_count(uint32_t address, unsigned mode)
+{
+    /* SCR fields: 1 counts up, 2 counts down, otherwise the address stays. */
+    return mode == 1 ? address + 1u : (mode == 2 ? address - 1u : address);
+}
+
+/* The ADPCM voice asks channel 3 for a byte (cycle: time of the request). */
+static void dmac_adpcm_request(v2_machine *m, uint64_t cycle)
+{
+    uint8_t *r = dmac_channel(m, 3);
+    unsigned empty = 0;
+    uint32_t mar;
+    uint32_t dar;
+    uint8_t value;
+
+    if (!m->dmac.running[3] || (r[0x07] & 0x20) != 0) {
+        return; /* idle, or halted (CCR bit 5) */
+    }
+    while (v2_read_be16(&r[0x0A]) == 0) {
+        if (++empty > DMAC_EMPTY_BLOCKS_MAX) {
+            V2_LOGW("dmac", "channel 3: %u empty blocks in a row, stopped (count error)",
+                    (unsigned)DMAC_EMPTY_BLOCKS_MAX);
+            dmac_adpcm_end(m, r, DMAC_ERROR_COUNT, cycle);
+            return;
+        }
+        if (!dmac_adpcm_next_block(m, r, cycle)) {
+            return;
+        }
+    }
+    if (dmac_unit(r) != 1 && !m->dmac.size_warned) {
+        m->dmac.size_warned = true;
+        V2_LOGW("dmac", "channel 3 set for %u-byte operands (OCR $%02X): transferred as bytes",
+                (unsigned)dmac_unit(r), r[0x05]);
+    }
+    mar = dmac_reg24(r, 0x0C);
+    dar = dmac_reg24(r, 0x14);
+    if (r[0x05] & 0x80) {
+        /* Device to memory. */
+        value = dmac_read_byte(m, dar);
+        dmac_write_byte(m, mar, value, cycle);
+    } else {
+        value = dmac_read_byte(m, mar);
+        dmac_write_byte(m, dar, value, cycle);
+    }
+    v2_write_be32(&r[0x0C], dmac_count(mar, (r[0x06] >> 2) & 3u) & 0xFFFFFFu);
+    v2_write_be32(&r[0x14], dmac_count(dar, r[0x06] & 3u) & 0xFFFFFFu);
+    v2_write_be16(&r[0x0A], (uint16_t)(v2_read_be16(&r[0x0A]) - 1u));
+    ++m->dmac.bytes[3];
+    if (v2_read_be16(&r[0x0A]) == 0) {
+        dmac_adpcm_next_block(m, r, cycle);
+    }
+}
+
 static void dmac_start(v2_machine *m, unsigned ch)
 {
     uint8_t *r = dmac_channel(m, ch);
-    const uint32_t bytes = dmac_transfer_bytes(m, ch);
-    const uint32_t per_byte = ch == 3 ? adpcm_cycles_per_byte(m) : 2u;
 
     r[0x00] = (uint8_t)((r[0x00] & 0x0F) | 0x08); /* active */
     m->dmac.running[ch] = true;
-    m->dmac.busy_until[ch] = m->cpu.cycles + (uint64_t)bytes * per_byte;
-    V2_LOGT("dmac", "channel %u start: %u bytes, %u cycles per byte, CCR $%02X OCR $%02X", ch,
-            (unsigned)bytes, (unsigned)per_byte, r[0x07], r[0x05]);
+    if (ch == 3) {
+        /* Paced by the ADPCM voice: one byte every second sample. */
+        const unsigned chain = (r[0x05] >> 2) & 3u;
+
+        if ((chain == 2 || chain == 3) && !dmac_load_block(m, r, true)) {
+            dmac_adpcm_end(m, r, 0, m->cpu.cycles);
+            return;
+        }
+        V2_LOGD("dmac", "channel 3 starts at frame %llu (%.2f s): %u bytes from $%06X%s",
+                (unsigned long long)m->raster.frame, (double)m->cpu.cycles / V2_CPU_CLOCK_HZ,
+                (unsigned)v2_read_be16(&r[0x0A]), (unsigned)dmac_reg24(r, 0x0C),
+                chain == 3 ? " (link chain)" : (chain == 2 ? " (array chain)" : ""));
+        return;
+    }
+    {
+        const uint32_t bytes = dmac_transfer_bytes(m, ch);
+
+        m->dmac.busy_until[ch] = m->cpu.cycles + (uint64_t)bytes * 2u;
+        V2_LOGT("dmac", "channel %u start: %u bytes, CCR $%02X OCR $%02X", ch, (unsigned)bytes,
+                r[0x07], r[0x05]);
+    }
 }
 
+/* Channels 0-2: the transfer time has elapsed. */
 static void dmac_complete(v2_machine *m, unsigned ch)
 {
     uint8_t *r = dmac_channel(m, ch);
@@ -441,6 +711,9 @@ static void dmac_write(v2_machine *m, uint32_t offset, uint8_t value)
         m->dmac.reg[0xFF] = value;
         return;
     }
+    if (ch == 3) {
+        adpcm_sync(m); /* the bytes due until now go with the previous settings */
+    }
     switch (reg) {
     case 0x00: /* CSR: writing 1 clears the status bits */
         r[0x00] &= (uint8_t)~(value & 0xF6u);
@@ -455,7 +728,7 @@ static void dmac_write(v2_machine *m, uint32_t offset, uint8_t value)
             if (m->dmac.running[ch]) {
                 m->dmac.running[ch] = false;
                 r[0x00] = (uint8_t)((r[0x00] & ~0x08u) | 0x90u);
-                r[0x01] = 0x11;
+                r[0x01] = DMAC_ERROR_SOFTWARE_ABORT;
             }
         } else if (value & 0x80) {
             dmac_start(m, ch);
@@ -492,12 +765,43 @@ static void advance_devices(v2_machine *m, uint64_t now)
             refresh_gpip(m);
         }
     }
-    for (unsigned ch = 0; ch < 4; ++ch) {
+    adpcm_advance(m, now);
+    for (unsigned ch = 0; ch < 3; ++ch) {
         if (m->dmac.running[ch] && now >= m->dmac.busy_until[ch]) {
             dmac_complete(m, ch);
         }
     }
     v2_machine_update_irq(m);
+}
+
+/* Runs the ADPCM sample clock up to a CPU cycle: DMA requests, then decoding while playing. */
+static void adpcm_advance(v2_machine *m, uint64_t now)
+{
+    v2_adpcm *a = &m->adpcm;
+
+    while (a->next_tick <= now) {
+        const uint64_t tick = a->next_tick;
+
+        a->next_tick += a->period;
+        if (a->request_phase) {
+            dmac_adpcm_request(m, tick);
+        }
+        a->request_phase = !a->request_phase;
+        if (a->playing) {
+            const unsigned nibble = a->high_nibble ? (unsigned)(a->data >> 4) : (a->data & 15u);
+
+            a->high_nibble = !a->high_nibble;
+            v2_msm6258_decode(&a->decoder, nibble);
+            ++a->samples;
+            adpcm_emit(m, tick);
+        }
+    }
+}
+
+/* Brings the ADPCM voice up to the current CPU cycle, before a register change affecting it. */
+static void adpcm_sync(v2_machine *m)
+{
+    adpcm_advance(m, m->cpu.cycles);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -708,9 +1012,9 @@ static uint8_t io_read_byte(v2_machine *m, uint32_t a)
     }
     if (a >= 0xE92000 && a < 0xE94000) {
         const uint32_t offset = (a - 0xE92000u) & 3u;
-        const uint8_t v = (offset == 1) ? (uint8_t)((m->adpcm_command & 2) ? 0x40 : 0xC0) : 0xFF;
+        const uint8_t v = (offset == 1) ? (uint8_t)(m->adpcm.playing ? 0x40 : 0xC0) : 0xFF;
 
-        io_note(m, 0xE92000u + offset, false, 1, v, IO_STORED);
+        io_note(m, 0xE92000u + offset, false, 1, v, IO_MODELLED);
         return v;
     }
     if (a >= 0xE9A000 && a < 0xE9C000) {
@@ -730,7 +1034,7 @@ static uint8_t io_read_byte(v2_machine *m, uint32_t a)
         default:
             break;
         }
-        io_note(m, 0xE9A000u + offset, false, 1, v, offset <= 3 ? IO_MODELLED : IO_STORED);
+        io_note(m, 0xE9A000u + offset, false, 1, v, offset <= 5 ? IO_MODELLED : IO_STORED);
         return v;
     }
     if (a >= 0xE9C000 && a < 0xE9E000) {
@@ -784,10 +1088,8 @@ static void io_write_byte(v2_machine *m, uint32_t a, uint8_t value)
             m->opm.address = value;
             io_note(m, 0xE90001, true, 1, value, IO_MODELLED);
         } else if (offset == 3) {
-            const uint8_t reg = m->opm.address;
-            const bool timer = reg == 0x10 || reg == 0x11 || reg == 0x12 || reg == 0x14;
-
-            io_note(m, 0xE90003, true, 1, value, timer ? IO_MODELLED : IO_STORED);
+            /* Timers here, sound through the sound hooks. */
+            io_note(m, 0xE90003, true, 1, value, IO_MODELLED);
             opm_write(m, value);
         } else {
             io_note(m, 0xE90000u + offset, true, 1, value, IO_UNHANDLED);
@@ -797,15 +1099,20 @@ static void io_write_byte(v2_machine *m, uint32_t a, uint8_t value)
     if (a >= 0xE92000 && a < 0xE94000) {
         const uint32_t offset = (a - 0xE92000u) & 3u;
 
+        adpcm_sync(m);
         if (offset == 1) {
-            m->adpcm_command = value;
+            adpcm_command(m, value, m->cpu.cycles);
+        } else if (offset == 3) {
+            adpcm_receive(m, value);
         }
-        io_note(m, 0xE92000u + offset, true, 1, value, IO_STORED);
+        io_note(m, 0xE92000u + offset, true, 1, value, IO_MODELLED);
         return;
     }
     if (a >= 0xE9A000 && a < 0xE9C000) {
         const uint32_t offset = (a - 0xE9A000u) & 7u;
+        const uint8_t before = m->ppi_c;
 
+        adpcm_sync(m);
         if (offset == 5) {
             m->ppi_c = value;
         } else if (offset == 7) {
@@ -821,7 +1128,11 @@ static void io_write_byte(v2_machine *m, uint32_t a, uint8_t value)
                 }
             }
         }
-        io_note(m, 0xE9A000u + offset, true, 1, value, IO_STORED);
+        if (((m->ppi_c ^ before) & 0x0Fu) != 0) {
+            adpcm_configure(m); /* ADPCM rate (bits 2-3) and outputs (bits 0-1) */
+        }
+        io_note(m, 0xE9A000u + offset, true, 1, value,
+                (offset == 5 || offset == 7) ? IO_MODELLED : IO_STORED);
         return;
     }
     if (a >= 0xE9C000 && a < 0xE9E000) {
@@ -1282,6 +1593,33 @@ void v2_machine_set_line_hook(v2_machine *m, v2_machine_line_hook hook, void *co
     m->line_hook_context = context;
 }
 
+void v2_machine_set_sound_hooks(v2_machine *m, const v2_machine_sound_hooks *hooks)
+{
+    if (hooks != NULL) {
+        m->sound = *hooks;
+    } else {
+        memset(&m->sound, 0, sizeof m->sound);
+    }
+}
+
+uint64_t v2_machine_sound_time(const v2_machine *m)
+{
+    /* The ADPCM voice has run at least this far; the CPU, which writes the OPM, too. */
+    return m->devices_time < m->cpu.cycles ? m->devices_time : m->cpu.cycles;
+}
+
+void v2_machine_log_sound_summary(const v2_machine *m)
+{
+    const double rate = (double)V2_CPU_CLOCK_HZ / (double)m->adpcm.period;
+
+    V2_LOGI(LOG_TAG,
+            "sound: %llu OPM register writes; ADPCM: %llu playbacks, %llu samples decoded "
+            "(%.1f s at the last rate, %.0f Hz), %llu bytes by DMA, %s at the end",
+            (unsigned long long)m->opm.writes, (unsigned long long)m->adpcm.starts,
+            (unsigned long long)m->adpcm.samples, (double)m->adpcm.samples / rate, rate,
+            (unsigned long long)m->dmac.bytes[3], m->adpcm.playing ? "playing" : "stopped");
+}
+
 void v2_machine_reset(v2_machine *m)
 {
     /* 768x512 31 kHz timing, as after power-on. */
@@ -1303,7 +1641,11 @@ void v2_machine_reset(v2_machine *m)
     memset(m->ioc, 0, sizeof m->ioc);
     m->ppi_c = 0x0B; /* ADPCM outputs off, 15.6 kHz divider */
     m->ppi_control = 0;
-    m->adpcm_command = 0;
+    memset(&m->adpcm, 0, sizeof m->adpcm);
+    m->adpcm.period = adpcm_period(m);
+    m->adpcm.outputs = adpcm_outputs(m);
+    m->adpcm.next_tick = m->cpu.cycles + m->adpcm.period;
+    m->adpcm.request_phase = true;
     m->joystick[0] = 0xFF;
     m->joystick[1] = 0xFF;
     memset(&m->raster, 0, sizeof m->raster);

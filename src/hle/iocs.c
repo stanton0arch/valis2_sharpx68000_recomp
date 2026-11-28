@@ -5,7 +5,8 @@
  * describes the call, and the standard IOCS call list otherwise. Display
  * calls set the video registers the same way the game sets them itself; text
  * output is drawn into the text VRAM with the character ROM image (and
- * logged). Sound calls are accepted and logged: sound comes with a later stage.
+ * logged). ADPCM calls program the DMAC, the PPI and the ADPCM voice as the
+ * IPL code does (GLANG carries a copy of it); recording is not emulated.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +28,143 @@ static v2_m68k_cpu *cpu_of(v2_hle *h)
 static void set_d0(v2_hle *h, uint32_t value)
 {
     cpu_of(h)->d[0] = value;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * ADPCM
+ */
+
+enum {
+    ADPCM_BLOCK_MAX = 0xFF00, /* bytes per DMA block of _ADPCMOUT */
+    /* DMAC channel 3 operation (OCR): bytes to an 8-bit device on its request, chained or not. */
+    ADPCM_OCR_NORMAL = 0x32,
+    ADPCM_OCR_ARRAY = 0x3A,
+    ADPCM_OCR_LINK = 0x3E
+};
+
+/* Stops the voice and its DMA transfer (no end interrupt), outputs off. */
+static void adpcm_stop(v2_hle *h)
+{
+    v2_machine *m = h->m;
+
+    v2_bus_write8(m, 0xE9A007, 0x01); /* PPI port C bits 0 and 1 set: outputs off */
+    v2_bus_write8(m, 0xE9A007, 0x03);
+    v2_bus_write8(m, 0xE92001, 0x01);
+    v2_bus_write8(m, 0xE840C7, 0x10); /* software abort */
+    v2_bus_write8(m, 0xE840C0, 0xFF);
+}
+
+/*
+ * Rate and outputs of an IOCS mode word: bits 8-15 the rate (0-4: 3.9, 5.2,
+ * 7.8, 10.4, 15.6 kHz), bits 0-1 the outputs (1 left, 2 right, 3 both). As in
+ * the IPL code: the two lowest rates take the 4 MHz clock (OPM register $1B
+ * bit 7), the divider goes to PPI port C bits 2-3, and the outputs to bits 0-1
+ * where a set bit switches an output off (0 and 3 inverted, 1 and 2 kept).
+ */
+static void adpcm_set_mode(v2_hle *h, uint32_t mode)
+{
+    v2_machine *m = h->m;
+    unsigned rate = (mode >> 8) & 0xFFu;
+    unsigned outputs = mode & 3u;
+    uint8_t ct = m->opm.reg[0x1B];
+
+    if (rate > 4) {
+        rate = 4;
+    }
+    if (rate < 2) {
+        ct |= 0x80;
+    } else {
+        ct &= 0x7F;
+        rate -= 2;
+    }
+    if (outputs == 0 || outputs == 3) {
+        outputs ^= 3u;
+    }
+    v2_bus_write8(m, 0xE90001, 0x1B);
+    v2_bus_write8(m, 0xE90003, ct);
+    v2_bus_write8(m, 0xE9A005, (uint8_t)((m->ppi_c & 0xF0u) | rate << 2 | outputs));
+}
+
+/*
+ * Starts a playback on DMAC channel 3: a block (MAR, MTC) or a chain (BAR,
+ * BTC), with an interrupt at the end. A playback still running is stopped
+ * first (the IPL waits for the end of its own playbacks; the game only starts
+ * them over the endless silence its driver leaves running).
+ */
+static void adpcm_play(v2_hle *h, uint32_t mode, uint8_t ocr, uint32_t mar, uint16_t mtc,
+                       uint32_t bar, uint16_t btc)
+{
+    v2_machine *m = h->m;
+
+    adpcm_stop(h);
+    v2_bus_write8(m, 0xE840C5, ocr);
+    v2_bus_write32(m, 0xE840CC, mar & 0xFFFFFFu);
+    v2_bus_write16(m, 0xE840CA, mtc);
+    v2_bus_write32(m, 0xE840DC, bar & 0xFFFFFFu);
+    v2_bus_write16(m, 0xE840DA, btc);
+    adpcm_set_mode(h, mode);
+    v2_bus_write8(m, 0xE840C7, 0x88); /* start, interrupt at the end */
+    v2_bus_write8(m, 0xE92001, 0x02); /* play */
+}
+
+/* _ADPCMOUT: d2 bytes at a1, cut into blocks of $FF00 bytes chained from the IOCS work area. */
+static void adpcm_out(v2_hle *h)
+{
+    v2_m68k_cpu *cpu = cpu_of(h);
+    const uint32_t address = cpu->a[1] & 0xFFFFFFu;
+    uint32_t size = cpu->d[2];
+
+    if (size <= ADPCM_BLOCK_MAX) {
+        adpcm_play(h, cpu->d[1], ADPCM_OCR_NORMAL, address, (uint16_t)size, 0, 0);
+        return;
+    }
+    if (size > (uint32_t)HLE_ADPCM_CHAIN_ENTRIES * ADPCM_BLOCK_MAX) {
+        V2_LOGW(LOG_TAG, "_ADPCMOUT of %u bytes: only the first %u are played", (unsigned)size,
+                (unsigned)(HLE_ADPCM_CHAIN_ENTRIES * ADPCM_BLOCK_MAX));
+        size = (uint32_t)HLE_ADPCM_CHAIN_ENTRIES * ADPCM_BLOCK_MAX;
+    }
+    {
+        uint16_t entries = 0;
+
+        for (uint32_t offset = 0; offset < size; offset += ADPCM_BLOCK_MAX) {
+            const uint32_t entry = HLE_ADPCM_CHAIN + 6u * entries;
+            const uint32_t left = size - offset;
+
+            hle_write32(h, entry, address + offset);
+            hle_write16(h, entry + 4, (uint16_t)(left < ADPCM_BLOCK_MAX ? left : ADPCM_BLOCK_MAX));
+            ++entries;
+        }
+        adpcm_play(h, cpu->d[1], ADPCM_OCR_ARRAY, 0, 0, HLE_ADPCM_CHAIN, entries);
+    }
+}
+
+/* _ADPCMSNS: 0 idle, 2 playing. */
+static uint32_t adpcm_status(v2_hle *h)
+{
+    const bool active = (h->m->dmac.reg[0xC0] & 0x08) != 0;
+
+    return (active && h->m->adpcm.playing) ? 2u : 0u;
+}
+
+/* _ADPCMMOD: 0 stops, 1 pauses (DMA halted), 2 resumes. */
+static void adpcm_control(v2_hle *h, uint32_t command)
+{
+    v2_machine *m = h->m;
+    const uint8_t ccr = m->dmac.reg[0xC7];
+
+    switch (command & 0xFFu) {
+    case 0:
+        adpcm_stop(h);
+        break;
+    case 1:
+        v2_bus_write8(m, 0xE840C7, (uint8_t)(ccr | 0x20u));
+        break;
+    case 2:
+        v2_bus_write8(m, 0xE840C7, (uint8_t)(ccr & ~0x20u));
+        break;
+    default:
+        break;
+    }
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -743,20 +881,32 @@ bool iocs_call(v2_hle *h, unsigned number)
         }
         break;
     }
-    case 0x60: /* _ADPCMOUT */
+    case 0x60: /* _ADPCMOUT: d1 mode, d2 bytes, a1 data */
+        adpcm_out(h);
+        set_d0(h, 0);
+        break;
+    case 0x62: /* _ADPCMAOT: d1 mode, d2 entries, a1 array chain */
+        adpcm_play(h, cpu->d[1], ADPCM_OCR_ARRAY, 0, 0, cpu->a[1], (uint16_t)cpu->d[2]);
+        set_d0(h, 0);
+        break;
+    case 0x64: /* _ADPCMLOT: d1 mode, a1 link chain */
+        adpcm_play(h, cpu->d[1], ADPCM_OCR_LINK, 0, 0, cpu->a[1], 0);
+        set_d0(h, 0);
+        break;
     case 0x61: /* _ADPCMINP */
-    case 0x62: /* _ADPCMAOT */
     case 0x63: /* _ADPCMAIN */
-    case 0x64: /* _ADPCMLOT */
     case 0x65: /* _ADPCMLIN */
-    case 0x67: /* _ADPCMMOD */
         if (!h->iocs_logged[number]) {
-            V2_LOGI(LOG_TAG, "%s accepted without sound (d1=$%X d2=$%X a1=$%06X)",
+            V2_LOGW(LOG_TAG, "%s: ADPCM recording is not emulated (d1=$%X d2=$%X a1=$%06X)",
                     v2_iocs_name(number), cpu->d[1], cpu->d[2], cpu->a[1]);
         }
         set_d0(h, 0);
         break;
-    case 0x66: /* _ADPCMSNS: idle */
+    case 0x66: /* _ADPCMSNS */
+        set_d0(h, adpcm_status(h));
+        break;
+    case 0x67: /* _ADPCMMOD: d1 0 stop, 1 pause, 2 resume */
+        adpcm_control(h, cpu->d[1]);
         set_d0(h, 0);
         break;
     case 0x68: /* _OPMSET */

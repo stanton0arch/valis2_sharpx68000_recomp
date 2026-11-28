@@ -31,5 +31,6 @@ void test_machine(void);
 void test_video(void);
 void test_font(void);
 void test_input(void);
+void test_sound(void);
 
 #endif

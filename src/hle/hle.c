@@ -492,8 +492,24 @@ static void default_exception(v2_hle *h, unsigned vector)
 
     ++h->vector_count[vector];
     if (vector >= 0x64 && vector <= 0x6B) {
-        /* DMAC interrupt without a handler: acknowledge it as the IPL does (clear CSR). */
+        /*
+         * DMAC interrupt left to the system: acknowledged as the IPL does (CSR
+         * cleared); at the end of an ADPCM transfer (the IOCS ADPCM calls end
+         * that way), the voice also stops, outputs off.
+         */
+        if (vector >= 0x6A) {
+            v2_bus_write8(h->m, 0xE9A007, 0x01);
+            v2_bus_write8(h->m, 0xE9A007, 0x03);
+            v2_bus_write8(h->m, 0xE92001, 0x01);
+        }
         v2_bus_write8(h->m, 0xE84000u + 0x40u * ((vector - 0x64u) / 2u), 0xFF);
+        if (!h->vector_logged[vector]) {
+            h->vector_logged[vector] = 1;
+            V2_LOGD(LOG_TAG, "DMAC interrupt $%02X served by the system (from $%06X, %s)", vector,
+                    hle_read32(h, frame + 2), hle_module_at(h, hle_read32(h, frame + 2)));
+        }
+        v2_m68k_return_from_exception(cpu);
+        return;
     }
     if (vector == V2_VEC_TRACE || is_interrupt_vector(vector) ||
         (vector >= V2_VEC_TRAP && vector < V2_VEC_TRAP + 15)) {
@@ -665,6 +681,18 @@ bool v2_hle_boot(v2_hle *h)
         v2_bus_write8(m, 0xE84025u + 0x40u * ch, (uint8_t)(0x64u + 2u * ch));
         v2_bus_write8(m, 0xE84027u + 0x40u * ch, (uint8_t)(0x65u + 2u * ch));
     }
+    /*
+     * Channel 3 set up for the ADPCM voice: the game's drivers only write its
+     * operation, addresses and counts, and GLANG not even its device address.
+     * Device control: cycle steal, 8-bit device; sequence: memory address
+     * counting up, device address fixed; supervisor data function codes.
+     */
+    v2_bus_write8(m, 0xE840C4, 0x80);
+    v2_bus_write8(m, 0xE840C6, 0x04);
+    v2_bus_write32(m, 0xE840D4, 0xE92003);
+    v2_bus_write8(m, 0xE840E9, 0x05);
+    v2_bus_write8(m, 0xE840F1, 0x05);
+    v2_bus_write8(m, 0xE840F9, 0x05);
 
     cpu->hook_start = V2_ROM_BASE;
     cpu->hook_end = HLE_HOOK_END;

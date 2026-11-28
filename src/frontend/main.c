@@ -4,11 +4,13 @@
  * Mounts the disk images, builds the emulated machine, its character ROM
  * image and its system software, boots the game and runs it in real time (one
  * emulated frame at the frame rate the CRTC is programmed for). The window
- * shows the picture drawn line by line by the video renderer.
+ * shows the picture drawn line by line by the video renderer; the sound of
+ * each frame goes to the audio device (and to a WAV file on request).
  */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,8 +19,10 @@
 #include "base/fs.h"
 #include "base/log.h"
 #include "base/png.h"
+#include "base/wav.h"
 #include "disk/disk_set.h"
 #include "font/cgrom.h"
+#include "frontend/audio.h"
 #include "frontend/display.h"
 #include "frontend/gamepad.h"
 #include "frontend/keymap.h"
@@ -27,6 +31,7 @@
 #include "hle/hle.h"
 #include "input/input.h"
 #include "machine/machine.h"
+#include "sound/sound.h"
 #include "v2_version.h"
 #include "video/video.h"
 
@@ -75,6 +80,9 @@ typedef struct options {
     bool window;
     bool trace;
     bool fast_disk;
+    bool sound;
+    unsigned volume; /* percent */
+    const char *wav_path;
     const char *rom_dir;
     const char *trace_path;
     const char *save_dir;
@@ -109,6 +117,10 @@ static void print_usage(void)
         "/patch-CRC\n"
         "  --fast-disk        disk accesses take no time (the game uses its loading times\n"
         "                     as delays, the opening most of all)\n"
+        "  --no-sound         no audio output\n"
+        "  --volume N         audio output volume, 0 to 100 (default 100)\n"
+        "  --wav FILE         record the sound to a WAV file (62500 Hz, 16-bit stereo),\n"
+        "                     with or without a window\n"
         "  --record FILE      record the inputs of the session (keys, joysticks)\n"
         "  --replay FILE      replay recorded inputs (same disk images and options);\n"
         "                     the live inputs take over at the end of the recording\n"
@@ -154,7 +166,7 @@ static bool needs_value(const char *arg)
         "--log",      "--log-level", "--frames",     "--rom",     "--ram",
         "--trace",    "--save-dir",  "--press",      "--capture", "--screenshot",
         "--font-dir", "--cgrom",     "--raw-screenshot", "--layers",  "--patch",
-        "--capture-every", "--dump-ram", "--record", "--replay"};
+        "--capture-every", "--dump-ram", "--record", "--replay", "--wav", "--volume"};
 
     for (size_t i = 0; i < V2_ARRAY_COUNT(with_value); ++i) {
         if (strcmp(arg, with_value[i]) == 0) {
@@ -183,6 +195,8 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             opt->trace = false;
         } else if (strcmp(arg, "--fast-disk") == 0) {
             opt->fast_disk = true;
+        } else if (strcmp(arg, "--no-sound") == 0) {
+            opt->sound = false;
         } else if (needs_value(arg)) {
             if (value == NULL) {
                 fprintf(stderr, "error: %s needs a value\n", arg);
@@ -213,6 +227,8 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                 opt->record_path = value;
             } else if (strcmp(arg, "--replay") == 0) {
                 opt->replay_path = value;
+            } else if (strcmp(arg, "--wav") == 0) {
+                opt->wav_path = value;
             } else if (strcmp(arg, "--layers") == 0) {
                 opt->layers = 0;
                 for (const char *c = value; *c != '\0'; ++c) {
@@ -293,6 +309,12 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                         return PARSE_ERROR;
                     }
                     opt->ram_mb = (unsigned)number;
+                } else if (strcmp(arg, "--volume") == 0) {
+                    if (number > 100) {
+                        fprintf(stderr, "error: --volume takes 0 to 100\n");
+                        return PARSE_ERROR;
+                    }
+                    opt->volume = (unsigned)number;
                 } else {
                     opt->max_frames = number;
                 }
@@ -411,6 +433,10 @@ typedef struct session {
     bool machine_ready;
     v2_video *video;
     v2_hle *hle;
+    v2_sound *sound; /* NULL when the sound is neither played nor recorded */
+    v2_audio *audio; /* NULL without an audio device */
+    v2_wav wav;      /* --wav */
+    bool wav_open;
     char trace_path[PATH_CAPACITY];
     uint32_t patch_crc; /* CRC32 of the --patch file, 0 without one */
     bool fast;
@@ -886,7 +912,63 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
                      v2_hle_stop_reason(s->hle));
         return false;
     }
+    if ((opt->window && opt->sound) || opt->wav_path != NULL) {
+        s->sound = v2_sound_create();
+        if (s->sound == NULL) {
+            SDL_snprintf(message, capacity, "Not enough memory for the sound synthesizer.");
+            return false;
+        }
+        v2_sound_attach(s->sound, &s->machine);
+        V2_LOGI(LOG_TAG, "sound: YM2151 (ymfm) and MSM6258 ADPCM, %d Hz stereo", V2_SOUND_RATE);
+    }
+    if (opt->wav_path != NULL) {
+        if (!v2_wav_open(&s->wav, opt->wav_path, V2_SOUND_RATE, V2_SOUND_CHANNELS)) {
+            SDL_snprintf(message, capacity, "The sound file %s cannot be created: %s.",
+                         opt->wav_path, strerror(errno));
+            return false;
+        }
+        s->wav_open = true;
+        V2_LOGI(LOG_TAG, "sound recorded to %s", opt->wav_path);
+    }
     return start_inputs(s, message, capacity);
+}
+
+/* Hands the sound of the frame just run to the audio device and to the WAV file. */
+static void deliver_sound(session *s)
+{
+    const int16_t *samples;
+    size_t frames;
+
+    if (s->sound == NULL) {
+        return;
+    }
+    frames = v2_sound_render(s->sound, &samples);
+    if (frames == 0) {
+        return;
+    }
+    if (s->wav_open && !v2_wav_write(&s->wav, samples, frames) && !s->wav.full) {
+        V2_LOGW(LOG_TAG, "cannot write to %s: the sound recording stops", s->opt->wav_path);
+        v2_wav_close(&s->wav);
+        s->wav_open = false;
+    }
+    v2_audio_queue(s->audio, samples, frames, s->fast);
+}
+
+static void close_wav(session *s)
+{
+    if (s->wav_open) {
+        const double seconds = (double)s->wav.frames / V2_SOUND_RATE;
+
+        s->wav_open = false;
+        if (s->wav.full) {
+            V2_LOGW(LOG_TAG, "%s reached the 4 GiB limit of the WAV format", s->opt->wav_path);
+        }
+        if (v2_wav_close(&s->wav)) {
+            V2_LOGI(LOG_TAG, "%.1f s of sound written to %s", seconds, s->opt->wav_path);
+        } else {
+            V2_LOGW(LOG_TAG, "the sound file %s could not be completed", s->opt->wav_path);
+        }
+    }
 }
 
 static void end_session(session *s, double seconds)
@@ -913,6 +995,10 @@ static void end_session(session *s, double seconds)
         }
         V2_LOGI(LOG_TAG, "state at the end of the session:");
         v2_hle_log_state(s->hle);
+        v2_machine_log_sound_summary(&s->machine);
+        if (s->sound != NULL) {
+            v2_sound_log_summary(s->sound);
+        }
         v2_m68k_cache_stats(cpu, &hits, &misses);
         V2_LOGI(LOG_TAG,
                 "emulated %llu frames, %.2f s of machine time, %llu instructions, %llu cycles; "
@@ -936,6 +1022,9 @@ static void end_session(session *s, double seconds)
         v2_hle_destroy(s->hle);
         s->hle = NULL;
     }
+    close_wav(s);
+    v2_sound_destroy(s->sound);
+    s->sound = NULL;
     if (s->machine_ready) {
         v2_machine_set_line_hook(&s->machine, NULL, NULL);
         v2_machine_destroy(&s->machine);
@@ -961,6 +1050,7 @@ static bool run_frame(session *s, bool draw)
     v2_hle_begin_frame(s->hle);
     v2_video_set_drawing(s->video, draw || capture_wanted(s, s->machine.raster.frame + 1));
     v2_machine_run_frame(&s->machine);
+    deliver_sound(s);
     save_captures(s);
     return true;
 }
@@ -1147,6 +1237,8 @@ int main(int argc, char *argv[])
     opt.trace = true;
     opt.layers = V2_VIDEO_LAYER_ALL;
     opt.ram_mb = 2;
+    opt.sound = true;
+    opt.volume = 100;
     switch (parse_options(argc, argv, &opt)) {
     case PARSE_EXIT:
         return 0;
@@ -1212,7 +1304,18 @@ int main(int argc, char *argv[])
         } else {
             v2_gamepads_open(&s->gamepads);
             s->gamepads_open = true;
+            if (opt.sound) {
+                s->audio =
+                    v2_audio_open(V2_SOUND_RATE, V2_SOUND_CHANNELS, (float)opt.volume / 100.0f);
+                if (s->audio == NULL && !s->wav_open && s->sound != NULL) {
+                    /* Nothing would hear or record it. */
+                    v2_sound_destroy(s->sound);
+                    s->sound = NULL;
+                }
+            }
             run_window(s, display, &opt);
+            v2_audio_close(s->audio);
+            s->audio = NULL;
             v2_gamepads_close(&s->gamepads);
             s->gamepads_open = false;
             v2_display_destroy(display);

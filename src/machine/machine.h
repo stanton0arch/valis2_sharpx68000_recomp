@@ -19,16 +19,26 @@
  *
  * What is modelled: memories (with the GVRAM page aliases and the TVRAM
  * simultaneous-plane writes), the character ROM image when one is provided,
- * the MFP, the OPM timers and status, the DMAC channel 3 transfer time, the
- * raster timing, the joystick ports, and every register the video renderer
- * reads (CRTC display and scroll registers, video controller, sprite and BG
- * control). The other registers keep the values written to them. Every I/O
- * register access is counted, and the first access to anything not modelled
- * is logged.
+ * the MFP, the OPM timers and status, the MSM6258 ADPCM voice fed byte by byte
+ * by DMAC channel 3, the raster timing, the joystick ports, and every register
+ * the video renderer reads (CRTC display and scroll registers, video
+ * controller, sprite and BG control). The other registers keep the values
+ * written to them. Every I/O register access is counted, and the first access
+ * to anything not modelled is logged.
  *
- * The picture itself is produced outside the machine: a line hook, called at
- * the end of every raster line, lets a renderer draw that line from the state
- * of the video memories and registers at that moment.
+ * The picture and the sound are produced outside the machine: a line hook,
+ * called at the end of every raster line, lets a renderer draw that line from
+ * the state of the video memories and registers at that moment; sound hooks
+ * pass on every OPM register write and every ADPCM output sample with the CPU
+ * cycle it happens at, for a synthesizer to turn into audio.
+ *
+ * ADPCM: the sample clock is 8 or 4 MHz (OPM register $1B bit 7, set for
+ * 4 MHz) divided by 1024, 768 or 512 (PPI port C bits 2-3), 15.6 kHz at most;
+ * port C bits 0 and 1 switch off the right and the left output. Every second
+ * sample the voice asks DMAC channel 3 for a byte; the channel transfers it
+ * from memory (normal, continued, array-chained or link-chained blocks) and
+ * keeps its address and count registers up to date. The voice decodes its
+ * last byte, low nibble first, while it is playing.
  */
 #ifndef V2_MACHINE_MACHINE_H
 #define V2_MACHINE_MACHINE_H
@@ -39,6 +49,7 @@
 
 #include "m68k/m68k_cpu.h"
 #include "machine/mfp.h"
+#include "machine/msm6258.h"
 
 /* Crystals of the video circuits: dot clocks of the 31 kHz and the 15 kHz modes. */
 #define V2_CRTC_CLOCK_31K_HZ 69551990.0
@@ -67,13 +78,45 @@ typedef struct v2_opm {
     uint32_t timer_a_left; /* clock ticks to the next overflow while running */
     uint32_t timer_b_left;
     uint64_t writes;
+    bool csm_warned;
 } v2_opm;
 
 typedef struct v2_dmac {
     uint8_t reg[256];       /* four channels of $40 bytes; $FF is the general control register */
-    uint64_t busy_until[4]; /* CPU cycle at which a running transfer completes */
+    uint64_t busy_until[4]; /* channels 0-2: CPU cycle at which a running transfer completes */
     bool running[4];
+    uint64_t bytes[4]; /* bytes transferred (channel 3) */
+    bool size_warned;
 } v2_dmac;
+
+/* ADPCM outputs, from PPI port C bits 0-1 (a set bit switches an output off). */
+enum { V2_ADPCM_LEFT = 1u << 0, V2_ADPCM_RIGHT = 1u << 1 };
+
+/* MSM6258 ADPCM voice. */
+typedef struct v2_adpcm {
+    uint8_t command; /* last command written ($E92001): bit 0 stop, bit 1 play */
+    bool playing;
+    uint8_t data;     /* last byte received */
+    bool high_nibble; /* the high nibble of data is decoded next */
+    v2_msm6258 decoder;
+    unsigned outputs;   /* V2_ADPCM_LEFT, V2_ADPCM_RIGHT */
+    uint32_t period;    /* CPU cycles per sample */
+    uint64_t next_tick; /* CPU cycle of the next sample */
+    bool request_phase; /* the next sample asks the DMAC for a byte */
+    uint64_t starts;    /* statistics */
+    uint64_t samples;
+    bool record_warned;
+} v2_adpcm;
+
+/* Sound sources for a synthesizer outside the machine; times are CPU cycles, in order per source.
+ */
+typedef struct v2_machine_sound_hooks {
+    /* A write to an OPM register. */
+    void (*opm_write)(void *context, uint64_t cycle, uint8_t reg, uint8_t value);
+    /* The ADPCM output from cycle on: a 12-bit signal (0 when stopped) and its outputs. */
+    void (*adpcm_output)(void *context, uint64_t cycle, int signal, unsigned outputs);
+    void *context;
+} v2_machine_sound_hooks;
 
 typedef struct v2_raster {
     uint32_t line;             /* current raster line, 0 = start of vertical sync */
@@ -111,10 +154,10 @@ struct v2_machine {
     v2_mfp mfp;
     v2_opm opm;
     v2_dmac dmac;
+    v2_adpcm adpcm;
     uint8_t ppi_c;
     uint8_t ppi_control;
     uint8_t sysport[8];
-    uint8_t adpcm_command;
     uint8_t ioc[4];
     uint8_t joystick[2]; /* active-low inputs of the two joystick ports */
 
@@ -124,6 +167,7 @@ struct v2_machine {
 
     v2_machine_line_hook line_hook;
     void *line_hook_context;
+    v2_machine_sound_hooks sound;
 
     v2_io_log *io_log;
 };
@@ -137,6 +181,18 @@ void v2_machine_reset(v2_machine *m);
 
 /* Installs the function called at the end of every raster line (NULL removes it). */
 void v2_machine_set_line_hook(v2_machine *m, v2_machine_line_hook hook, void *context);
+
+/* Installs the sound hooks (NULL removes them). */
+void v2_machine_set_sound_hooks(v2_machine *m, const v2_machine_sound_hooks *hooks);
+
+/*
+ * CPU cycle up to which every sound event is known: OPM writes and ADPCM
+ * samples up to this time have gone to the sound hooks.
+ */
+uint64_t v2_machine_sound_time(const v2_machine *m);
+
+/* Logs the sound statistics (ADPCM playbacks, DMA bytes). */
+void v2_machine_log_sound_summary(const v2_machine *m);
 
 /*
  * Runs one raster line, or less when the CPU halts or a callback asks it to

@@ -14,9 +14,10 @@ The project is at an early stage. Four programs exist so far:
   rebuilt program is identical to the original;
 - `valis2` boots the game from the disk images on a 68000 interpreter, with
   the X68000 system software (IOCS and Human68k DOS calls) reimplemented in C,
-  and draws the picture line by line as the X68000 video circuits do (text,
-  graphic, sprite and BG layers). It logs every service or register the game
-  uses that is not handled, and records which instructions ran.
+  draws the picture line by line as the X68000 video circuits do (text,
+  graphic, sprite and BG layers) and plays its music, sound effects and voices
+  (YM2151 FM synthesis and MSM6258 ADPCM). It logs every service or register
+  the game uses that is not handled, and records which instructions ran.
 
 ## Game data
 
@@ -34,10 +35,11 @@ game runs but its texts stay invisible.
 
 Requirements:
 
-- clang (LLVM) with the Windows SDK and the Microsoft C runtime libraries
-  (provided by a Visual Studio or Build Tools installation);
+- clang (LLVM) with the Windows SDK and the Microsoft C and C++ runtime
+  libraries (provided by a Visual Studio or Build Tools installation); the
+  project is written in C17, only the third-party YM2151 core is C++14;
 - CMake 3.29 or later and Ninja;
-- the SDL3 development package, placed as described in
+- the SDL3 development package and the ymfm sources, placed as described in
   [third_party/README.md](third_party/README.md).
 
 ```
@@ -134,12 +136,13 @@ code is 0 when every program is identical.
 ## Running
 
 ```
-valis2 [--rom DIR] [--patch FILE] [--fast-disk] [--font-dir DIR] [--cgrom FILE]
-       [--ram MB] [--save-dir DIR] [--trace FILE] [--no-trace] [--log FILE]
-       [--log-level LEVEL] [--fullscreen] [--no-vsync] [--record FILE]
-       [--replay FILE] [--frames N] [--no-window] [--press FRAME:CODE[:N]]
-       [--capture FRAME:FILE] [--capture-every N:PREFIX] [--screenshot FILE]
-       [--raw-screenshot FILE] [--dump-ram FILE] [--layers LIST]
+valis2 [--rom DIR] [--patch FILE] [--fast-disk] [--no-sound] [--volume N]
+       [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
+       [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
+       [--fullscreen] [--no-vsync] [--record FILE] [--replay FILE] [--frames N]
+       [--no-window] [--press FRAME:CODE[:N]] [--capture FRAME:FILE]
+       [--capture-every N:PREFIX] [--screenshot FILE] [--raw-screenshot FILE]
+       [--dump-ram FILE] [--layers LIST]
 ```
 
 The disk images are found like the other tools find them (or given with
@@ -161,13 +164,34 @@ the disk image directory or next to the executable, else from the BDF fonts of
 `--font-dir DIR`, of a `fonts` or `bdf` directory next to the executable, or of
 `third_party/bdf` found above it. The log names the source used.
 
+The sound goes to the default audio output device; `--volume N` sets its
+level (0 to 100) and `--no-sound` turns it off. `--wav FILE` records it to a
+WAV file (62500 Hz, 16-bit stereo), with or without a window.
+
 What is emulated at this stage: the 68000 (every instruction, exceptions,
 interrupts, execution times of the MC68000 manual), main memory (2 MiB by
 default), the graphic and text VRAM access modes, the MFP (interrupt controller
 and timers), the raster timing that drives V-DISP and the raster interrupt (line
 length from the CRTC registers and the dot clocks: 55.46 frames per second in
-the game's modes), the OPM timers, the DMA transfer time of the ADPCM channel,
-the keyboard and the two joystick ports, and the video output:
+the game's modes), the keyboard and the two joystick ports, the sound and the
+video output.
+
+The sound:
+
+- the YM2151 (OPM) at 4 MHz: its timers and interrupt in the machine, its
+  synthesis by the ymfm library, one stereo sample every 16 µs;
+- the MSM6258 ADPCM voice: sample clock of 8 or 4 MHz divided by 1024, 768 or
+  512 (3.9 to 15.6 kHz), 12-bit decoding, outputs switched by the PPI;
+- DMAC channel 3, which feeds the voice one byte every two samples from
+  memory, in single, continued, array-chained or link-chained blocks, with its
+  registers kept up to date and its end and error interrupts;
+- the IOCS ADPCM calls (`_ADPCMOUT`, `_ADPCMAOT`, `_ADPCMLOT`, `_ADPCMSNS`,
+  `_ADPCMMOD`; recording is not emulated);
+- every register write and every ADPCM sample taking effect at the CPU cycle
+  it happens at, mixed at 62500 Hz: OPM and voice at equal levels, the voice
+  through a 6 kHz low-pass filter, a 10 Hz high-pass filter on the output.
+
+The video output:
 
 - the visible area and resolution set by the CRTC (in 31 kHz modes of 256
   lines every line is shown twice; the picture keeps the logical resolution,
@@ -226,14 +250,24 @@ layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/input/` | Player input independent of the host: joystick port byte, input recording and replay |
 | `src/m68k/` | Motorola 68000 instruction decoder, Motorola-syntax formatter and interpreter |
 | `src/x68k/` | Names of the X68000 system calls, exception vectors and I/O registers |
-| `src/machine/` | The emulated X68000: bus and memory map, video memories, MFP, OPM timers, DMAC, raster timing |
+| `src/machine/` | The emulated X68000: bus and memory map, video memories, MFP, OPM timers, DMAC, MSM6258 ADPCM voice, raster timing |
 | `src/video/` | The video output: text, graphic, sprite and BG layers drawn line by line, priorities, display geometry |
+| `src/sound/` | The sound output: OPM synthesis (ymfm behind a C interface) and ADPCM voice, mixed from the machine's timed sound events |
 | `src/font/` | The character ROM image: BDF font reader, ROM layout, Shift-JIS codes |
 | `src/hle/` | The system software in C: IOCS and DOS calls, processes and memory, virtual floppy drives, boot, execution trace |
-| `src/frontend/` | Host layer: entry point, window, keyboard, gamepads, raw video memory view |
+| `src/frontend/` | Host layer: entry point, window, audio output, keyboard, gamepads, raw video memory view |
 | `tools/extract/` | The disk image extractor |
 | `tools/disasm/` | The program analyser and source generator |
 | `tools/reasm/` | The program rebuilder |
 | `tools/common/` | Shared by the tools: running another program |
 | `tests/` | Unit tests; `tests/cpu/` holds the sources of the 68000 test programs |
 | `third_party/` | Locally provided third-party packages (not versioned) |
+
+## Third-party components
+
+- [SDL3](https://libsdl.org) (zlib license): window, rendering, input and
+  audio output; `SDL3.dll` ships with the executable.
+- [ymfm](https://github.com/aaronsgiles/ymfm) by Aaron Giles (BSD 3-clause
+  license, Copyright (c) 2021, Aaron Giles): YM2151 synthesis, built into the
+  executable. Its license text (`third_party/ymfm/LICENSE`) is to accompany any
+  binary distribution.

@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.29)
 
 project(valis2_recomp
-    VERSION 0.7.0
+    VERSION 0.8.0
     DESCRIPTION "Native recompilation of Valis II for the Sharp X68000"
-    LANGUAGES C)
+    LANGUAGES C CXX)
 
 if(PROJECT_SOURCE_DIR STREQUAL PROJECT_BINARY_DIR)
     message(FATAL_ERROR "In-source builds are not supported. Use a preset: cmake --preset release")
@@ -12,6 +12,10 @@ endif()
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
+# C++ only for the third-party YM2151 core and its C interface.
+set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Static C runtime with MSVC-compatible toolchains: the executable then only
@@ -29,13 +33,21 @@ set(V2_SDL3_DIR "${PROJECT_SOURCE_DIR}/third_party/SDL3-3.4.20"
 find_package(SDL3 3.2 REQUIRED CONFIG HINTS "${V2_SDL3_DIR}")
 message(STATUS "SDL3 package: ${SDL3_DIR}")
 
+set(V2_YMFM_DIR "${PROJECT_SOURCE_DIR}/third_party/ymfm"
+    CACHE PATH "Location of the ymfm sources (YM2151 synthesis)")
+if(NOT EXISTS "${V2_YMFM_DIR}/src/ymfm_opm.cpp")
+    message(FATAL_ERROR "ymfm not found in ${V2_YMFM_DIR}: see third_party/README.md")
+endif()
+message(STATUS "ymfm sources: ${V2_YMFM_DIR}")
+
 # Compiler settings shared by every target of the project.
 add_library(v2_options INTERFACE)
 if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     target_compile_options(v2_options INTERFACE /W4 $<$<BOOL:${V2_WARNINGS_AS_ERRORS}>:/WX>)
 else()
     target_compile_options(v2_options INTERFACE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wmissing-prototypes
+        -Wall -Wextra -Wpedantic -Wshadow
+        $<$<COMPILE_LANGUAGE:C>:-Wstrict-prototypes -Wmissing-prototypes>
         $<$<BOOL:${V2_WARNINGS_AS_ERRORS}>:-Werror>)
 endif()
 if(WIN32)
