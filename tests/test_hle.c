@@ -1,6 +1,7 @@
 /*
- * Tests of the system software: sector reads, start options of the game's
- * programs. The disks are small images in memory; no program is booted.
+ * Tests of the system software: sector reads, graphic pages, start options of
+ * the game's programs. The disks are small images in memory; no program is
+ * booted.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -100,6 +101,46 @@ static void test_sector_reads(hle_fixture *f)
     cpu->a[1] = 0x3000;
     CHECK(iocs_call(f->hle, 0x45));
     CHECK(f->images[0][15] == 0x5A && f->images[0][16] == sector_byte(0, 16));
+}
+
+/* _HOME call: pages in D1, position in D2 and D3. */
+static void home(hle_fixture *f, uint32_t pages, uint16_t x, uint16_t y)
+{
+    v2_m68k_cpu *cpu = &f->machine.cpu;
+
+    cpu->d[1] = pages;
+    cpu->d[2] = x;
+    cpu->d[3] = y;
+    CHECK(iocs_call(f->hle, 0xB3));
+}
+
+/*
+ * _HOME and _VPAGE address the pages of the current colour mode: a 256-colour
+ * page is two planes, each with its scroll registers (the opening of the game
+ * scrolls its page 1 this way).
+ */
+static void test_graphic_pages(hle_fixture *f)
+{
+    v2_machine *m = &f->machine;
+
+    v2_bus_write16(m, 0xE82400, 1); /* 256 colours */
+    home(f, 2, 0, 256);
+    CHECK(m->crtc[12] == 0 && m->crtc[13] == 0 && m->crtc[14] == 0 && m->crtc[15] == 0);
+    CHECK(m->crtc[16] == 0 && m->crtc[17] == 256 && m->crtc[18] == 0 && m->crtc[19] == 256);
+    home(f, 1, 8, 16);
+    CHECK(m->crtc[12] == 8 && m->crtc[13] == 16 && m->crtc[14] == 8 && m->crtc[15] == 16);
+    CHECK(m->crtc[17] == 256);
+    m->cpu.d[1] = 2;
+    CHECK(iocs_call(f->hle, 0xB2));
+    CHECK((m->vc[2] & 0x0F) == 0x0C);
+
+    v2_bus_write16(m, 0xE82400, 0); /* 16 colours: one plane per page */
+    home(f, 2, 1, 2);
+    CHECK(m->crtc[14] == 1 && m->crtc[15] == 2 && m->crtc[12] == 8 && m->crtc[16] == 0);
+
+    v2_bus_write16(m, 0xE82400, 3); /* 65536 colours: one page of four planes */
+    home(f, 1, 5, 6);
+    CHECK(m->crtc[12] == 5 && m->crtc[15] == 6 && m->crtc[16] == 5 && m->crtc[19] == 6);
 }
 
 /* Code of VAL1 and GLANG that the start options look for. */
@@ -226,6 +267,7 @@ void test_hle(void)
     v2_log_set_level(V2_LOG_OFF);
     if (f != NULL && fixture_open(f)) {
         test_sector_reads(f);
+        test_graphic_pages(f);
         fixture_close(f);
     } else {
         CHECK(!"cannot build the test machine");

@@ -270,7 +270,8 @@ its end), `--press FRAME:CODE[:N]` presses a key (X68000 scan code,
 hexadecimal) at a given frame, for N frames, `--capture FRAME:FILE` and
 `--capture-every N:PREFIX` save pictures, `--dump-ram FILE` saves the main
 memory at the end and `--dump-memory START:LENGTH:FILE` a range of main memory,
-text VRAM or sprite memory, for automated runs and diagnosis. `--layers` shows
+graphic VRAM (`C00000`, one word per pixel position), text VRAM, palettes
+(`E82000`) or sprite memory, for automated runs and diagnosis. `--layers` shows
 only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 
 ## Source layout

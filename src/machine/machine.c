@@ -1537,8 +1537,18 @@ bool v2_machine_peek(const v2_machine *m, uint32_t address, uint8_t *value)
         *value = m->ram[address];
         return true;
     }
+    if (address >= 0xC00000u && address < 0xC00000u + V2_GVRAM_WORDS * 2u) {
+        const uint16_t word = m->gvram[(address - 0xC00000u) >> 1];
+
+        *value = (uint8_t)((address & 1u) != 0 ? word : word >> 8);
+        return true;
+    }
     if (address >= 0xE00000u && address < 0xE80000u) {
         *value = m->tvram[address - 0xE00000u];
+        return true;
+    }
+    if (address >= 0xE82000u && address < 0xE82000u + V2_PALETTE_SIZE) {
+        *value = m->palette[address - 0xE82000u];
         return true;
     }
     if (address >= 0xEB0000u && address < 0xEC0000u) {

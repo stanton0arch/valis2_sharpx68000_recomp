@@ -212,8 +212,10 @@ double v2_machine_frame_rate(const v2_machine *m);
 uint8_t *v2_machine_ram(v2_machine *m, uint32_t address, uint32_t size);
 
 /*
- * Reads a byte without any side effect, for diagnosis: main memory, text VRAM
- * (planes as stored), the sprite and BG area. False for any other address.
+ * Reads a byte without any side effect, for diagnosis: main memory, graphic
+ * VRAM ($C00000-$C7FFFF: the physical words, one per pixel position, as in the
+ * 65536-colour mode), text VRAM (planes as stored), the palettes, the sprite and
+ * BG area. False for any other address.
  */
 bool v2_machine_peek(const v2_machine *m, uint32_t address, uint8_t *value);
 

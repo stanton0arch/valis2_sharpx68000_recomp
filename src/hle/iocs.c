@@ -627,6 +627,24 @@ static void install_interrupt(v2_hle *h, unsigned number)
  * Graphics
  */
 
+/*
+ * The 4-bit graphic planes (bit n = plane n) that make up the pages of `pages`
+ * (bit n = page n) in the current colour mode. The planes have their own layer
+ * enable bits and scroll registers; a page of the 256-colour mode is two planes,
+ * the single 65536-colour page all four.
+ */
+static unsigned page_planes(const v2_machine *m, uint32_t pages)
+{
+    switch (m->vc[0] & 3u) {
+    case 0: /* 16 colours: four pages, one plane each */
+        return pages & 0x0Fu;
+    case 3: /* 65536 colours: one page of four planes */
+        return (pages & 1u) ? 0x0Fu : 0u;
+    default: /* 256 colours: two pages of two planes */
+        return ((pages & 1u) ? 0x03u : 0u) | ((pages & 2u) ? 0x0Cu : 0u);
+    }
+}
+
 static uint32_t gvram_address(v2_hle *h, int x, int y)
 {
     return 0xC00000u + h->apage * 0x80000u + (uint32_t)y * 1024u + (uint32_t)x * 2u;
@@ -988,33 +1006,31 @@ bool iocs_call(v2_hle *h, unsigned number)
         break;
     }
     case 0xB2: { /* _VPAGE: D1 bit n shows page n of the current colour mode */
-        const unsigned pages = cpu->d[1] & 0x0Fu;
-        unsigned enables;
+        const unsigned enables = page_planes(m, cpu->d[1]);
 
-        switch (m->vc[0] & 3u) {
-        case 0: /* 16 colours: four pages, one plane each */
-            enables = pages;
-            break;
-        case 3: /* 65536 colours: one page of four planes */
-            enables = (pages & 1u) ? 0x0Fu : 0u;
-            break;
-        default: /* 256 colours: two pages of two planes */
-            enables = ((pages & 1u) ? 0x03u : 0u) | ((pages & 2u) ? 0x0Cu : 0u);
-            break;
-        }
+        V2_LOGD(LOG_TAG, "_VPAGE pages $%X (planes $%X) at frame %llu, from $%06X",
+                (unsigned)(cpu->d[1] & 0xFFu), enables, (unsigned long long)m->raster.frame,
+                caller_pc(h));
         v2_bus_write16(m, 0xE82600, (uint16_t)((v2_bus_read16(m, 0xE82600) & ~0x0Fu) | enables));
         set_d0(h, 0);
         break;
     }
-    case 0xB3: /* _HOME: D1 page bits, D2 x, D3 y */
-        for (unsigned page = 0; page < 4; ++page) {
-            if (cpu->d[1] & (1u << page)) {
-                v2_bus_write16(m, 0xE80018u + 4u * page, (uint16_t)cpu->d[2]);
-                v2_bus_write16(m, 0xE8001Au + 4u * page, (uint16_t)cpu->d[3]);
+    case 0xB3: { /* _HOME: D1 bit n moves page n of the current colour mode to (D2, D3) */
+        const unsigned planes = page_planes(m, cpu->d[1]);
+
+        V2_LOGD(LOG_TAG, "_HOME pages $%X (planes $%X) to %d,%d at frame %llu, from $%06X",
+                (unsigned)(cpu->d[1] & 0xFFu), planes, (int16_t)cpu->d[2], (int16_t)cpu->d[3],
+                (unsigned long long)m->raster.frame, caller_pc(h));
+        /* One pair of scroll registers per plane, R12-R13 for plane 0 to R18-R19 for plane 3. */
+        for (unsigned plane = 0; plane < 4; ++plane) {
+            if (planes & (1u << plane)) {
+                v2_bus_write16(m, 0xE80018u + 4u * plane, (uint16_t)cpu->d[2]);
+                v2_bus_write16(m, 0xE8001Au + 4u * plane, (uint16_t)cpu->d[3]);
             }
         }
         set_d0(h, 0);
         break;
+    }
     case 0xB5: /* _WIPE */
         fill_rect(h, 0, 0, 511, 511, 0);
         set_d0(h, 0);
