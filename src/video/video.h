@@ -64,6 +64,12 @@ void v2_video_set_layers(v2_video *v, unsigned mask);
 const uint32_t *v2_video_picture(const v2_video *v, int *width, int *height, int *pitch);
 /* Pictures completed since creation. */
 uint64_t v2_video_frame_count(const v2_video *v);
+/*
+ * Frames in which a displayed 256- or 65536-colour page had its planes set
+ * apart (different enable bits or scroll registers); the picture then follows
+ * the first plane of each page, which may differ from the machine.
+ */
+uint64_t v2_video_split_page_frames(const v2_video *v);
 
 /* Draws a whole frame at once from the current state and makes it the picture. */
 void v2_video_draw_frame(v2_video *v, const v2_machine *m);

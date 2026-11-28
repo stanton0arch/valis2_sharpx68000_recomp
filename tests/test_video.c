@@ -30,12 +30,12 @@ static void setup_512x256(v2_machine *m)
         v2_bus_write16(m, 0xE80000u + 2u * i, timing[i]);
     }
     v2_bus_write16(m, 0xE80028, 0x0111);
-    v2_bus_write16(m, 0xE82400, 0x0001);          /* 256 colours */
-    v2_bus_write16(m, 0xE82500, 0x12E4);          /* text, sprites, graphics */
-    v2_bus_write16(m, 0xE82600, 0x0000);          /* everything off */
-    v2_bus_write16(m, 0xEB080C, 0x15);            /* sprite display start H = R02 + 4 */
-    v2_bus_write16(m, 0xEB080E, 0x28);            /* sprite display start V = R06 */
-    v2_bus_write16(m, 0xEB0810, 0x11);            /* 512 dots: 16x16 BG tiles */
+    v2_bus_write16(m, 0xE82400, 0x0001); /* 256 colours */
+    v2_bus_write16(m, 0xE82500, 0x12E4); /* text, sprites, graphics */
+    v2_bus_write16(m, 0xE82600, 0x0000); /* everything off */
+    v2_bus_write16(m, 0xEB080C, 0x15);   /* sprite display start H = R02 + 4 */
+    v2_bus_write16(m, 0xEB080E, 0x28);   /* sprite display start V = R06 */
+    v2_bus_write16(m, 0xEB0810, 0x11);   /* 512 dots: 16x16 BG tiles */
 }
 
 static uint32_t pixel(int x, int y)
@@ -295,11 +295,11 @@ static void test_bg(void)
     uint8_t *tile;
 
     setup_512x256(m);
-    v2_bus_write16(m, 0xEB0810, 0x10); /* 256 dots: 8x8 tiles */
-    v2_bus_write16(m, 0xE82268, BLUE);  /* block 3 colour 4 */
-    v2_bus_write16(m, 0xE82242, RED);   /* block 2 colour 1 */
-    tile = m->sprite + 0x8000u + 2u * 32u; /* 8x8 tile 2 */
-    tile[0] = 0x40;                        /* dot (0,0) colour 4 */
+    v2_bus_write16(m, 0xEB0810, 0x10);           /* 256 dots: 8x8 tiles */
+    v2_bus_write16(m, 0xE82268, BLUE);           /* block 3 colour 4 */
+    v2_bus_write16(m, 0xE82242, RED);            /* block 2 colour 1 */
+    tile = m->sprite + 0x8000u + 2u * 32u;       /* 8x8 tile 2 */
+    tile[0] = 0x40;                              /* dot (0,0) colour 4 */
     v2_bus_write16(m, 0xEBC000 + 2 * 1, 0x0302); /* area 0, column 1, row 0: tile 2, block 3 */
     v2_bus_write16(m, 0xE82600, 0x40);
     v2_bus_write16(m, 0xEB0808, 0x201); /* display, BG0 on area 0 */
@@ -431,6 +431,60 @@ static void test_line_drawing(void)
     v2_video_set_drawing(g_video, true);
 }
 
+static void run_frame(v2_machine *m)
+{
+    for (uint32_t line = 0; line < m->raster.total_lines; ++line) {
+        v2_video_line(g_video, m, line);
+    }
+}
+
+/* Frames where the two planes of a 256-colour page are set apart are counted, drawn or not. */
+static void test_page_planes(void)
+{
+    v2_machine *m = &g_machine;
+    uint64_t split;
+
+    setup_512x256(m);
+    v2_bus_write16(m, 0xE82600, 0x000F);
+    v2_bus_write16(m, 0xE80018, 0x0040);
+    v2_bus_write16(m, 0xE8001C, 0x0040); /* page 0: both planes alike */
+    v2_bus_write16(m, 0xE80022, 0x0100);
+    v2_bus_write16(m, 0xE80026, 0x0100); /* page 1: both planes alike */
+    split = v2_video_split_page_frames(g_video);
+    run_frame(m);
+    CHECK(v2_video_split_page_frames(g_video) == split);
+
+    v2_bus_write16(m, 0xE8001E, 0x0100); /* plane 1 alone moved: page 0 split */
+    run_frame(m);
+    CHECK(v2_video_split_page_frames(g_video) == split + 1);
+    v2_bus_write16(m, 0xE82600, 0x000C); /* page 0 hidden: the split no longer shows */
+    run_frame(m);
+    CHECK(v2_video_split_page_frames(g_video) == split + 1);
+    v2_bus_write16(m, 0xE82600, 0x0004); /* page 1 with one plane enabled */
+    v2_video_set_drawing(g_video, false);
+    run_frame(m);
+    CHECK(v2_video_split_page_frames(g_video) == split + 2);
+    v2_video_set_drawing(g_video, true);
+
+    /* A line ending between the writes to the two planes of page 1 does not count. */
+    v2_bus_write16(m, 0xE82600, 0x000F);
+    v2_bus_write16(m, 0xE8001E, 0x0000);
+    for (uint32_t line = 0; line < m->raster.total_lines; ++line) {
+        if (line == 0x28 + 2 * 50) {
+            v2_bus_write16(m, 0xE80020, 0x0041); /* R16 written, R18 not yet */
+        } else if (line == 0x28 + 2 * 50 + 1) {
+            v2_bus_write16(m, 0xE80024, 0x0041);
+        }
+        v2_video_line(g_video, m, line);
+    }
+    CHECK(v2_video_split_page_frames(g_video) == split + 2);
+
+    v2_bus_write16(m, 0xE82400, 0x0000); /* 16 colours: every plane is a page */
+    v2_bus_write16(m, 0xE82600, 0x000F);
+    run_frame(m);
+    CHECK(v2_video_split_page_frames(g_video) == split + 2);
+}
+
 void test_video(void)
 {
     if (!v2_machine_create(&g_machine, 1024u * 1024u)) {
@@ -449,6 +503,7 @@ void test_video(void)
         test_bg();
         test_priorities();
         test_line_drawing();
+        test_page_planes();
         v2_video_destroy(g_video);
     }
     v2_machine_destroy(&g_machine);

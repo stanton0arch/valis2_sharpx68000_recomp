@@ -1225,6 +1225,10 @@ static void end_session(session *s, double seconds)
             v2_video_picture(s->video, &width, &height, &pitch);
             V2_LOGI(LOG_TAG, "video: %llu pictures completed, last one %dx%d",
                     (unsigned long long)v2_video_frame_count(s->video), width, height);
+            if (v2_video_split_page_frames(s->video) != 0) {
+                V2_LOGW(LOG_TAG, "video: planes of a page set apart in %llu frames",
+                        (unsigned long long)v2_video_split_page_frames(s->video));
+            }
         }
         v2_hle_shutdown(s->hle, s->trace_path[0] != '\0' ? s->trace_path : NULL);
         v2_hle_destroy(s->hle);

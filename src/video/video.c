@@ -87,6 +87,11 @@ struct v2_video {
     uint32_t sprite_line[LINE_CAPACITY];
 
     bool warned[WARN_COUNT];
+
+    /* Frames in which the planes of a displayed page were set apart (see check_page_planes). */
+    uint64_t split_frames;
+    unsigned split_checked_lines; /* lines of the current frame checked ... */
+    unsigned split_apart_lines;   /* ... and those with planes apart */
 };
 
 /* ---------------------------------------------------------------------------------------------
@@ -317,6 +322,75 @@ static void draw_graphics(v2_video *v, const v2_machine *m, int y, int width)
             out[x] = colour;
         }
     }
+}
+
+/*
+ * A page of the 256-colour mode is two 4-bit planes, the 65536-colour page all
+ * four, and each plane has its own enable bit (R2) and scroll registers. The
+ * renderer reads those of the first plane only, which is enough as long as the
+ * program sets the planes of a page alike (IOCS _HOME and _VPAGE do). Checked
+ * at the end of every displayed line, drawn or not. A frame counts when the
+ * planes of a displayed page stay apart on most of its lines: the game writes
+ * the registers of the two planes one after the other, and a few lines can end
+ * between both writes (longer when an interrupt comes in between), as on the
+ * machine. The first frame that counts is logged.
+ */
+static void check_page_planes(v2_video *v, const v2_machine *m)
+{
+    const unsigned mode = m->vc[0] & 3u;
+    const uint16_t r2 = m->vc[2];
+    unsigned group;
+    bool apart = false;
+
+    if (mode == 0 || (r2 & 0x0Fu) == 0 || (m->crtc[20] & 0x0800u)) {
+        return;
+    }
+    ++v->split_checked_lines;
+    group = mode == 3 ? 4u : 2u;
+    for (unsigned first = 0; first < 4; first += group) {
+        const unsigned enables = (r2 >> first) & ((1u << group) - 1u);
+
+        if (enables == 0) {
+            continue;
+        }
+        if (enables != (1u << group) - 1u) {
+            apart = true;
+        }
+        for (unsigned plane = first + 1; plane < first + group; ++plane) {
+            if (((m->crtc[12 + 2 * plane] ^ m->crtc[12 + 2 * first]) & 0x1FFu) != 0 ||
+                ((m->crtc[13 + 2 * plane] ^ m->crtc[13 + 2 * first]) & 0x1FFu) != 0) {
+                apart = true;
+            }
+        }
+    }
+    if (apart) {
+        ++v->split_apart_lines;
+    }
+}
+
+/* At the end of the displayed lines of a frame: counts it when its pages were split. */
+static void end_page_planes(v2_video *v, const v2_machine *m)
+{
+    const bool split = v->split_apart_lines * 2u > v->split_checked_lines;
+
+    v->split_apart_lines = 0;
+    v->split_checked_lines = 0;
+    if (!split) {
+        return;
+    }
+    if (v->split_frames++ == 0) {
+        V2_LOGW(LOG_TAG,
+                "frame %llu: planes of a graphic page set apart (video controller R0 $%04X R2 "
+                "$%04X, R12-R19 %u,%u %u,%u %u,%u %u,%u); the picture follows the first plane of "
+                "each page",
+                (unsigned long long)m->raster.frame, m->vc[0], m->vc[2], m->crtc[12], m->crtc[13],
+                m->crtc[14], m->crtc[15], m->crtc[16], m->crtc[17], m->crtc[18], m->crtc[19]);
+    }
+}
+
+uint64_t v2_video_split_page_frames(const v2_video *v)
+{
+    return v->split_frames;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -611,10 +685,14 @@ void v2_video_line(void *context, const v2_machine *m, uint32_t line)
     if (line == 0 || !v->frame_open) {
         begin_frame(v, m);
     }
-    if (line >= v->geo.vstart && line < v->geo.vend && v->draw) {
-        render_raster(v, m, line);
+    if (line >= v->geo.vstart && line < v->geo.vend) {
+        check_page_planes(v, m);
+        if (v->draw) {
+            render_raster(v, m, line);
+        }
     }
     if (line + 1 == v->geo.vend) {
+        end_page_planes(v, m);
         publish(v);
     }
 }
