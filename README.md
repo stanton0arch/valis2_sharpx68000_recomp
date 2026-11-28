@@ -176,9 +176,12 @@ Outputs, next to the executable unless given on the command line:
 | `valis2_screenshot_NNN.png` | pictures saved with F12, at the logical resolution |
 | `valis2_vram_NNN.png` | raw views of the video memories saved with Shift+F12 (graphic page 0, and the whole text VRAM in a fixed palette); the log then lists the video registers and the displayed sprites |
 
-The keyboard is the X68000 keyboard (by key position). Tab (held) runs as fast
-as possible, F12 saves a screenshot, F11 or Alt+Enter toggles fullscreen, Esc
-quits. The title bar shows the running program, the frame number, the frame
+The keyboard is the X68000 keyboard (by key position), except the arrow keys:
+they give the numeric keypad 8, 2, 4 and 6, where the game reads its
+directions (it never reads the X68000 cursor keys). Enter and Space are the
+two buttons of the game (Z and X too in its first program). Tab (held) runs as
+fast as possible, F12 saves a screenshot, F11 or Alt+Enter toggles fullscreen,
+Esc quits. The title bar shows the running program, the frame number, the frame
 rate and the speed. `--no-window --frames N` runs N frames without a window,
 `--press FRAME:CODE` presses a key (X68000 scan code, hexadecimal) at a given
 frame and `--capture FRAME:FILE` saves the picture of a given frame, for

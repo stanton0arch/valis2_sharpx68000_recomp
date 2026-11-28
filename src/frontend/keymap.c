@@ -1,5 +1,9 @@
 /*
- * Host keyboard to X68000 keyboard scan codes.
+ * Host keyboard to X68000 keyboard scan codes, by key position.
+ *
+ * One exception: the arrow keys give the numeric keypad 8, 2, 4 and 6. The
+ * game reads its directions from the numeric keypad (or the joystick), never
+ * from the X68000 cursor keys, and many host keyboards have no keypad.
  */
 #include "frontend/keymap.h"
 
@@ -60,13 +64,13 @@ unsigned v2_keymap_scancode(SDL_Scancode scancode)
     case SDL_SCANCODE_END:
         return 0x3A; /* UNDO */
     case SDL_SCANCODE_LEFT:
-        return 0x3B;
+        return 0x47; /* keypad 4 */
     case SDL_SCANCODE_UP:
-        return 0x3C;
+        return 0x44; /* keypad 8 */
     case SDL_SCANCODE_RIGHT:
-        return 0x3D;
+        return 0x49; /* keypad 6 */
     case SDL_SCANCODE_DOWN:
-        return 0x3E;
+        return 0x4C; /* keypad 2 */
     case SDL_SCANCODE_KP_DIVIDE:
         return 0x40;
     case SDL_SCANCODE_KP_MULTIPLY:

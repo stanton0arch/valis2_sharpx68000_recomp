@@ -115,9 +115,10 @@ static void print_usage(void)
         "                     and b (BG); default tgsb (diagnosis)\n"
         "  --help             show this help\n"
         "\n"
-        "Keys: the keyboard is the X68000 keyboard; Tab (held) runs as fast as possible,\n"
-        "F12 saves a screenshot (Shift+F12: raw video memory view), F11 or Alt+Enter\n"
-        "toggles fullscreen, Esc quits.\n",
+        "Keys: the keyboard is the X68000 keyboard, except the arrow keys which give\n"
+        "the numeric keypad 8, 2, 4 and 6 (where the game reads its directions); Tab\n"
+        "(held) runs as fast as possible, F12 saves a screenshot (Shift+F12: raw video\n"
+        "memory view), F11 or Alt+Enter toggles fullscreen, Esc quits.\n",
         V2_PROJECT_TITLE, V2_VERSION_STRING, PRESS_FRAMES);
 }
 
