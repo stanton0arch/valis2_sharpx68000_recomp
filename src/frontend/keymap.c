@@ -1,5 +1,6 @@
 /*
- * Host keyboard to X68000 keyboard scan codes, by key position.
+ * Host keyboard to X68000 keyboard scan codes: letters by the host layout,
+ * the other keys by position.
  *
  * One exception: the arrow keys give the numeric keypad 8, 2, 4 and 6. The
  * game reads its directions from the numeric keypad (or the joystick), never
@@ -11,12 +12,24 @@
  */
 #include "frontend/keymap.h"
 
+/* X68000 scan codes of the letters A to Z. */
+static const unsigned char letters[26] = {0x1E, 0x2E, 0x2C, 0x20, 0x13, 0x21, 0x22, 0x23, 0x18,
+                                          0x24, 0x25, 0x26, 0x30, 0x2F, 0x19, 0x1A, 0x11, 0x14,
+                                          0x1F, 0x15, 0x17, 0x2D, 0x12, 0x2B, 0x16, 0x2A};
+
+unsigned v2_keymap_key(SDL_Scancode scancode, SDL_Keycode key)
+{
+    if (key >= SDLK_A && key <= SDLK_Z) {
+        return letters[key - SDLK_A];
+    }
+    if (scancode >= SDL_SCANCODE_A && scancode <= SDL_SCANCODE_Z && key != SDLK_UNKNOWN) {
+        return 0; /* AZERTY: the comma key, where QWERTY has M */
+    }
+    return v2_keymap_scancode(scancode);
+}
+
 unsigned v2_keymap_scancode(SDL_Scancode scancode)
 {
-    static const unsigned char letters[26] = {0x1E, 0x2E, 0x2C, 0x20, 0x13, 0x21, 0x22, 0x23, 0x18,
-                                              0x24, 0x25, 0x26, 0x30, 0x2F, 0x19, 0x1A, 0x11, 0x14,
-                                              0x1F, 0x15, 0x17, 0x2D, 0x12, 0x2B, 0x16, 0x2A};
-
     if (scancode >= SDL_SCANCODE_A && scancode <= SDL_SCANCODE_Z) {
         return letters[scancode - SDL_SCANCODE_A];
     }

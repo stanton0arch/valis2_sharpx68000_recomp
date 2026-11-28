@@ -1,6 +1,6 @@
 /*
- * Unit tests of the platform-independent libraries. They build their inputs in
- * memory and need no game data.
+ * Unit tests of the platform-independent libraries, and of the keyboard mapping
+ * (SDL types only). They build their inputs in memory and need no game data.
  */
 #include <stdio.h>
 
@@ -27,6 +27,7 @@ int main(void)
     test_video();
     test_font();
     test_input();
+    test_keymap();
     test_sound();
     test_hle();
     printf("%d checks, %d failures\n", g_test_checks, g_test_failures);

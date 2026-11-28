@@ -96,16 +96,20 @@ add_library(v2_input STATIC
     input/input.c)
 target_link_libraries(v2_input PUBLIC v2_base PRIVATE v2_options)
 
+# Host keyboard to X68000 keys: SDL types only, no SDL call (tested without a display).
+add_library(v2_keymap STATIC
+    frontend/keymap.c)
+target_link_libraries(v2_keymap PUBLIC v2_base SDL3::Headers PRIVATE v2_options)
+
 # Main executable.
 add_executable(valis2
     frontend/main.c
     frontend/audio.c
     frontend/display.c
     frontend/gamepad.c
-    frontend/keymap.c
     frontend/preview.c)
-target_link_libraries(valis2 PRIVATE v2_hle v2_video v2_sound v2_font v2_game v2_input v2_machine
-    v2_base v2_options SDL3::SDL3)
+target_link_libraries(valis2 PRIVATE v2_hle v2_video v2_sound v2_font v2_game v2_input v2_keymap
+    v2_machine v2_base v2_options SDL3::SDL3)
 if(WIN32 AND NOT V2_CONSOLE)
     set_target_properties(valis2 PROPERTIES WIN32_EXECUTABLE ON)
 endif()

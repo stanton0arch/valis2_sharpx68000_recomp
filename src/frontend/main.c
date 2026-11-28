@@ -516,10 +516,11 @@ typedef struct session {
     unsigned screenshots;
 
     /* Inputs: the sources of each X68000 key, and what the machine was last given. */
-    bool host_keys[128];     /* host keyboard */
-    unsigned press_keys[128]; /* scripted presses (--press) in progress */
-    bool pad_start, pad_back; /* gamepad buttons standing for ESC and F1 */
-    uint8_t pad_port[2];      /* gamepad joystick port bytes */
+    bool host_keys[128];                   /* host keyboard */
+    uint8_t held_keys[SDL_SCANCODE_COUNT]; /* X68000 key of each host key held, or 0 */
+    unsigned press_keys[128];              /* scripted presses (--press) in progress */
+    bool pad_start, pad_back;              /* gamepad buttons standing for ESC and F1 */
+    uint8_t pad_port[2];                   /* gamepad joystick port bytes */
     bool applied_keys[128];
     uint8_t applied_port[2];
     v2_gamepads gamepads;
@@ -1273,6 +1274,66 @@ static void screenshot_path(session *s, const char *prefix, char *out, size_t ca
     beside_executable(name, out, capacity);
 }
 
+/*
+ * A host key pressed or released; the X68000 key is given to the machine before
+ * the next frame. Each host key keeps the X68000 key of its press until its
+ * release (the layout may change in between), and an X68000 key stays down
+ * while another host key giving it is held (the two Shift keys).
+ */
+static void set_host_key(session *s, SDL_Scancode scancode, bool down)
+{
+    unsigned code;
+
+    if (down) {
+        code = v2_keymap_key(scancode, SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, true));
+        if (code != 0 && code < 128) {
+            V2_LOGD("input", "host scancode %d gives X68000 key $%02X", (int)scancode, code);
+            s->held_keys[scancode] = (uint8_t)code;
+            s->host_keys[code] = true;
+        }
+        return;
+    }
+    code = s->held_keys[scancode];
+    if (code == 0) {
+        return;
+    }
+    s->held_keys[scancode] = 0;
+    for (size_t i = 0; i < SDL_SCANCODE_COUNT; ++i) {
+        if (s->held_keys[i] == code) {
+            return;
+        }
+    }
+    s->host_keys[code] = false;
+}
+
+/* Logs the letters that the host layout puts elsewhere than QWERTY does. */
+static void log_keyboard_layout(void)
+{
+    bool moved[26] = {false};
+    char list[2 * 26 + 1];
+    size_t length = 0;
+
+    for (int scancode = 0; scancode < SDL_SCANCODE_COUNT; ++scancode) {
+        const SDL_Keycode key = SDL_GetKeyFromScancode((SDL_Scancode)scancode, SDL_KMOD_NONE, true);
+
+        if (key >= SDLK_A && key <= SDLK_Z && (Uint32)(scancode - SDL_SCANCODE_A) != key - SDLK_A) {
+            moved[key - SDLK_A] = true;
+        }
+    }
+    for (unsigned letter = 0; letter < 26; ++letter) {
+        if (moved[letter]) {
+            list[length++] = (char)('A' + letter);
+            list[length++] = ' ';
+        }
+    }
+    list[length > 0 ? length - 1 : 0] = '\0';
+    if (length == 0) {
+        V2_LOGI("input", "keyboard: letters where QWERTY has them");
+    } else {
+        V2_LOGI("input", "keyboard: letters follow the host layout, which moves %s", list);
+    }
+}
+
 /* Returns false when the program should quit. */
 static bool handle_event(session *s, v2_display *display, const SDL_Event *event)
 {
@@ -1313,18 +1374,15 @@ static bool handle_event(session *s, v2_display *display, const SDL_Event *event
             s->fast = down;
             break;
         }
-        if (!event->key.repeat) {
-            const unsigned code = v2_keymap_scancode(event->key.scancode);
-
-            if (code != 0 && code < 128) {
-                s->host_keys[code] = down; /* given to the machine before the next frame */
-            }
+        if (!event->key.repeat && event->key.scancode < SDL_SCANCODE_COUNT) {
+            set_host_key(s, event->key.scancode, down);
         }
         break;
     }
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         /* Release every key: their key-up events go to another window. */
         SDL_memset(s->host_keys, 0, sizeof s->host_keys);
+        SDL_memset(s->held_keys, 0, sizeof s->held_keys);
         s->fast = false;
         break;
     default:
@@ -1508,6 +1566,7 @@ int main(int argc, char *argv[])
                          interactive);
             exit_code = 1;
         } else {
+            log_keyboard_layout();
             v2_gamepads_open(&s->gamepads);
             s->gamepads_open = true;
             if (opt.sound) {

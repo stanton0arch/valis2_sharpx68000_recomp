@@ -240,8 +240,12 @@ Outputs, next to the executable unless given on the command line:
 | `valis2_screenshot_NNN.png` | pictures saved with F12, at the logical resolution |
 | `valis2_vram_NNN.png` | raw views of the video memories saved with Shift+F12 (graphic page 0, and the whole text VRAM in a fixed palette); the log then lists the video registers and the displayed sprites |
 
-The keyboard is the X68000 keyboard (by key position), except the arrow keys:
-they give the numeric keypad 8, 2, 4 and 6, where the game reads its
+The keyboard is the X68000 keyboard. The letter keys give the letter printed
+on them, as the host keyboard layout says (the game's letter combinations
+work the same on AZERTY or QWERTZ keyboards; the log names the letters the
+layout moves); the other keys count by position, the X68000 having its digits
+and punctuation where a QWERTY keyboard has them. The arrow keys are the
+exception: they give the numeric keypad 8, 2, 4 and 6, where the game reads its
 directions (it never reads the X68000 cursor keys). Enter and Space are the
 two buttons of the game (Z and X too in its first program), Esc pauses it and
 F1 shows the equipment; X68000 keys missing on a PC keyboard are on Num Lock
