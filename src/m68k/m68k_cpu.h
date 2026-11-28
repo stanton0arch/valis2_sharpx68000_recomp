@@ -235,6 +235,17 @@ bool v2_m68k_native_watch(v2_m68k_cpu *cpu, uint32_t pc);
  */
 uint64_t v2_m68k_interpret(v2_m68k_cpu *cpu, uint64_t count);
 
+/*
+ * Calls f, native code working on the CPU, with the access faults and halts
+ * it may cause caught: false when one of them, or v2_m68k_abort(), cut it
+ * short (the CPU state is then left as it was at that point, for the caller
+ * to restore). For code whose effects are undone afterwards; f takes no
+ * interrupt.
+ */
+bool v2_m68k_call_guarded(v2_m68k_cpu *cpu, void (*f)(v2_m68k_cpu *cpu));
+/* Inside v2_m68k_call_guarded() (from a bus callback, say): ends the call at once. */
+void v2_m68k_abort(v2_m68k_cpu *cpu);
+
 /* Stack and memory helpers for hooks; they use the bus like the CPU does. */
 void v2_m68k_push16(v2_m68k_cpu *cpu, uint16_t value);
 void v2_m68k_push32(v2_m68k_cpu *cpu, uint32_t value);

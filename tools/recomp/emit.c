@@ -1277,6 +1277,17 @@ static void emit_instruction(emitter *e)
         line(e, "    return;");
         line(e, "}");
     }
+    if (ri->pc == e->m->functions[e->function].entry) {
+        /* The routine's entry: a version rewritten in C may be checked against this code. */
+        char self[48];
+
+        rc_function_name(e->m, e->function, self, sizeof self);
+        line(e, "if (V2N_UNLIKELY(v2n_rewrites_%s[%zu] != NULL) &&", e->m->name, e->function);
+        line(e, "    v2_native_rewrite_hook(c, v2n_rewrites_%s[%zu], %s, %s)) {", e->m->name,
+             e->function, self, pc.s);
+        line(e, "    return;");
+        line(e, "}");
+    }
     line(e, "c->last_pc = %s;", pc.s);
     line(e, "++c->native_instructions;");
     if (ri->insn.privileged) {

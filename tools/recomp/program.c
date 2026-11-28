@@ -348,6 +348,8 @@ void rc_write_module(const rc_module *m, rc_output *out)
     if (m->relocatable) {
         fprintf(out->header, "extern uint32_t v2n_base_%s;\n", m->name);
     }
+    fprintf(out->header, "extern v2_native_rewrite *v2n_rewrites_%s[%zu];\n", m->name,
+            m->function_count);
     for (size_t f = 0; f < m->function_count; ++f) {
         rc_function_name(m, f, name, sizeof name);
         fprintf(out->header, "void %s(v2_m68k_cpu *c);\n", name);
@@ -384,15 +386,26 @@ void rc_write_module(const rc_module *m, rc_output *out)
         fprintf(out->tables, "%s{%u, 0x%04X},", w % 8 == 0 ? "\n    " : " ", function, opcode);
     }
     fprintf(out->tables, "\n};\n");
+    fprintf(out->tables, "\nstatic const uint32_t v2n_function_entries_%s[%zu] = {", m->name,
+            m->function_count);
+    for (size_t f = 0; f < m->function_count; ++f) {
+        fprintf(out->tables, "%s0x%06X,", f % 8 == 0 ? "\n    " : " ",
+                (unsigned)m->functions[f].entry);
+    }
+    fprintf(out->tables, "\n};\n");
+    fprintf(out->tables, "\nv2_native_rewrite *v2n_rewrites_%s[%zu];\n", m->name,
+            m->function_count);
     fprintf(out->tables,
             "\nconst v2_native_module v2n_module_%s = {\n"
             "    \"%s\", 0x%08Xu, %uu, %s, 0x%06Xu, %uu, %uu, %uu, %uu,\n"
-            "    v2n_entries_%s, v2n_functions_%s, %zuu, %zuu, %s%s\n};\n",
+            "    v2n_entries_%s, v2n_functions_%s, %zuu, %zuu, %s%s,\n"
+            "    0x%06Xu, v2n_function_entries_%s, v2n_rewrites_%s\n};\n",
             m->name, m->name, (unsigned)m->file_crc, (unsigned)m->file_size,
             m->relocatable ? "true" : "false", m->relocatable ? 0u : (unsigned)m->link_base,
             (unsigned)m->prologue, (unsigned)m->text_size, (unsigned)m->data_size,
             (unsigned)m->span, m->name, m->name, m->function_count, translated_count,
-            m->relocatable ? "&v2n_base_" : "NULL", m->relocatable ? m->name : "");
+            m->relocatable ? "&v2n_base_" : "NULL", m->relocatable ? m->name : "",
+            (unsigned)m->link_base, m->name, m->name);
     V2_LOGI(LOG_TAG, "%-8s %6zu instructions in %4zu functions, %zu left to the interpreter",
             m->name, translated_count, m->function_count, m->insn_count - translated_count);
 }

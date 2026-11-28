@@ -20,6 +20,7 @@ add_executable(valis2_tests
     test_m68k.c
     test_machine.c
     test_native.c
+    test_rewrite.c
     test_sound.c
     test_video.c
     test_x68k.c

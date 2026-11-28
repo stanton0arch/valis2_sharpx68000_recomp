@@ -2,6 +2,7 @@
  * Native code: active modules, lookup, comparison with the interpreter.
  */
 #include "native/native.h"
+#include "native/native_internal.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -13,61 +14,13 @@
 #define LOG_TAG "native"
 
 enum {
-    MAX_SLOTS = 32,
-    CHECK_LOGGED = 20,       /* comparisons that differ, logged in detail */
+    CHECK_LOGGED = 20, /* comparisons that differ, logged in detail */
     JOURNAL_INITIAL = 4096
 };
 
-typedef struct slot {
-    const v2_native_module *m;
-    uint32_t text; /* where the program's text is */
-    bool active;
-    uint64_t activations;
-    uint64_t entries;
-    uint64_t mismatches;
-} slot;
-
-/* A memory write or a device access during a compared run. */
-typedef struct journal_entry {
-    uint32_t address;
-    uint32_t value;  /* written or read */
-    uint32_t old;    /* main memory: the byte before the write */
-    uint64_t cycle;
-    uint8_t size;    /* 1 or 2 */
-    uint8_t write;
-    uint8_t device;  /* 1: device access, 0: main memory write */
-} journal_entry;
-
-typedef struct journal {
-    journal_entry *e;
-    size_t count;
-    size_t capacity;
-    bool overflow;
-} journal;
-
-struct v2_native {
-    v2_m68k_cpu *cpu;
-    slot slots[MAX_SLOTS];
-    size_t count;
-    slot *last;
-    uint8_t *ram;
-    uint32_t ram_size;
-
-    /* Comparison mode. */
-    bool check;
-    bool checking; /* a compared native run is under way (or was cut short) */
-    v2_m68k_bus real_bus;
-    uint32_t real_read_size;
-    uint32_t real_write_size;
-    journal native_log;   /* native run: memory writes and device accesses */
-    journal replay_log;   /* interpreter run: memory writes */
-    size_t replay_next;   /* next device access of native_log to replay */
-    bool replay_differs;
-    char replay_problem[160];
-    uint64_t checks;
-    uint64_t differed;
-    uint64_t abandoned;
-};
+typedef v2_native_slot slot;
+typedef v2_native_journal_entry journal_entry;
+typedef v2_native_journal journal;
 
 static bool same_name(const char *a, const char *b)
 {
@@ -606,7 +559,7 @@ v2_native *v2_native_create(v2_m68k_cpu *cpu, const v2_native_module *const *mod
     n->cpu = cpu;
     n->ram = cpu->fast_ram;
     n->ram_size = cpu->fast_ram != NULL ? cpu->fast_read_size : 0;
-    for (size_t i = 0; i < count && n->count < MAX_SLOTS; ++i) {
+    for (size_t i = 0; i < count && n->count < V2_NATIVE_MAX_SLOTS; ++i) {
         if (modules[i] != NULL) {
             n->slots[n->count++].m = modules[i];
         }
@@ -624,6 +577,7 @@ void v2_native_destroy(v2_native *n)
     if (n->checking) {
         restore_bus(n);
     }
+    v2_native_rewrites_free(n);
     if (n->cpu->native_context == n) {
         n->cpu->native_enter = NULL;
         n->cpu->native_context = NULL;
@@ -745,4 +699,11 @@ void v2_native_log_summary(const v2_native *n)
                     (unsigned long long)n->abandoned);
         }
     }
+    v2_native_rewrites_log(n);
+}
+
+void v2_native_set_memory_map(v2_native *n, v2_native_memory_fn is_memory, void *context)
+{
+    n->is_memory = is_memory;
+    n->memory_context = context;
 }

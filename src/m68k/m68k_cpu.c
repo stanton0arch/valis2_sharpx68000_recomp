@@ -37,7 +37,8 @@ typedef struct cache_entry {
 struct v2_m68k_internal {
     jmp_buf abort;
     bool abort_armed;
-    bool group0;   /* building a bus or address error frame */
+    unsigned guards; /* v2_m68k_call_guarded() calls under way */
+    bool group0;     /* building a bus or address error frame */
     bool nmi_seen; /* level 7 already taken while it stays requested */
     uint16_t opcode;
     uint64_t hits;
@@ -1489,6 +1490,36 @@ uint64_t v2_m68k_interpret(v2_m68k_cpu *cpu, uint64_t count)
     memcpy(in->abort, saved, sizeof saved);
     in->abort_armed = armed;
     return done;
+}
+
+bool v2_m68k_call_guarded(v2_m68k_cpu *cpu, void (*f)(v2_m68k_cpu *cpu))
+{
+    struct v2_m68k_internal *in = cpu->internal;
+    const bool armed = in->abort_armed;
+    const bool group0 = in->group0;
+    jmp_buf saved;
+    volatile bool completed = false;
+
+    /* Usually inside v2_m68k_run() (from native code): its abort point is kept. */
+    memcpy(saved, in->abort, sizeof saved);
+    in->abort_armed = true;
+    ++in->guards;
+    if (setjmp(in->abort) == 0) {
+        f(cpu);
+        completed = true;
+    }
+    --in->guards;
+    in->group0 = group0;
+    memcpy(in->abort, saved, sizeof saved);
+    in->abort_armed = armed;
+    return completed;
+}
+
+void v2_m68k_abort(v2_m68k_cpu *cpu)
+{
+    if (cpu->internal->guards != 0) {
+        longjmp(cpu->internal->abort, 1);
+    }
 }
 
 /* ---------------------------------------------------------------------------------------------

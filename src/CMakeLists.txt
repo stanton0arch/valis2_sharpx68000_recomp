@@ -91,10 +91,19 @@ add_library(v2_hle STATIC
 target_link_libraries(v2_hle PUBLIC v2_machine v2_game v2_disk v2_formats v2_font v2_x68k v2_base
     PRIVATE v2_options)
 
-# Native code runtime: active modules, lookup from the run loop, comparison with the interpreter.
+# Native code runtime: active modules, lookup from the run loop, comparison with the interpreter,
+# comparison of the routines rewritten in C with the translated code.
 add_library(v2_native STATIC
-    native/native.c)
+    native/native.c
+    native/rewrite.c)
 target_link_libraries(v2_native PUBLIC v2_m68k v2_base PRIVATE v2_options)
+
+# The game's code rewritten in C, routine by routine (checked against the translated code).
+add_library(v2_valis2 STATIC
+    valis2/files.c
+    valis2/lzss.c
+    valis2/valis2.c)
+target_link_libraries(v2_valis2 PUBLIC v2_native PRIVATE v2_options)
 
 # Native code of the game's programs, translated at build time from the disk
 # images by valis2_recomp (derived from the game's code: never distributed).
@@ -151,7 +160,7 @@ add_executable(valis2
     frontend/gamepad.c
     frontend/preview.c)
 target_link_libraries(valis2 PRIVATE v2_hle v2_video v2_sound v2_font v2_game v2_input v2_keymap
-    v2_native_code v2_native v2_machine v2_base v2_options SDL3::SDL3)
+    v2_valis2 v2_native_code v2_native v2_machine v2_base v2_options SDL3::SDL3)
 if(WIN32 AND NOT V2_CONSOLE)
     set_target_properties(valis2 PROPERTIES WIN32_EXECUTABLE ON)
 endif()

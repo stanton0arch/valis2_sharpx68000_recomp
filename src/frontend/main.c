@@ -34,6 +34,7 @@
 #include "native/native.h"
 #include "sound/sound.h"
 #include "v2_version.h"
+#include "valis2/valis2.h"
 #include "video/video.h"
 
 #define LOG_TAG "main"
@@ -107,6 +108,7 @@ typedef struct options {
     bool music_mode;     /* --music-mode */
     bool interpreter;    /* --interpreter: no native code */
     bool native_check;   /* --native-check: native code compared with the interpreter */
+    bool rewrites;       /* --rewrites check (default): rewritten routines compared */
 } options;
 
 typedef enum parse_result { PARSE_OK, PARSE_EXIT, PARSE_ERROR } parse_result;
@@ -155,6 +157,9 @@ static void print_usage(void)
         "  --native-check     run the native code and the interpreter on every stretch\n"
         "                     of code and compare them (several times slower; the\n"
         "                     differences are logged)\n"
+        "  --rewrites MODE    check (default): compare the game's routines rewritten in C\n"
+        "                     with their translated code at every call (the translated\n"
+        "                     code keeps running); off: do not\n"
         "  --ram MB           main memory size, 1 to 12 MiB (default: 2)\n",
         V2_PROJECT_TITLE, V2_VERSION_STRING, CHECKPOINT_PERIOD, EXIT_REPLAY_DIVERGED);
     printf(
@@ -204,7 +209,7 @@ static bool needs_value(const char *arg)
         "--trace",    "--save-dir",  "--press",      "--capture", "--screenshot",
         "--font-dir", "--cgrom",     "--raw-screenshot", "--layers",  "--patch",
         "--capture-every", "--dump-ram", "--record", "--replay", "--wav", "--volume", "--stage",
-        "--dump-memory"};
+        "--dump-memory", "--rewrites"};
 
     for (size_t i = 0; i < V2_ARRAY_COUNT(with_value); ++i) {
         if (strcmp(arg, with_value[i]) == 0) {
@@ -299,6 +304,13 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                 opt->replay_path = value;
             } else if (strcmp(arg, "--wav") == 0) {
                 opt->wav_path = value;
+            } else if (strcmp(arg, "--rewrites") == 0) {
+                if (strcmp(value, "check") == 0 || strcmp(value, "off") == 0) {
+                    opt->rewrites = strcmp(value, "check") == 0;
+                } else {
+                    fprintf(stderr, "error: --rewrites takes check or off\n");
+                    return PARSE_ERROR;
+                }
             } else if (strcmp(arg, "--layers") == 0) {
                 opt->layers = 0;
                 for (const char *c = value; *c != '\0'; ++c) {
@@ -1041,6 +1053,12 @@ static void native_program_loaded(void *context, const char *name, uint32_t text
     v2_native_program_loaded(context, name, text, size, file_crc);
 }
 
+/* What the comparisons of rewritten routines may touch outside main memory. */
+static bool machine_is_memory(void *context, uint32_t address, bool write)
+{
+    return v2_machine_is_memory(context, address, write);
+}
+
 /*
  * The native code of the game's programs, unless the game is to be
  * interpreted: on request, without native code in this build, or for a
@@ -1073,6 +1091,16 @@ static bool start_native(session *s, char *message, size_t capacity)
     v2_native_set_check(s->native, opt->native_check);
     V2_LOGI(LOG_TAG, "programs: native code of %zu programs%s", (size_t)v2_native_registry_count,
             opt->native_check ? ", compared with the interpreter (--native-check)" : "");
+    if (opt->rewrites && !opt->native_check) {
+        size_t count = 0;
+        const v2r_routine *routines = v2_valis2_routines(&count);
+
+        v2_native_set_memory_map(s->native, machine_is_memory, &s->machine);
+        v2_native_attach_rewrites(s->native, routines, count);
+    } else {
+        V2_LOGI(LOG_TAG, "rewritten routines: not compared (%s)",
+                opt->native_check ? "--native-check" : "--rewrites off");
+    }
     return true;
 }
 
@@ -1578,6 +1606,7 @@ int main(int argc, char *argv[])
     opt.ram_mb = 2;
     opt.sound = true;
     opt.volume = 100;
+    opt.rewrites = true;
     switch (parse_options(argc, argv, &opt)) {
     case PARSE_EXIT:
         return 0;

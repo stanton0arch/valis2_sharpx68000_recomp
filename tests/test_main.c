@@ -31,6 +31,7 @@ int main(void)
     test_sound();
     test_hle();
     test_native();
+    test_rewrite();
     printf("%d checks, %d failures\n", g_test_checks, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

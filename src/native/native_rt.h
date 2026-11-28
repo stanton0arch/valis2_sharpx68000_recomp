@@ -160,6 +160,13 @@ static inline uint32_t v2n_pop32(v2_m68k_cpu *c)
     return v;
 }
 
+/*
+ * At the entry pc of a routine that has a rewrite in C (rw): compares the
+ * rewrite with this translated routine, self, then lets it run. True when the
+ * routine was run in its place (the generated code then returns).
+ */
+bool v2_native_rewrite_hook(v2_m68k_cpu *c, v2_native_rewrite *rw, v2_native_fn self, uint32_t pc);
+
 /* An instruction word as it is now in memory (a word the program rewrites), without bus cycles. */
 static inline uint32_t v2n_code16(v2_m68k_cpu *c, uint32_t a)
 {

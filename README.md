@@ -186,12 +186,49 @@ The build also writes a corpus of a few thousand pseudo-random instructions
 `valis2_recomp --corpus`; the unit tests run each one natively and interpreted
 from random states and compare registers, flags, cycle counts and memory.
 
+## Rewritten routines
+
+`src/valis2/` holds the game's code rewritten in C, routine by routine:
+readable code (names, types, comments on what the game does), not a mimicry of
+the instructions. A rewritten routine is a C function that does what one of the
+game's routines does, from its entry to the `rts` that leaves it: it takes its
+arguments from the registers and from memory, writes memory, and leaves the
+registers as the routine does; it counts no cycles. When the game carries
+several copies of a routine (one per program), one C function serves them all,
+with a table of what each copy works on. The interface is
+`src/native/rewrite.h`.
+
+The translated code stays the code that runs. Every function the recompiler
+writes starts with a check of whether a rewrite is attached to it (attaching
+needs no new translation). Each time the game enters a routine that has one,
+the runtime runs, from that very state, the translated routine up to its return
+and then the rewrite, each alone (no interrupt) and undone afterwards, and
+compares what they did: the data and address registers (except those the
+rewrite declares scratch: changed, but read by no caller), the condition codes
+when they are a result, every byte of main memory and every word of video
+memory either one wrote (the routine's own pushes below its return address
+aside). Then the routine runs as usual. The game is thus exactly the same with
+or without rewrites (a recording replays with the same state hashes either
+way), and the end-of-session log tells, routine by routine, how many calls were
+compared and whether they all agreed; the first differences are detailed. A
+comparison is skipped when the translated routine does what cannot be run alone
+or undone (an exception or system call, a device register, a change of the
+interrupt mask or mode, code that is not translated, more cycles than its
+budget), or when the rewrite reaches a device register.
+
+Rewritten so far:
+
+| File | Routines |
+|---|---|
+| `files.c` | The file reader of VAL1, the act overlays, MMODE and ENDING: finding a file in the directory copy, following its FAT12 chain, the `_B_READ` parameters of a sector (18 copies) |
+| `lzss.c` | The LZSS decoder of the `.A68` files and of the data packed the same way, with its window and its template (25 copies in 9 programs) |
+
 ## Running
 
 ```
 valis2 [--rom DIR] [--patch FILE] [--fast-disk] [--no-sound] [--volume N]
        [--skip-opening] [--stage N] [--dev-menu] [--music-mode]
-       [--interpreter] [--native-check]
+       [--interpreter] [--native-check] [--rewrites check|off]
        [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
        [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
        [--fullscreen] [--no-vsync] [--record FILE] [--replay FILE] [--frames N]
@@ -237,6 +274,9 @@ of native code, then the same instructions on the interpreter from the same
 state (the device accesses replayed, not repeated), compares registers, cycle
 count, memory writes and device accesses, keeps the interpreter's result and
 logs the first differences: a test of the translation, a few times slower.
+With native code the rewritten routines are compared with their translated
+code at every call (see [Rewritten routines](#rewritten-routines));
+`--rewrites off` turns that off (it is off with `--native-check`).
 
 The character ROM image comes from `--cgrom FILE`, else from `CGROM.DAT` in
 the disk image directory or next to the executable, else from the BDF fonts of
@@ -340,7 +380,8 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/game/` | The game's programs: where each one is stored and how to read it; disk patches |
 | `src/input/` | Player input independent of the host: joystick port byte, input recording and replay |
 | `src/m68k/` | Motorola 68000 instruction decoder, Motorola-syntax formatter and interpreter; arithmetic and condition codes shared with the native code |
-| `src/native/` | Native code runtime: active modules, lookup, comparison with the interpreter; what the generated code is written with |
+| `src/native/` | Native code runtime: active modules, lookup, comparison with the interpreter; what the generated code is written with; comparison of the rewritten routines with the translated code and what they are written with |
+| `src/valis2/` | The game's code rewritten in C, routine by routine, one file per subject |
 | `src/x68k/` | Names of the X68000 system calls, exception vectors and I/O registers |
 | `src/machine/` | The emulated X68000: bus and memory map, video memories, MFP, OPM timers, DMAC, MSM6258 ADPCM voice, raster timing |
 | `src/video/` | The video output: text, graphic, sprite and BG layers drawn line by line, priorities, display geometry |

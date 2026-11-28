@@ -219,6 +219,16 @@ uint8_t *v2_machine_ram(v2_machine *m, uint32_t address, uint32_t size);
  */
 bool v2_machine_peek(const v2_machine *m, uint32_t address, uint8_t *value);
 
+/*
+ * True when a CPU access to an address outside main memory behaves as plain
+ * memory in the current state: a read has no side effect, and writing back
+ * the word read before a write undoes it. That is graphic VRAM (the pages of
+ * the current colour mode), text VRAM (for writes: without simultaneous
+ * planes or bit mask, CRTC R21 bits 8-9), the palettes, the sprite attributes
+ * and the BG/PCG area, and for reads the IPL ROM area. Registers never are.
+ */
+bool v2_machine_is_memory(const v2_machine *m, uint32_t address, bool write);
+
 /* Bus accesses as the CPU makes them (I/O side effects included), for the system services. */
 uint8_t v2_bus_read8(v2_machine *m, uint32_t address);
 uint16_t v2_bus_read16(v2_machine *m, uint32_t address);

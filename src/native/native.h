@@ -23,6 +23,10 @@
  * result is kept, and the first differences are logged. For testing the
  * translation, several times slower. Watchers then run from the run loop
  * only, between compared runs (they change memory outside the bus).
+ *
+ * Rewritten routines (v2_native_attach_rewrites, see native/rewrite.h): the
+ * game's routines rewritten in C are compared with the translated code each
+ * time the routine is entered; the translated code goes on running.
  */
 #ifndef V2_NATIVE_NATIVE_H
 #define V2_NATIVE_NATIVE_H
@@ -35,6 +39,10 @@
 
 /* Native code of a routine: runs from cpu->pc until it returns, the CPU state up to date. */
 typedef void (*v2_native_fn)(v2_m68k_cpu *cpu);
+
+/* A routine rewritten in C, attached to the translated function of the same entry. */
+typedef struct v2_native_rewrite v2_native_rewrite;
+struct v2r_routine;
 
 /* One per word of a module's code range. */
 typedef struct v2_native_entry {
@@ -57,6 +65,9 @@ typedef struct v2_native_module {
     uint32_t function_count;
     uint32_t instruction_count;
     uint32_t *base;     /* relocatable: the text address the generated code works with */
+    uint32_t link_base; /* listing address of the first byte of the text */
+    const uint32_t *function_entries; /* listing address of each function's entry */
+    v2_native_rewrite **rewrites;     /* per function: the rewrite attached, or NULL */
 } v2_native_module;
 
 /*
@@ -94,6 +105,25 @@ void v2_native_check_counts(const v2_native *n, uint64_t *made, uint64_t *differ
 
 /* Number of active modules. */
 size_t v2_native_active_count(const v2_native *n);
+
+/*
+ * What the comparisons of rewritten routines may access outside main memory:
+ * is_memory(context, address, write) is true where the bus behaves as plain
+ * memory (see v2_machine_is_memory). Without it, nothing outside main memory.
+ */
+typedef bool (*v2_native_memory_fn)(void *context, uint32_t address, bool write);
+void v2_native_set_memory_map(v2_native *n, v2_native_memory_fn is_memory, void *context);
+
+/*
+ * Attaches the rewritten routines to the translated functions of the same
+ * entries, in the modules built in (process-wide: one runtime at a time).
+ * Returns how many were attached; the others are logged. Not with the
+ * comparison mode above.
+ */
+size_t v2_native_attach_rewrites(v2_native *n, const struct v2r_routine *routines, size_t count);
+/* Comparisons of rewritten routines: identical, different, skipped. */
+void v2_native_rewrite_counts(const v2_native *n, uint64_t *identical, uint64_t *differed,
+                              uint64_t *skipped);
 
 /* Logs what ran natively, module by module, and the comparisons made. */
 void v2_native_log_summary(const v2_native *n);

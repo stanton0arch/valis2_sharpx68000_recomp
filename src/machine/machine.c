@@ -1530,6 +1530,29 @@ uint8_t *v2_machine_ram(v2_machine *m, uint32_t address, uint32_t size)
     return m->ram + address;
 }
 
+bool v2_machine_is_memory(const v2_machine *m, uint32_t address, bool write)
+{
+    address &= V2_M68K_ADDRESS_MASK;
+    if (address >= 0xC00000u && address < 0xE00000u) {
+        /* The pages of the mode: one at 65536 colours, two at 256, four at 16. */
+        static const uint32_t pages[4] = {4, 2, 2, 1};
+
+        return (address - 0xC00000u) >> 19 < pages[gvram_mode(m)];
+    }
+    if (address >= 0xE00000u && address < 0xE80000u) {
+        return !write || (m->crtc[21] & 0x0300u) == 0;
+    }
+    if (address >= 0xE82000u && address < 0xE82000u + V2_PALETTE_SIZE) {
+        return true;
+    }
+    if (address >= V2_SPRITE_BASE && address < V2_SPRITE_BASE + V2_SPRITE_SIZE) {
+        const uint32_t offset = address - V2_SPRITE_BASE;
+
+        return offset < 0x400u || offset >= 0x8000u;
+    }
+    return !write && address >= V2_ROM_BASE;
+}
+
 bool v2_machine_peek(const v2_machine *m, uint32_t address, uint8_t *value)
 {
     address &= V2_M68K_ADDRESS_MASK;
