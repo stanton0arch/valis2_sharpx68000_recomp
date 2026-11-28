@@ -35,6 +35,12 @@ void v2_hle_destroy(v2_hle *h);
 /* Prepares memory (vectors, IOCS table, system area) and starts the boot program. */
 bool v2_hle_boot(v2_hle *h);
 
+/*
+ * Disk accesses take the time of the drive mechanics (the default), which the
+ * game relies on for some of its timing, or no time at all when fast is true.
+ */
+void v2_hle_set_fast_disk(v2_hle *h, bool fast);
+
 /* Keyboard: X68000 scan code (0x01-0x7F) pressed or released. */
 void v2_hle_set_key(v2_hle *h, unsigned scancode, bool pressed);
 /* Joystick port 0 or 1, active-low bits as the PPI reads them. */

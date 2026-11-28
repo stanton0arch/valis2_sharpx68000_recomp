@@ -87,16 +87,14 @@ static bool find_entry(void *context, const v2_fat_dirent *entry, const char *pa
     return true;
 }
 
-bool v2_fat_read_path(const v2_fat_volume *volume, const char *path, uint8_t **data, size_t *size,
+/* Finds the entry of a path; false with *why set when it is not found. */
+static bool find_path(const v2_fat_volume *volume, const char *path, v2_fat_dirent *entry,
                       const char **why)
 {
     char parent[V2_FAT_PATH_CAPACITY];
     const char *slash = strrchr(path, '/');
     lookup l;
-    v2_fat_status status;
 
-    *data = NULL;
-    *size = 0;
     memset(&l, 0, sizeof l);
     if (slash != NULL) {
         const size_t length = (size_t)(slash - path);
@@ -122,7 +120,27 @@ bool v2_fat_read_path(const v2_fat_volume *volume, const char *path, uint8_t **d
         }
         return false;
     }
-    status = v2_fat_read(volume, &l.entry, data, size);
+    *entry = l.entry;
+    return true;
+}
+
+bool v2_fat_find_path(const v2_fat_volume *volume, const char *path, v2_fat_dirent *entry)
+{
+    return find_path(volume, path, entry, NULL);
+}
+
+bool v2_fat_read_path(const v2_fat_volume *volume, const char *path, uint8_t **data, size_t *size,
+                      const char **why)
+{
+    v2_fat_dirent entry;
+    v2_fat_status status;
+
+    *data = NULL;
+    *size = 0;
+    if (!find_path(volume, path, &entry, why)) {
+        return false;
+    }
+    status = v2_fat_read(volume, &entry, data, size);
     if (status != V2_FAT_OK && status != V2_FAT_CHAIN_LONG) {
         free(*data);
         *data = NULL;

@@ -379,6 +379,14 @@ static void test_priorities(void)
     set_text_pixel(m, 0, 0, 0);
     draw();
     CHECK(pixel(0, 0) == rgb(BLUE));
+    /* Where nothing is opaque the screen shows graphic colour 0 (white behind the RENO logo). */
+    v2_bus_write16(m, 0xE82000, 0xFFFE);
+    draw();
+    CHECK(pixel(100, 100) == rgb(0xFFFE));
+    v2_bus_write16(m, 0xE82600, 0x0000); /* every layer off */
+    draw();
+    CHECK(pixel(0, 0) == rgb(0xFFFE));
+    v2_bus_write16(m, 0xE82000, 0x0000);
 }
 
 /* Lines drawn one at a time through the line hook, with a register change mid-frame. */

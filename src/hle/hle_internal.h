@@ -52,9 +52,7 @@ typedef struct dos_process {
     uint32_t block_end;
     uint32_t command_line;
     uint32_t environment;
-    /* Parent context, restored when this process ends. */
-    uint32_t d[8];
-    uint32_t a[7];
+    /* Parent context, restored when this process ends (data and address registers are not). */
     uint32_t usp;
     uint32_t ssp;
     uint16_t sr;
@@ -70,7 +68,25 @@ typedef struct dos_file {
     size_t position;
     unsigned mode;
     char name[80];
+    unsigned sector_size; /* of its disk, for the access times (0: not timed) */
+    long buffered;        /* last sector of the file read in part (kept by the system), or -1 */
 } dos_file;
+
+/* Calls whose completion waits for the drives (disk access times). */
+enum { HLE_CALL_IOCS = 0x000, HLE_CALL_DOS = 0x100 };
+
+typedef enum hle_timing {
+    HLE_TIMING_NEW,  /* first time this call asks: its access time is to be computed */
+    HLE_TIMING_WAIT, /* still waiting: the call must be retried */
+    HLE_TIMING_DONE  /* its time has elapsed: the call completes now */
+} hle_timing;
+
+typedef struct hle_wait {
+    bool active;
+    unsigned call;   /* HLE_CALL_IOCS + IOCS number, or HLE_CALL_DOS + DOS number */
+    uint32_t frame;  /* stack pointer of the call, which tells a nested call apart */
+    uint64_t until;  /* CPU cycle at which the call completes */
+} hle_wait;
 
 struct v2_hle {
     v2_machine *m;
@@ -98,6 +114,16 @@ struct v2_hle {
     unsigned apage;
     int crt_mode;
     uint8_t keys[16];
+
+    /* Call waiting for the drives. */
+    hle_wait wait;
+    uint64_t wait_cycles; /* total time calls spent waiting */
+
+    /* Text drawn with _FNTADR glyphs, gathered until a pause (log of the texts and their times). */
+    char glyph_text[256];
+    size_t glyph_length;
+    uint64_t glyph_first_frame;
+    uint64_t glyph_last_cycle;
 
     /* Statistics */
     uint64_t iocs_count[256];
@@ -136,6 +162,18 @@ void hle_printable(const char *text, char *out, size_t capacity);
  */
 void hle_super(v2_hle *h, uint32_t stack, uint32_t return_pc);
 
+/*
+ * Disk timing of the call being served (call = HLE_CALL_IOCS or HLE_CALL_DOS
+ * plus its number). A call first gets HLE_TIMING_NEW: it computes the cycle at
+ * which its disk accesses end and passes it to hle_call_delay(). While that
+ * time has not come the call gets HLE_TIMING_WAIT and must return without
+ * effect, to be retried (interrupts are served meanwhile); then it gets
+ * HLE_TIMING_DONE and completes.
+ */
+hle_timing hle_call_timing(v2_hle *h, unsigned call);
+/* Records the end of the call's accesses; true when it is already reached (no wait). */
+bool hle_call_delay(v2_hle *h, unsigned call, uint64_t until);
+
 /* Stops the machine with an error, logging the CPU state. */
 void hle_fatal(v2_hle *h, const char *format, ...) V2_PRINTF_LIKE(2, 3);
 /* Logs the CPU registers and the last executed addresses at the given level. */
@@ -156,6 +194,8 @@ unsigned hle_wanted_disk(v2_hle *h, unsigned drive, uint32_t caller_pc);
 /* IOCS call n with the registers of the caller; returns false to retry later (waiting). */
 bool iocs_call(v2_hle *h, unsigned number);
 void iocs_init(v2_hle *h);
+/* Logs the text being drawn with _FNTADR glyphs, if any. */
+void iocs_flush_glyph_text(v2_hle *h);
 
 /* DOS layer. */
 void dos_init(v2_hle *h);

@@ -49,6 +49,10 @@ typedef struct options {
     bool speculate;
     bool sources;
     bool pause;
+    const char *raw_path; /* --raw: linear disassembly of a memory image */
+    uint32_t raw_base;
+    uint32_t raw_start;
+    uint32_t raw_end;
 } options;
 
 typedef enum parse_result { PARSE_OK, PARSE_EXIT, PARSE_ERROR } parse_result;
@@ -76,9 +80,49 @@ static void print_usage(void)
            "  --no-pause         never wait for Enter before closing\n"
            "  --log FILE         log file (default: " LOG_FILE_NAME " next to the executable)\n"
            "  --log-level LEVEL  trace, debug, info, warn, error or off (default: info)\n"
+           "  --raw FILE BASE START END\n"
+           "                     instead: disassemble a memory image (FILE holds the bytes\n"
+           "                     from address BASE) linearly from START to END, hexadecimal\n"
+           "                     addresses, to the standard output\n"
            "  --version          show the version\n"
            "  --help             show this help\n",
            V2_PROJECT_TITLE, V2_VERSION_STRING);
+}
+
+/* --raw: linear disassembly of a memory image; returns the exit code. */
+static int disassemble_raw(const options *opt)
+{
+    uint8_t *data = NULL;
+    size_t size = 0;
+    uint32_t pc = opt->raw_start;
+
+    if (!v2_fs_read_file(opt->raw_path, 64u * 1024u * 1024u, &data, &size)) {
+        fprintf(stderr, "error: cannot read %s\n", opt->raw_path);
+        return 1;
+    }
+    while (pc < opt->raw_end && pc >= opt->raw_base && pc - opt->raw_base < size) {
+        const size_t offset = pc - opt->raw_base;
+        v2_m68k_insn insn;
+        char text[160];
+        char bytes[32];
+        size_t length = 0;
+
+        v2_m68k_decode(data + offset, size - offset, pc, &insn);
+        for (unsigned i = 0; i < insn.length && offset + i < size && length + 3 < sizeof bytes;
+             i += 2) {
+            length += (size_t)snprintf(bytes + length, sizeof bytes - length, "%02X%02X ",
+                                       data[offset + i], data[offset + i + 1]);
+        }
+        if (insn.mnemonic == V2_OP_INVALID) {
+            snprintf(text, sizeof text, "dc.w $%02X%02X", data[offset], data[offset + 1]);
+        } else {
+            v2_m68k_format(&insn, text, sizeof text, NULL, NULL);
+        }
+        printf("%06X  %-24s %s\n", pc, bytes, text);
+        pc += insn.length;
+    }
+    free(data);
+    return 0;
 }
 
 static parse_result parse_options(int argc, char **argv, options *opt)
@@ -99,6 +143,16 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             opt->sources = false;
         } else if (strcmp(arg, "--no-pause") == 0) {
             opt->pause = false;
+        } else if (strcmp(arg, "--raw") == 0) {
+            if (i + 4 >= argc) {
+                fprintf(stderr, "error: --raw needs FILE BASE START END\n");
+                return PARSE_ERROR;
+            }
+            opt->raw_path = argv[i + 1];
+            opt->raw_base = (uint32_t)strtoul(argv[i + 2], NULL, 16);
+            opt->raw_start = (uint32_t)strtoul(argv[i + 3], NULL, 16);
+            opt->raw_end = (uint32_t)strtoul(argv[i + 4], NULL, 16);
+            i += 4;
         } else if (strcmp(arg, "-o") == 0 || strcmp(arg, "--output") == 0 ||
                    strcmp(arg, "--hints") == 0 || strcmp(arg, "--log") == 0 ||
                    strcmp(arg, "--log-level") == 0) {
@@ -267,6 +321,10 @@ static int run(int argc, char **argv, bool *pause)
         return 2;
     case PARSE_OK:
         break;
+    }
+    if (opt.raw_path != NULL) {
+        *pause = false;
+        return disassemble_raw(&opt);
     }
     *pause = opt.pause;
 

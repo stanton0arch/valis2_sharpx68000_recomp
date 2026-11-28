@@ -8,6 +8,7 @@
 #include "base/bytes.h"
 #include "formats/a68.h"
 #include "formats/human_exe.h"
+#include "formats/ips.h"
 #include "test.h"
 
 static void test_lzss_window(void)
@@ -198,6 +199,41 @@ static void test_z_program(void)
           V2_EXE_NOT_EXECUTABLE);
 }
 
+static void test_ips(void)
+{
+    /* Two bytes at 2, a run of four $EE at 8, then a truncation size equal to the target. */
+    static const uint8_t patch[] = {'P', 'A', 'T', 'C', 'H', 0x00, 0x00, 0x02, 0x00, 0x02,
+                                    0xAA, 0xBB, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x04,
+                                    0xEE, 'E',  'O',  'F',  0x00, 0x00, 0x10};
+    static const uint8_t past_end[] = {'P', 'A', 'T', 'C', 'H', 0x00, 0x00, 0x0F,
+                                       0x00, 0x02, 0x01, 0x02, 'E', 'O', 'F'};
+    static const uint8_t cut[] = {'P', 'A', 'T', 'C', 'H', 0x00, 0x00, 0x02, 0x00, 0x04, 0x01};
+    uint8_t target[16];
+    uint8_t copy[16];
+    v2_ips_report report;
+
+    memset(target, 0x11, sizeof target);
+    target[3] = 0xBB; /* already the patched value: written but not changed */
+    CHECK(v2_ips_apply(patch, sizeof patch, target, sizeof target, &report) == V2_IPS_OK);
+    CHECK(target[1] == 0x11 && target[2] == 0xAA && target[3] == 0xBB && target[4] == 0x11);
+    CHECK(target[7] == 0x11 && target[8] == 0xEE && target[11] == 0xEE && target[12] == 0x11);
+    CHECK(report.records == 2 && report.runs == 1);
+    CHECK(report.bytes_written == 6 && report.bytes_changed == 5);
+    CHECK(report.lowest == 2 && report.highest == 12);
+    CHECK(report.has_truncation && report.truncation == 16);
+
+    /* Failures leave the target untouched. */
+    memcpy(copy, target, sizeof target);
+    CHECK(v2_ips_apply(past_end, sizeof past_end, target, sizeof target, &report) ==
+          V2_IPS_OUT_OF_RANGE);
+    CHECK(v2_ips_apply(cut, sizeof cut, target, sizeof target, &report) == V2_IPS_TRUNCATED);
+    CHECK(v2_ips_apply((const uint8_t *)"PATCX", 5, target, sizeof target, &report) ==
+          V2_IPS_NOT_IPS);
+    CHECK(v2_ips_apply(patch, sizeof patch, target, 15, &report) == V2_IPS_OUT_OF_RANGE);
+    CHECK(memcmp(copy, target, sizeof target) == 0);
+    CHECK(v2_ips_check(patch, sizeof patch, sizeof target, &report) == V2_IPS_OK);
+}
+
 void test_formats(void)
 {
     test_lzss_window();
@@ -205,4 +241,5 @@ void test_formats(void)
     test_a68();
     test_x_program();
     test_z_program();
+    test_ips();
 }

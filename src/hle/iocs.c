@@ -117,8 +117,8 @@ static void log_text(v2_hle *h, const char *what, const char *text)
     char printable[512];
 
     hle_printable(text, printable, sizeof printable);
-    V2_LOGI(LOG_TAG, "%s at (%u,%u) colour %u: \"%s\"", what, h->text_x, h->text_y, h->text_color,
-            printable);
+    V2_LOGI(LOG_TAG, "%s at (%u,%u) colour %u, frame %llu: \"%s\"", what, h->text_x, h->text_y,
+            h->text_color, (unsigned long long)h->m->raster.frame, printable);
 }
 
 static bool sjis_lead_byte(unsigned c)
@@ -209,6 +209,46 @@ static void console_byte(v2_hle *h, unsigned byte)
 }
 
 /* ---------------------------------------------------------------------------------------------
+ * Texts drawn by the program from _FNTADR glyphs: logged with the time they appear
+ */
+
+enum { GLYPH_PAUSE_CYCLES = 5000000 }; /* 0.5 s without a glyph ends a text */
+
+void iocs_flush_glyph_text(v2_hle *h)
+{
+    char printable[768];
+
+    if (h->glyph_length == 0) {
+        return;
+    }
+    h->glyph_text[h->glyph_length] = '\0';
+    hle_printable(h->glyph_text, printable, sizeof printable);
+    V2_LOGI(LOG_TAG, "text drawn from frame %llu (%.2f s): \"%s\"",
+            (unsigned long long)h->glyph_first_frame,
+            (double)h->glyph_first_frame / v2_machine_frame_rate(h->m), printable);
+    h->glyph_length = 0;
+}
+
+static void add_glyph_text(v2_hle *h, unsigned code)
+{
+    const uint64_t now = cpu_of(h)->cycles;
+
+    if (h->glyph_length > 0 && now - h->glyph_last_cycle > GLYPH_PAUSE_CYCLES) {
+        iocs_flush_glyph_text(h);
+    }
+    if (h->glyph_length == 0) {
+        h->glyph_first_frame = h->m->raster.frame;
+    }
+    if (h->glyph_length + 3 < sizeof h->glyph_text) {
+        if (code > 0xFF) {
+            h->glyph_text[h->glyph_length++] = (char)(code >> 8);
+        }
+        h->glyph_text[h->glyph_length++] = (char)(code != 0 ? code : ' ');
+    }
+    h->glyph_last_cycle = now;
+}
+
+/* ---------------------------------------------------------------------------------------------
  * Disks
  */
 
@@ -282,6 +322,41 @@ static void disk_transfer(v2_hle *h, bool write)
         set_d0(h, 0);
     }
     free(data);
+}
+
+/*
+ * Delays _B_READ or _B_WRITE by the time the drive takes to reach and
+ * transfer the sectors. Returns true when the transfer completes now.
+ */
+static bool transfer_time(v2_hle *h, unsigned number)
+{
+    v2_m68k_cpu *cpu = cpu_of(h);
+    unsigned drive;
+    unsigned lba;
+    unsigned count;
+    uint64_t until;
+
+    switch (hle_call_timing(h, HLE_CALL_IOCS + number)) {
+    case HLE_TIMING_WAIT:
+        return false;
+    case HLE_TIMING_DONE:
+        return true;
+    default:
+        break;
+    }
+    if (!floppy_drive(cpu->d[1], &drive) || !sector_address(cpu->d[2], &lba) || cpu->d[3] == 0 ||
+        v2_fdd_disk(&h->fdd, drive) == 0) {
+        return true; /* refused at once */
+    }
+    count = (cpu->d[3] + V2_FDD_SECTOR_SIZE - 1) / V2_FDD_SECTOR_SIZE;
+    if (count > V2_FDD_SECTORS - lba) {
+        count = V2_FDD_SECTORS - lba;
+    }
+    until = v2_fdd_access(&h->fdd, drive, count, cpu->cycles);
+    V2_LOGT(LOG_TAG, "frame %llu: %s drive %u sector %u x%u: %.1f ms",
+            (unsigned long long)h->m->raster.frame, v2_iocs_name(number), drive, lba, count,
+            (double)(until - cpu->cycles) / 10000.0);
+    return hle_call_delay(h, HLE_CALL_IOCS + number, until);
 }
 
 static void drive_check(v2_hle *h)
@@ -561,6 +636,7 @@ bool iocs_call(v2_hle *h, unsigned number)
         }
         V2_LOGT(LOG_TAG, "_FNTADR code $%04X size %u -> $%06X", cpu->d[1] & 0xFFFFu, size,
                 V2_CGROM_BASE + where.offset);
+        add_glyph_text(h, cpu->d[1] & 0xFFFFu);
         cpu->d[1] = where.bytes_per_row - 1u;
         cpu->d[2] = where.rows - 1u;
         set_d0(h, V2_CGROM_BASE + where.offset);
@@ -647,10 +723,11 @@ bool iocs_call(v2_hle *h, unsigned number)
         break;
     }
     case 0x45: /* _B_WRITE */
-        disk_transfer(h, true);
-        break;
     case 0x46: /* _B_READ */
-        disk_transfer(h, false);
+        if (!transfer_time(h, number)) {
+            return false;
+        }
+        disk_transfer(h, number == 0x45);
         break;
     case 0x4E: /* _B_DRVCHK */
         drive_check(h);

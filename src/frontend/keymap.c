@@ -4,6 +4,10 @@
  * One exception: the arrow keys give the numeric keypad 8, 2, 4 and 6. The
  * game reads its directions from the numeric keypad (or the joystick), never
  * from the X68000 cursor keys, and many host keyboards have no keypad.
+ *
+ * X68000 keys without a host counterpart at the same place: CLR is Num Lock,
+ * HELP the menu key, BREAK Pause and COPY Print Screen. Tab, F11 and F12 are
+ * kept by the program (fast forward, fullscreen, screenshots).
  */
 #include "frontend/keymap.h"
 
@@ -107,6 +111,21 @@ unsigned v2_keymap_scancode(SDL_Scancode scancode)
         return 0x51;
     case SDL_SCANCODE_INSERT:
         return 0x5E;
+    case SDL_SCANCODE_NONUSBACKSLASH:
+    case SDL_SCANCODE_INTERNATIONAL1:
+        return 0x34; /* _ (right of the slash key on Japanese keyboards) */
+    case SDL_SCANCODE_INTERNATIONAL3:
+        return 0x0E; /* yen */
+    case SDL_SCANCODE_NUMLOCKCLEAR:
+        return 0x3F; /* CLR */
+    case SDL_SCANCODE_APPLICATION:
+        return 0x54; /* HELP (VAL1: 15/31 kHz display switch) */
+    case SDL_SCANCODE_CAPSLOCK:
+        return 0x5D; /* CAPS */
+    case SDL_SCANCODE_PAUSE:
+        return 0x61; /* BREAK */
+    case SDL_SCANCODE_PRINTSCREEN:
+        return 0x62; /* COPY */
     case SDL_SCANCODE_LSHIFT:
     case SDL_SCANCODE_RSHIFT:
         return 0x70;

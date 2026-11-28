@@ -8,6 +8,7 @@
  * exception taken and stops the CPU.
  */
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -391,6 +392,241 @@ static void test_self_modifying(void)
     CHECK(s->cpu.d[1] == 6u);
 }
 
+
+/*
+ * Execution times: each instruction below, assembled with vasm, runs alone
+ * with D0 = $10, D1 = $20, D2 = 0, A0 = $4000, A1 = $4100, A6 = $5000,
+ * A7 = $8000 and the condition codes clear; its time must be the one of the
+ * MC68000 User's Manual (section 8), data-dependent cases included.
+ */
+typedef struct timing_case {
+    uint8_t bytes[8];
+    uint8_t length;
+    uint8_t cycles;
+    const char *text;
+} timing_case;
+
+static const timing_case k_timings[] = {
+    {{0x4E, 0x71}, 2, 4, "nop"},
+    {{0x32, 0x00}, 2, 4, "move.w d0,d1"},
+    {{0x22, 0x00}, 2, 4, "move.l d0,d1"},
+    {{0x32, 0x10}, 2, 8, "move.w (a0),d1"},
+    {{0x22, 0x10}, 2, 12, "move.l (a0),d1"},
+    {{0x33, 0x00}, 2, 8, "move.w d0,-(a1)"},
+    {{0x23, 0x00}, 2, 12, "move.l d0,-(a1)"},
+    {{0x32, 0x20}, 2, 10, "move.w -(a0),d1"},
+    {{0x32, 0x28, 0x00, 0x10}, 4, 12, "move.w $10(a0),d1"},
+    {{0x32, 0x30, 0x00, 0x04}, 4, 14, "move.w 4(a0,d0.w),d1"},
+    {{0x22, 0x3C, 0x12, 0x34, 0x56, 0x78}, 6, 12, "move.l #$12345678,d1"},
+    {{0x32, 0xC0}, 2, 8, "move.w d0,(a1)+"},
+    {{0x32, 0x90}, 2, 12, "move.w (a0),(a1)"},
+    {{0x22, 0x39, 0x00, 0x00, 0x40, 0x00}, 6, 20, "move.l $4000,d1"},
+    {{0x33, 0x80, 0x00, 0x04}, 4, 14, "move.w d0,4(a1,d0.w)"},
+    {{0x32, 0x40}, 2, 4, "movea.w d0,a1"},
+    {{0x22, 0x50}, 2, 12, "movea.l (a0),a1"},
+    {{0xD2, 0x40}, 2, 4, "add.w d0,d1"},
+    {{0xD2, 0x80}, 2, 8, "add.l d0,d1"},
+    {{0xD2, 0x90}, 2, 14, "add.l (a0),d1"},
+    {{0xD2, 0xBC, 0x00, 0x00, 0x00, 0x01}, 6, 16, "add.l #1,d1"},
+    {{0xD3, 0x50}, 2, 12, "add.w d1,(a0)"},
+    {{0xD3, 0x90}, 2, 20, "add.l d1,(a0)"},
+    {{0xC2, 0x80}, 2, 8, "and.l d0,d1"},
+    {{0xB1, 0x81}, 2, 8, "eor.l d0,d1"},
+    {{0x92, 0x58}, 2, 8, "sub.w (a0)+,d1"},
+    {{0xD2, 0xC0}, 2, 8, "adda.w d0,a1"},
+    {{0xD3, 0xC0}, 2, 8, "adda.l d0,a1"},
+    {{0xD3, 0xD0}, 2, 14, "adda.l (a0),a1"},
+    {{0xD3, 0xFC, 0x00, 0x00, 0x00, 0x01}, 6, 16, "adda.l #1,a1"},
+    {{0x92, 0xD0}, 2, 12, "suba.w (a0),a1"},
+    {{0x52, 0x41}, 2, 4, "addq.w #1,d1"},
+    {{0x52, 0x81}, 2, 8, "addq.l #1,d1"},
+    {{0x52, 0x49}, 2, 8, "addq.w #1,a1"},
+    {{0x52, 0x50}, 2, 12, "addq.w #1,(a0)"},
+    {{0x52, 0x90}, 2, 20, "addq.l #1,(a0)"},
+    {{0x53, 0x89}, 2, 8, "subq.l #1,a1"},
+    {{0x06, 0x41, 0x00, 0x01}, 4, 8, "addi.w #1,d1"},
+    {{0x06, 0x81, 0x00, 0x00, 0x00, 0x01}, 6, 16, "addi.l #1,d1"},
+    {{0x06, 0x50, 0x00, 0x01}, 4, 16, "addi.w #1,(a0)"},
+    {{0x02, 0x90, 0x00, 0x00, 0x00, 0x01}, 6, 28, "andi.l #1,(a0)"},
+    {{0xB2, 0x40}, 2, 4, "cmp.w d0,d1"},
+    {{0xB2, 0x80}, 2, 6, "cmp.l d0,d1"},
+    {{0xB2, 0x90}, 2, 14, "cmp.l (a0),d1"},
+    {{0x0C, 0x41, 0x00, 0x01}, 4, 8, "cmpi.w #1,d1"},
+    {{0x0C, 0x81, 0x00, 0x00, 0x00, 0x01}, 6, 14, "cmpi.l #1,d1"},
+    {{0x0C, 0x50, 0x00, 0x01}, 4, 12, "cmpi.w #1,(a0)"},
+    {{0x0C, 0x90, 0x00, 0x00, 0x00, 0x01}, 6, 20, "cmpi.l #1,(a0)"},
+    {{0xB2, 0xC0}, 2, 6, "cmpa.w d0,a1"},
+    {{0xB3, 0xD0}, 2, 14, "cmpa.l (a0),a1"},
+    {{0xB3, 0x48}, 2, 12, "cmpm.w (a0)+,(a1)+"},
+    {{0xB3, 0x88}, 2, 20, "cmpm.l (a0)+,(a1)+"},
+    {{0x42, 0x41}, 2, 4, "clr.w d1"},
+    {{0x42, 0x81}, 2, 6, "clr.l d1"},
+    {{0x42, 0x50}, 2, 12, "clr.w (a0)"},
+    {{0x42, 0x90}, 2, 20, "clr.l (a0)"},
+    {{0x44, 0x81}, 2, 6, "neg.l d1"},
+    {{0x46, 0x41}, 2, 4, "not.w d1"},
+    {{0x44, 0x50}, 2, 12, "neg.w (a0)"},
+    {{0x40, 0x81}, 2, 6, "negx.l d1"},
+    {{0x4A, 0x81}, 2, 4, "tst.l d1"},
+    {{0x4A, 0x50}, 2, 8, "tst.w (a0)"},
+    {{0x48, 0x01}, 2, 6, "nbcd d1"},
+    {{0x48, 0x10}, 2, 12, "nbcd (a0)"},
+    {{0x4A, 0xC1}, 2, 4, "tas d1"},
+    {{0x4A, 0xD0}, 2, 14, "tas (a0)"},
+    {{0x57, 0xC1}, 2, 4, "seq d1"},
+    {{0x50, 0xC1}, 2, 6, "st d1"},
+    {{0x51, 0xD0}, 2, 12, "sf (a0)"},
+    {{0x48, 0x81}, 2, 4, "ext.w d1"},
+    {{0x48, 0xC1}, 2, 4, "ext.l d1"},
+    {{0x48, 0x41}, 2, 4, "swap d1"},
+    {{0xE5, 0x49}, 2, 10, "lsl.w #2,d1"},
+    {{0xE0, 0xA1}, 2, 40, "asr.l d0,d1"},
+    {{0xE2, 0x19}, 2, 8, "ror.b #1,d1"},
+    {{0xE1, 0xD0}, 2, 12, "asl.w (a0)"},
+    {{0xE4, 0xE8, 0x00, 0x04}, 4, 16, "roxr.w 4(a0)"},
+    {{0x08, 0x01, 0x00, 0x03}, 4, 10, "btst #3,d1"},
+    {{0x01, 0x01}, 2, 6, "btst d0,d1"},
+    {{0x08, 0xC1, 0x00, 0x03}, 4, 10, "bset #3,d1"},
+    {{0x08, 0xC1, 0x00, 0x14}, 4, 12, "bset #20,d1"},
+    {{0x08, 0x81, 0x00, 0x03}, 4, 12, "bclr #3,d1"},
+    {{0x08, 0x81, 0x00, 0x14}, 4, 14, "bclr #20,d1"},
+    {{0x01, 0x41}, 2, 8, "bchg d0,d1"},
+    {{0x05, 0x81}, 2, 8, "bclr d2,d1"},
+    {{0x08, 0x10, 0x00, 0x03}, 4, 12, "btst #3,(a0)"},
+    {{0x01, 0x10}, 2, 8, "btst d0,(a0)"},
+    {{0x08, 0xD0, 0x00, 0x03}, 4, 16, "bset #3,(a0)"},
+    {{0x01, 0x50}, 2, 12, "bchg d0,(a0)"},
+    {{0x60, 0x02}, 2, 10, "bra.s *+4"},
+    {{0x60, 0x00, 0x00, 0x04}, 4, 10, "bra.w *+6"},
+    {{0x67, 0x02}, 2, 8, "beq.s *+4"},
+    {{0x67, 0x00, 0x00, 0x04}, 4, 12, "beq.w *+6"},
+    {{0x66, 0x02}, 2, 10, "bne.s *+4"},
+    {{0x66, 0x00, 0x00, 0x04}, 4, 10, "bne.w *+6"},
+    {{0x61, 0x02}, 2, 18, "bsr.s *+4"},
+    {{0x61, 0x00, 0x00, 0x04}, 4, 18, "bsr.w *+6"},
+    {{0x51, 0xC9, 0xFF, 0xFE}, 4, 10, "dbf d1,*"},
+    {{0x51, 0xCA, 0xFF, 0xFE}, 4, 14, "dbf d2,*"},
+    {{0x50, 0xC9, 0xFF, 0xFE}, 4, 12, "dbt d1,*"},
+    {{0x4E, 0xD0}, 2, 8, "jmp (a0)"},
+    {{0x4E, 0xF9, 0x00, 0x00, 0x40, 0x00}, 6, 12, "jmp $4000"},
+    {{0x4E, 0xF8, 0x40, 0x00}, 4, 10, "jmp $4000.w"},
+    {{0x4E, 0xE8, 0x00, 0x10}, 4, 10, "jmp $10(a0)"},
+    {{0x4E, 0xF0, 0x00, 0x00}, 4, 14, "jmp 0(a0,d0.w)"},
+    {{0x4E, 0xFA, 0x00, 0x0E}, 4, 10, "jmp *+$10(pc)"},
+    {{0x4E, 0x90}, 2, 16, "jsr (a0)"},
+    {{0x4E, 0xB9, 0x00, 0x00, 0x40, 0x00}, 6, 20, "jsr $4000"},
+    {{0x4E, 0xBA, 0x00, 0x0E}, 4, 18, "jsr *+$10(pc)"},
+    {{0x4E, 0xB0, 0x00, 0x00}, 4, 22, "jsr 0(a0,d0.w)"},
+    {{0x43, 0xD0}, 2, 4, "lea (a0),a1"},
+    {{0x43, 0xE8, 0x00, 0x10}, 4, 8, "lea $10(a0),a1"},
+    {{0x43, 0xF0, 0x00, 0x00}, 4, 12, "lea 0(a0,d0.w),a1"},
+    {{0x43, 0xF9, 0x00, 0x00, 0x40, 0x00}, 6, 12, "lea $4000,a1"},
+    {{0x43, 0xFA, 0x00, 0x0E}, 4, 8, "lea *+$10(pc),a1"},
+    {{0x48, 0x50}, 2, 12, "pea (a0)"},
+    {{0x48, 0x68, 0x00, 0x10}, 4, 16, "pea $10(a0)"},
+    {{0x48, 0x70, 0x00, 0x00}, 4, 20, "pea 0(a0,d0.w)"},
+    {{0x48, 0xE7, 0xF0, 0x00}, 4, 40, "movem.l d0-d3,-(a7)"},
+    {{0x48, 0x90, 0x00, 0x03}, 4, 16, "movem.w d0-d1,(a0)"},
+    {{0x4C, 0xD8, 0x00, 0x03}, 4, 28, "movem.l (a0)+,d0-d1"},
+    {{0x4C, 0x90, 0x00, 0x0F}, 4, 28, "movem.w (a0),d0-d3"},
+    {{0x48, 0xE9, 0x01, 0x01, 0x00, 0x10}, 6, 28, "movem.l d0/a0,$10(a1)"},
+    {{0x4C, 0xB9, 0x00, 0x01, 0x00, 0x00, 0x40, 0x00}, 8, 24, "movem.w $4000,d0"},
+    {{0xC2, 0xC0}, 2, 40, "mulu d0,d1"},
+    {{0xC2, 0xFC, 0xFF, 0xFF}, 4, 74, "mulu #$ffff,d1"},
+    {{0xC2, 0xFC, 0x00, 0x00}, 4, 42, "mulu #0,d1"},
+    {{0xC3, 0xC0}, 2, 42, "muls d0,d1"},
+    {{0xC3, 0xFC, 0x55, 0x55}, 4, 74, "muls #$5555,d1"},
+    {{0x82, 0xC0}, 2, 134, "divu d0,d1"},
+    {{0x82, 0xFC, 0x00, 0x01}, 4, 138, "divu #1,d1"},
+    {{0xC1, 0x41}, 2, 6, "exg d0,d1"},
+    {{0xC1, 0x49}, 2, 6, "exg a0,a1"},
+    {{0x4E, 0x56, 0xFF, 0xF8}, 4, 16, "link a6,#-8"},
+    {{0x4E, 0x5E}, 2, 12, "unlk a6"},
+    {{0x4E, 0x75}, 2, 16, "rts"},
+    {{0x4E, 0x73}, 2, 20, "rte"},
+    {{0x4E, 0x77}, 2, 20, "rtr"},
+    {{0x4E, 0x40}, 2, 34, "trap #0"},
+    {{0x4E, 0x76}, 2, 4, "trapv"},
+    {{0x4A, 0xFC}, 2, 34, "illegal"},
+    {{0x40, 0xC1}, 2, 6, "move.w sr,d1"},
+    {{0x40, 0xD0}, 2, 12, "move.w sr,(a0)"},
+    {{0x46, 0xC0}, 2, 12, "move.w d0,sr"},
+    {{0x44, 0xC0}, 2, 12, "move.w d0,ccr"},
+    {{0x44, 0xD0}, 2, 16, "move.w (a0),ccr"},
+    {{0x00, 0x3C, 0x00, 0x00}, 4, 20, "ori #0,ccr"},
+    {{0x02, 0x7C, 0x27, 0x00}, 4, 20, "andi #$2700,sr"},
+    {{0x4E, 0x69}, 2, 4, "move.l usp,a1"},
+    {{0xD3, 0x40}, 2, 4, "addx.w d0,d1"},
+    {{0xD3, 0x80}, 2, 8, "addx.l d0,d1"},
+    {{0xD3, 0x48}, 2, 18, "addx.w -(a0),-(a1)"},
+    {{0x93, 0x88}, 2, 30, "subx.l -(a0),-(a1)"},
+    {{0xC3, 0x00}, 2, 6, "abcd d0,d1"},
+    {{0xC3, 0x08}, 2, 18, "abcd -(a0),-(a1)"},
+    {{0x41, 0x81}, 2, 10, "chk d1,d0"},
+    {{0x01, 0x88, 0x00, 0x00}, 4, 16, "movep.w d0,0(a0)"},
+    {{0x03, 0x48, 0x00, 0x00}, 4, 24, "movep.l 0(a0),d1"},
+};
+
+static unsigned time_instruction(const uint8_t *bytes, size_t length, unsigned irq_level)
+{
+    test_system *s = &g_system;
+    v2_m68k_bus bus;
+    uint64_t start;
+
+    memset(s->ram, 0, sizeof s->ram);
+    memcpy(s->ram + CODE, bytes, length);
+    for (unsigned v = 2; v < 256; ++v) {
+        v2_write_be32(s->ram + v * 4, HOOK_BASE + 2 * v);
+    }
+    bus.context = s;
+    bus.read8 = t_read8;
+    bus.read16 = t_read16;
+    bus.write8 = t_write8;
+    bus.write16 = t_write16;
+    bus.fetch = t_fetch;
+    bus.acknowledge = t_acknowledge;
+    bus.reset = NULL;
+    v2_m68k_free(&s->cpu);
+    if (!v2_m68k_init(&s->cpu, &bus)) {
+        return 0;
+    }
+    s->cpu.hook_start = HOOK_BASE;
+    s->cpu.hook_end = END_ADDRESS + 2;
+    s->cpu.hook = t_hook;
+    s->cpu.hook_context = s;
+    s->cpu.sr = irq_level != 0 ? V2_SR_S : (V2_SR_S | V2_SR_IPL);
+    s->cpu.d[0] = 0x10;
+    s->cpu.d[1] = 0x20;
+    s->cpu.a[0] = 0x4000;
+    s->cpu.a[1] = 0x4100;
+    s->cpu.a[6] = 0x5000;
+    s->cpu.a[7] = 0x8000;
+    s->cpu.usp = 0x7000;
+    s->cpu.pc = CODE;
+    s->cpu.irq_level = irq_level;
+    start = s->cpu.cycles;
+    v2_m68k_run(&s->cpu, 1); /* one instruction (or one interrupt) */
+    return (unsigned)(s->cpu.cycles - start);
+}
+
+static void test_timing(void)
+{
+    static const uint8_t nop[2] = {0x4E, 0x71};
+
+    for (size_t i = 0; i < sizeof k_timings / sizeof k_timings[0]; ++i) {
+        const timing_case *t = &k_timings[i];
+        const unsigned cycles = time_instruction(t->bytes, t->length, 0);
+
+        ++g_test_checks;
+        if (cycles != t->cycles) {
+            fprintf(stderr, "timing of %s: %u cycles, expected %u\n", t->text, cycles, t->cycles);
+            test_fail(__FILE__, __LINE__, "instruction time");
+        }
+    }
+    /* An interrupt (autovectored) takes 44 periods. */
+    CHECK(time_instruction(nop, sizeof nop, 2) == 44);
+}
+
 void test_cpu(void)
 {
     test_arithmetic();
@@ -400,5 +636,6 @@ void test_cpu(void)
     test_interrupt();
     test_exceptions();
     test_self_modifying();
+    test_timing();
     v2_m68k_free(&g_system.cpu);
 }

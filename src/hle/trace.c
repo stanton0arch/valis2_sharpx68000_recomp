@@ -97,7 +97,10 @@ bool v2_trace_init(v2_trace *t, v2_m68k_cpu *cpu, const v2_disk_set *disks)
             continue;
         }
         if (v2_exe_parse(k->file, k->size, &info) != V2_EXE_OK) {
-            V2_LOGW(LOG_TAG, "%s: not a valid program", p->name);
+            /* A patched disk may hold it packed: the patch's loader unpacks it in memory. */
+            V2_LOGI(LOG_TAG, "%s: not a plain program on its disk; its code will not be recognised "
+                             "in memory",
+                    p->name);
             free(k->file);
             k->file = NULL;
             continue;

@@ -270,10 +270,16 @@ unsigned hle_wanted_disk(v2_hle *h, unsigned drive, uint32_t caller_pc)
     /*
      * VAL1 checks the disk in a drive by reading its DISKNO.TXT: the routine at
      * $091188 compares it with the word at $091184 (disk wanted) for the drive
-     * in $091186, and ejects through $091206 when it differs.
+     * in $091186, and ejects through $091206 when it differs. The routine is
+     * recognised by its code (moveq #$4F,d0; move.w #$90,d1; add.w ($091186).l,d1;
+     * lsl.w #8,d1; trap #15), which the translated version keeps.
      */
-    if (strcmp(hle_module_at(h, 0x091206), "VAL1") == 0 && caller_pc >= 0x091206 &&
-        caller_pc < 0x091232 && hle_read16(h, 0x091186) == drive) {
+    static const uint8_t eject_call[16] = {0x70, 0x4F, 0x32, 0x3C, 0x00, 0x90, 0xD2, 0x79,
+                                           0x00, 0x09, 0x11, 0x86, 0xE1, 0x49, 0x4E, 0x4F};
+    const uint8_t *code = v2_machine_ram(h->m, 0x091206, sizeof eject_call);
+
+    if (code != NULL && memcmp(code, eject_call, sizeof eject_call) == 0 &&
+        caller_pc >= 0x091206 && caller_pc < 0x091232 && hle_read16(h, 0x091186) == drive) {
         const unsigned wanted = hle_read16(h, 0x091184);
 
         if (wanted >= 1 && wanted <= 9) {
@@ -332,6 +338,72 @@ void hle_super(v2_hle *h, uint32_t stack, uint32_t return_pc)
 }
 
 /* ---------------------------------------------------------------------------------------------
+ * Calls waiting for the drives
+ */
+
+enum {
+    WAIT_RETRY_CYCLES = 100,
+    WAIT_STALE_CYCLES = 10000000 /* a wait not resumed for 1 s past its end is forgotten */
+};
+
+static bool is_retry(const v2_hle *h, unsigned call)
+{
+    return h->wait.active && h->wait.call == call && h->wait.frame == h->m->cpu.a[7];
+}
+
+hle_timing hle_call_timing(v2_hle *h, unsigned call)
+{
+    const uint64_t now = h->m->cpu.cycles;
+
+    if (h->wait.active && now > h->wait.until + WAIT_STALE_CYCLES) {
+        h->wait.active = false;
+    }
+    if (!h->wait.active) {
+        return HLE_TIMING_NEW;
+    }
+    if (!is_retry(h, call)) {
+        return HLE_TIMING_DONE; /* a call nested in the wait (from an interrupt): not timed */
+    }
+    if (now < h->wait.until) {
+        return HLE_TIMING_WAIT;
+    }
+    h->wait.active = false;
+    return HLE_TIMING_DONE;
+}
+
+bool hle_call_delay(v2_hle *h, unsigned call, uint64_t until)
+{
+    if (until <= h->m->cpu.cycles) {
+        return true;
+    }
+    h->wait.active = true;
+    h->wait.call = call;
+    h->wait.frame = h->m->cpu.a[7];
+    h->wait.until = until;
+    return false;
+}
+
+/*
+ * A call that returned without completing runs again later. While it waits for
+ * the drives the CPU idles up to the end of the wait, or of the current run
+ * slice so that interrupts are taken on time.
+ */
+static void idle_before_retry(v2_hle *h)
+{
+    v2_m68k_cpu *cpu = &h->m->cpu;
+    uint64_t target = cpu->cycles + WAIT_RETRY_CYCLES;
+
+    if (h->wait.active && h->wait.until > cpu->cycles) {
+        target = h->wait.until < cpu->run_end ? h->wait.until : cpu->run_end;
+        if (target < cpu->cycles + 4) {
+            target = cpu->cycles + 4;
+        }
+        h->wait_cycles += target - cpu->cycles;
+    }
+    cpu->cycles = target;
+}
+
+/* ---------------------------------------------------------------------------------------------
  * Entry points
  */
 
@@ -343,7 +415,9 @@ static void dispatch_trap15(v2_hle *h)
 
     /* Accesses made on behalf of the program are logged at its TRAP #15. */
     cpu->last_pc = hle_read32(h, cpu->a[7] + 2) - 2;
-    ++h->iocs_count[number];
+    if (!is_retry(h, HLE_CALL_IOCS + number)) {
+        ++h->iocs_count[number];
+    }
     if (routine == HLE_IOCS_ENTRY(number)) {
         if (number == 0x81) {
             hle_super(h, cpu->a[1], hle_read32(h, cpu->a[7] + 2));
@@ -351,7 +425,7 @@ static void dispatch_trap15(v2_hle *h)
             return;
         }
         if (!iocs_call(h, number)) {
-            cpu->cycles += 100; /* waiting: the call runs again */
+            idle_before_retry(h); /* waiting: the call runs again */
             return;
         }
         if (!cpu->halted) {
@@ -386,15 +460,23 @@ static void dispatch_line_f(v2_hle *h)
                   hle_module_at(h, pc));
         return;
     }
-    ++h->dos_count[opcode & 0xFFu];
+    if (!is_retry(h, HLE_CALL_DOS + (opcode & 0xFFu))) {
+        ++h->dos_count[opcode & 0xFFu];
+    }
     h->dos_caller = pc;
     cpu->last_pc = pc;
     if (dos_call(h, opcode & 0xFFu, args, &result)) {
         cpu->d[0] = result;
         hle_write32(h, frame + 2, pc + 2);
         v2_m68k_return_from_exception(cpu);
+        cpu->cycles += WAIT_RETRY_CYCLES;
+        return;
     }
-    cpu->cycles += 100;
+    if (cpu->pc == HLE_VECTOR_ENTRY(V2_VEC_LINE_F)) {
+        idle_before_retry(h); /* waiting: the call runs again */
+    } else {
+        cpu->cycles += WAIT_RETRY_CYCLES;
+    }
 }
 
 static bool is_interrupt_vector(unsigned vector)
@@ -452,9 +534,15 @@ static bool hle_hook(void *context, v2_m68k_cpu *cpu, uint32_t pc)
         /* IOCS routine called directly (through the IOCS table): ends with RTS. */
         const unsigned number = offset / 2;
 
-        ++h->iocs_count[number];
-        if (iocs_call(h, number) && !cpu->halted) {
-            cpu->pc = v2_m68k_pop32(cpu);
+        if (!is_retry(h, HLE_CALL_IOCS + number)) {
+            ++h->iocs_count[number];
+        }
+        if (iocs_call(h, number)) {
+            if (!cpu->halted) {
+                cpu->pc = v2_m68k_pop32(cpu);
+            }
+        } else {
+            idle_before_retry(h);
         }
         return true;
     }
@@ -605,6 +693,11 @@ bool v2_hle_boot(v2_hle *h)
     return true;
 }
 
+void v2_hle_set_fast_disk(v2_hle *h, bool fast)
+{
+    h->fdd.instant = fast;
+}
+
 void v2_hle_set_key(v2_hle *h, unsigned scancode, bool pressed)
 {
     if (scancode == 0 || scancode >= 128) {
@@ -709,9 +802,19 @@ void v2_hle_shutdown(v2_hle *h, const char *trace_path)
         }
         V2_LOGI(LOG_TAG, "MFP interrupts:%s", length > 0 ? line : " none");
     }
+    iocs_flush_glyph_text(h);
     V2_LOGI(LOG_TAG, "floppy: %llu sectors read, %llu written, %u disk changes",
             (unsigned long long)h->fdd.sectors_read, (unsigned long long)h->fdd.sectors_written,
             h->fdd.ejects);
+    if (h->fdd.instant) {
+        V2_LOGI(LOG_TAG, "floppy access times: none (fast disk mode)");
+    } else {
+        V2_LOGI(LOG_TAG,
+                "floppy access times: %llu commands taking %.1f s, %.1f s of program time "
+                "waiting for them",
+                (unsigned long long)h->fdd.commands, (double)h->fdd.busy_cycles / V2_CPU_CLOCK_HZ,
+                (double)h->wait_cycles / V2_CPU_CLOCK_HZ);
+    }
     v2_machine_log_io_summary(h->m);
     if (h->trace_ready && trace_path != NULL) {
         v2_trace_write(&h->trace, trace_path);

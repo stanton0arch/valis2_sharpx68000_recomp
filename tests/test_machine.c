@@ -141,11 +141,21 @@ static void test_timing(v2_machine *m)
 {
     uint64_t start;
 
-    /* 31.5 kHz (R20 bit 4) and 568 lines (R04 = $237): 55.46 Hz; 15.98 kHz: half as fast. */
-    v2_bus_write16(m, 0xE80028, 0x0300);
+    /*
+     * Line length from R00 and the dot clock: 768 dots (R20 = $16), R00 = $89, at
+     * 69.552 MHz / 2 is 31.50 kHz; with 568 lines (R04 = $237), 55.46 Hz.
+     */
+    v2_bus_write16(m, 0xE80028, 0x0316);
+    CHECK((int)(v2_machine_frame_rate(m) * 100.0 + 0.5) == 5546);
+    /* 15.98 kHz: 512 dots, R00 = $4B, at 38.864 MHz / 4: half as fast. */
+    v2_bus_write16(m, 0xE80000, 0x004B);
+    v2_bus_write16(m, 0xE80028, 0x0305);
     CHECK((int)(v2_machine_frame_rate(m) * 100.0 + 0.5) == 2813);
+    /* 31.50 kHz again: 512 dots, R00 = $5B, at 69.552 MHz / 3. */
+    v2_bus_write16(m, 0xE80000, 0x005B);
     v2_bus_write16(m, 0xE80028, 0x0315);
     CHECK((int)(v2_machine_frame_rate(m) * 100.0 + 0.5) == 5546);
+    CHECK(m->raster.line_cycles_x256 / 256u == 317u);
     /* OPM timer A at its shortest period (64 clock ticks), IRQ enabled. */
     v2_bus_write8(m, 0xE90001, 0x10);
     v2_bus_write8(m, 0xE90003, 0xFF);
@@ -177,6 +187,22 @@ static void test_timing(v2_machine *m)
     v2_bus_write8(m, 0xE8800D, 0x00); /* clear the MFP pending bits */
     v2_machine_update_irq(m);
     CHECK(m->cpu.irq_level == 0);
+}
+
+/* Access times: 1 ms per command plus 37 ms per sector, nothing in instant mode. */
+static void test_floppy_timing(void)
+{
+    static v2_fdd fdd;
+
+    memset(&fdd, 0, sizeof fdd);
+    CHECK(v2_fdd_access(&fdd, 0, 1, 1000) == 1000u + 10000u + 370000u);
+    CHECK(v2_fdd_access(&fdd, 1, 8, 0) == 10000u + 8u * 370000u);
+    CHECK(v2_fdd_access(&fdd, 0, 0, 50) == 50u + 10000u);
+    CHECK(v2_fdd_access(&fdd, 2, 4, 50) == 50u); /* no such drive */
+    CHECK(fdd.commands == 3 && fdd.busy_cycles == 380000u + 2970000u + 10000u);
+    fdd.instant = true;
+    CHECK(v2_fdd_access(&fdd, 0, 16, 1234) == 1234u);
+    CHECK(fdd.commands == 3);
 }
 
 static void test_floppy_drives(void)
@@ -273,6 +299,7 @@ void test_machine(void)
     }
     free(m);
     test_floppy_drives();
+    test_floppy_timing();
     test_floppy_saves();
     v2_log_set_level(level);
 }

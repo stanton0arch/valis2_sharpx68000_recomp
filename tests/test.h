@@ -30,5 +30,6 @@ void test_cpu(void);
 void test_machine(void);
 void test_video(void);
 void test_font(void);
+void test_input(void);
 
 #endif

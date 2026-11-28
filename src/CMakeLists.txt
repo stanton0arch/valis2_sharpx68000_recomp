@@ -22,11 +22,13 @@ target_link_libraries(v2_disk PUBLIC v2_base PRIVATE v2_options)
 # File formats of the game and of Human68k (packed files, programs).
 add_library(v2_formats STATIC
     formats/a68.c
-    formats/human_exe.c)
+    formats/human_exe.c
+    formats/ips.c)
 target_link_libraries(v2_formats PUBLIC v2_base PRIVATE v2_options)
 
-# The game's programs: where they are stored and how to read them.
+# The game's programs: where they are stored and how to read them; disk patches.
 add_library(v2_game STATIC
+    game/patch.c
     game/programs.c)
 target_link_libraries(v2_game PUBLIC v2_disk v2_formats v2_base PRIVATE v2_options)
 
@@ -69,14 +71,20 @@ add_library(v2_hle STATIC
 target_link_libraries(v2_hle PUBLIC v2_machine v2_game v2_disk v2_formats v2_font v2_x68k v2_base
     PRIVATE v2_options)
 
+# Player input independent of the host: joystick port byte, recording and replay.
+add_library(v2_input STATIC
+    input/input.c)
+target_link_libraries(v2_input PUBLIC v2_base PRIVATE v2_options)
+
 # Main executable.
 add_executable(valis2
     frontend/main.c
     frontend/display.c
+    frontend/gamepad.c
     frontend/keymap.c
     frontend/preview.c)
-target_link_libraries(valis2 PRIVATE v2_hle v2_video v2_font v2_machine v2_base v2_options
-    SDL3::SDL3)
+target_link_libraries(valis2 PRIVATE v2_hle v2_video v2_font v2_game v2_input v2_machine v2_base
+    v2_options SDL3::SDL3)
 if(WIN32 AND NOT V2_CONSOLE)
     set_target_properties(valis2 PROPERTIES WIN32_EXECUTABLE ON)
 endif()

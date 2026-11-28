@@ -538,9 +538,12 @@ static void draw_line(v2_video *v, const v2_machine *m, int y, uint32_t *out)
             c = layer[1][x];
             if (c == 0) {
                 c = layer[2][x];
+                if (c == 0) {
+                    c = v->graphic_palette[0]; /* nothing opaque: graphic colour 0 */
+                }
             }
         }
-        out[x] = c & 0x00FFFFFFu; /* nothing opaque: black */
+        out[x] = c & 0x00FFFFFFu;
     }
 }
 
@@ -641,6 +644,12 @@ void v2_video_log_state(const v2_machine *m)
             m->crtc[20], m->crtc[10], m->crtc[11], m->crtc[12], m->crtc[13], m->crtc[14],
             m->crtc[15], m->crtc[16], m->crtc[17], m->crtc[18], m->crtc[19], m->vc[0], m->vc[1],
             m->vc[2]);
+    V2_LOGI(LOG_TAG,
+            "palette entry 0: graphics $%04X, text $%04X, sprites (block 1) $%04X; graphics "
+            "entries 1-3 $%04X $%04X $%04X",
+            v2_read_be16(m->palette), v2_read_be16(m->palette + 0x200),
+            v2_read_be16(m->palette + 0x220), v2_read_be16(m->palette + 2),
+            v2_read_be16(m->palette + 4), v2_read_be16(m->palette + 6));
     V2_LOGI(LOG_TAG, "BG control $%04X, BG0 scroll %u,%u, BG1 scroll %u,%u, resolution $%04X",
             v2_read_be16(sp + SP_BG_CONTROL), v2_read_be16(sp + SP_BG0_X),
             v2_read_be16(sp + SP_BG0_Y), v2_read_be16(sp + SP_BG1_X), v2_read_be16(sp + SP_BG1_Y),

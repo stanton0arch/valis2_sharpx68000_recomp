@@ -59,4 +59,7 @@ bool v2_disk_set_read(const v2_disk_set *set, unsigned number, const char *path,
 bool v2_fat_read_path(const v2_fat_volume *volume, const char *path, uint8_t **data, size_t *size,
                       const char **why);
 
+/* Directory entry of a live file by path, as v2_fat_read_path finds it. */
+bool v2_fat_find_path(const v2_fat_volume *volume, const char *path, v2_fat_dirent *entry);
+
 #endif

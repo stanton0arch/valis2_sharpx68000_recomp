@@ -224,6 +224,19 @@ void v2_fdd_eject(v2_fdd *fdd, unsigned drive, unsigned wanted)
     d->empty_checks = 1;
 }
 
+uint64_t v2_fdd_access(v2_fdd *fdd, unsigned drive, size_t sectors, uint64_t now)
+{
+    uint64_t end;
+
+    if (fdd->instant || drive >= V2_FDD_DRIVES) {
+        return now;
+    }
+    end = now + V2_FDD_COMMAND_CYCLES + (uint64_t)sectors * V2_FDD_SECTOR_CYCLES;
+    fdd->busy_cycles += end - now;
+    ++fdd->commands;
+    return end;
+}
+
 unsigned v2_fdd_status(v2_fdd *fdd, unsigned drive)
 {
     v2_fdd_drive *d;

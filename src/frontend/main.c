@@ -20,9 +20,12 @@
 #include "disk/disk_set.h"
 #include "font/cgrom.h"
 #include "frontend/display.h"
+#include "frontend/gamepad.h"
 #include "frontend/keymap.h"
 #include "frontend/preview.h"
+#include "game/patch.h"
 #include "hle/hle.h"
+#include "input/input.h"
 #include "machine/machine.h"
 #include "v2_version.h"
 #include "video/video.h"
@@ -46,6 +49,7 @@ enum {
 typedef struct key_press {
     uint64_t frame;
     unsigned code;
+    unsigned frames; /* how long the key stays down */
 } key_press;
 
 typedef struct capture {
@@ -56,10 +60,13 @@ typedef struct capture {
 typedef struct options {
     const char *screenshot_path;
     const char *raw_screenshot_path;
+    const char *dump_ram_path;
     key_press press[MAX_PRESSES];
     unsigned press_count;
     capture capture[MAX_CAPTURES];
     unsigned capture_count;
+    unsigned capture_every; /* --capture-every: period in frames (0: off) */
+    const char *capture_prefix;
     const char *log_path;
     v2_log_level log_level;
     long long max_frames; /* 0: run until the window is closed */
@@ -67,11 +74,15 @@ typedef struct options {
     bool vsync;
     bool window;
     bool trace;
+    bool fast_disk;
     const char *rom_dir;
     const char *trace_path;
     const char *save_dir;
     const char *font_dir;
     const char *cgrom_path;
+    const char *patch_path;
+    const char *record_path;
+    const char *replay_path;
     unsigned layers;
     unsigned ram_mb;
 } options;
@@ -93,6 +104,14 @@ static void print_usage(void)
         "  --cgrom FILE       dump of a real character ROM (default: " CGROM_FILE_NAME
         " in the\n"
         "                     disk image directory or next to the executable, if present)\n"
+        "  --patch FILE       apply an IPS patch (such as a translation) to disk 1, in\n"
+        "                     memory only; such a game keeps its saves in " SAVE_DIR_NAME
+        "/patch-CRC\n"
+        "  --fast-disk        disk accesses take no time (the game uses its loading times\n"
+        "                     as delays, the opening most of all)\n"
+        "  --record FILE      record the inputs of the session (keys, joysticks)\n"
+        "  --replay FILE      replay recorded inputs (same disk images and options);\n"
+        "                     the live inputs take over at the end of the recording\n"
         "  --ram MB           main memory size, 1 to 12 MiB (default: 2)\n"
         "  --save-dir DIR     where the sectors the game writes are kept (default: " SAVE_DIR_NAME
         "/ next to the executable)\n"
@@ -105,20 +124,27 @@ static void print_usage(void)
         "  --fullscreen       start in fullscreen\n"
         "  --no-vsync         do not synchronize with the display refresh\n"
         "  --frames N         quit after N emulated frames (automated runs)\n"
-        "  --no-window        run without a window (needs --frames)\n"
-        "  --press F:CODE     press the X68000 key CODE (hex scan code) at frame F, for\n"
-        "                     %d frames (repeatable; automated runs)\n"
+        "  --no-window        run without a window (needs --frames or --replay)\n"
+        "  --press F:CODE[:N] press the X68000 key CODE (hex scan code) at frame F, for\n"
+        "                     N frames (default %d; repeatable; automated runs)\n"
         "  --capture F:FILE   save the picture of frame F as PNG (repeatable)\n"
+        "  --capture-every N:PREFIX  save the picture of every Nth frame as\n"
+        "                     PREFIX_FRAME.png\n"
         "  --screenshot FILE  save the picture as PNG when quitting\n"
         "  --raw-screenshot FILE  save the raw video memory view as PNG when quitting\n"
+        "  --dump-ram FILE    save the main memory when quitting (diagnosis)\n"
         "  --layers LIST      layers to show, any of t (text), g (graphics), s (sprites)\n"
         "                     and b (BG); default tgsb (diagnosis)\n"
         "  --help             show this help\n"
         "\n"
-        "Keys: the keyboard is the X68000 keyboard, except the arrow keys which give\n"
-        "the numeric keypad 8, 2, 4 and 6 (where the game reads its directions); Tab\n"
-        "(held) runs as fast as possible, F12 saves a screenshot (Shift+F12: raw video\n"
-        "memory view), F11 or Alt+Enter toggles fullscreen, Esc quits.\n",
+        "Keys: the keyboard is the X68000 keyboard (Esc is the game's pause), except the\n"
+        "arrow keys which give the numeric keypad 8, 2, 4 and 6 (where the game reads\n"
+        "its directions). Tab (held) runs as fast as possible, F12 saves a screenshot\n"
+        "(Shift+F12: raw video memory view), F11 or Alt+Enter toggles fullscreen.\n"
+        "Close the window (or Alt+F4) to quit.\n"
+        "Gamepads: the first two are joysticks 1 and 2 (D-pad or left stick, bottom and\n"
+        "left buttons = trigger A, right and top buttons = trigger B); Start is Esc,\n"
+        "Back is F1.\n",
         V2_PROJECT_TITLE, V2_VERSION_STRING, PRESS_FRAMES);
 }
 
@@ -127,7 +153,8 @@ static bool needs_value(const char *arg)
     static const char *const with_value[] = {
         "--log",      "--log-level", "--frames",     "--rom",     "--ram",
         "--trace",    "--save-dir",  "--press",      "--capture", "--screenshot",
-        "--font-dir", "--cgrom",     "--raw-screenshot", "--layers"};
+        "--font-dir", "--cgrom",     "--raw-screenshot", "--layers",  "--patch",
+        "--capture-every", "--dump-ram", "--record", "--replay"};
 
     for (size_t i = 0; i < V2_ARRAY_COUNT(with_value); ++i) {
         if (strcmp(arg, with_value[i]) == 0) {
@@ -154,6 +181,8 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             opt->window = false;
         } else if (strcmp(arg, "--no-trace") == 0) {
             opt->trace = false;
+        } else if (strcmp(arg, "--fast-disk") == 0) {
+            opt->fast_disk = true;
         } else if (needs_value(arg)) {
             if (value == NULL) {
                 fprintf(stderr, "error: %s needs a value\n", arg);
@@ -172,10 +201,18 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                 opt->screenshot_path = value;
             } else if (strcmp(arg, "--raw-screenshot") == 0) {
                 opt->raw_screenshot_path = value;
+            } else if (strcmp(arg, "--dump-ram") == 0) {
+                opt->dump_ram_path = value;
             } else if (strcmp(arg, "--font-dir") == 0) {
                 opt->font_dir = value;
             } else if (strcmp(arg, "--cgrom") == 0) {
                 opt->cgrom_path = value;
+            } else if (strcmp(arg, "--patch") == 0) {
+                opt->patch_path = value;
+            } else if (strcmp(arg, "--record") == 0) {
+                opt->record_path = value;
+            } else if (strcmp(arg, "--replay") == 0) {
+                opt->replay_path = value;
             } else if (strcmp(arg, "--layers") == 0) {
                 opt->layers = 0;
                 for (const char *c = value; *c != '\0'; ++c) {
@@ -198,13 +235,33 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                     return PARSE_ERROR;
                 }
                 code = strtoul(end + 1, &end, 16);
-                if (*end != '\0' || code == 0 || code > 0x7F) {
+                if ((*end != '\0' && *end != ':') || code == 0 || code > 0x7F) {
                     fprintf(stderr, "error: invalid scan code in '%s'\n", value);
                     return PARSE_ERROR;
+                }
+                opt->press[opt->press_count].frames = PRESS_FRAMES;
+                if (*end == ':') {
+                    const unsigned long frames = strtoul(end + 1, &end, 10);
+
+                    if (*end != '\0' || frames == 0) {
+                        fprintf(stderr, "error: invalid duration in '%s'\n", value);
+                        return PARSE_ERROR;
+                    }
+                    opt->press[opt->press_count].frames = (unsigned)frames;
                 }
                 opt->press[opt->press_count].frame = frame;
                 opt->press[opt->press_count].code = (unsigned)code;
                 ++opt->press_count;
+            } else if (strcmp(arg, "--capture-every") == 0) {
+                char *end = NULL;
+                const unsigned long period = strtoul(value, &end, 10);
+
+                if (end == value || *end != ':' || end[1] == '\0' || period == 0) {
+                    fprintf(stderr, "error: --capture-every takes FRAMES:PREFIX, e.g. 55:shots/f\n");
+                    return PARSE_ERROR;
+                }
+                opt->capture_every = (unsigned)period;
+                opt->capture_prefix = end + 1;
             } else if (strcmp(arg, "--capture") == 0) {
                 char *end = NULL;
                 const unsigned long long frame = strtoull(value, &end, 10);
@@ -245,8 +302,12 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             return PARSE_ERROR;
         }
     }
-    if (!opt->window && opt->max_frames == 0) {
-        fprintf(stderr, "error: --no-window needs --frames N\n");
+    if (!opt->window && opt->max_frames == 0 && opt->replay_path == NULL) {
+        fprintf(stderr, "error: --no-window needs --frames N (or --replay FILE)\n");
+        return PARSE_ERROR;
+    }
+    if (opt->record_path != NULL && opt->replay_path != NULL) {
+        fprintf(stderr, "error: --record and --replay cannot be used together\n");
         return PARSE_ERROR;
     }
     return PARSE_OK;
@@ -351,9 +412,24 @@ typedef struct session {
     v2_video *video;
     v2_hle *hle;
     char trace_path[PATH_CAPACITY];
+    uint32_t patch_crc; /* CRC32 of the --patch file, 0 without one */
     bool fast;
     bool stop_logged;
     unsigned screenshots;
+
+    /* Inputs: the sources of each X68000 key, and what the machine was last given. */
+    bool host_keys[128];     /* host keyboard */
+    unsigned press_keys[128]; /* scripted presses (--press) in progress */
+    bool pad_start, pad_back; /* gamepad buttons standing for ESC and F1 */
+    uint8_t pad_port[2];      /* gamepad joystick port bytes */
+    bool applied_keys[128];
+    uint8_t applied_port[2];
+    v2_gamepads gamepads;
+    bool gamepads_open;
+    v2_input_log record; /* --record */
+    v2_input_log replay; /* --replay */
+    bool recording;
+    bool replaying;
 } session;
 
 static void save_picture(session *s, const char *path)
@@ -398,8 +474,10 @@ static void save_raw_view(session *s, const char *path)
     free(pixels);
 }
 
+enum { KEY_ESC = 0x01, KEY_F1 = 0x63 };
+
 /* Scripted key presses (--press). */
-static void apply_presses(session *s)
+static void update_presses(session *s)
 {
     const uint64_t frame = s->machine.raster.frame;
 
@@ -409,16 +487,176 @@ static void apply_presses(session *s)
         if (frame == p->frame) {
             V2_LOGI("input", "frame %llu: key $%02X pressed (script)", (unsigned long long)frame,
                     p->code);
-            v2_hle_set_key(s->hle, p->code, true);
-        } else if (frame == p->frame + PRESS_FRAMES) {
-            v2_hle_set_key(s->hle, p->code, false);
+            ++s->press_keys[p->code];
+        } else if (frame == p->frame + p->frames && s->press_keys[p->code] > 0) {
+            --s->press_keys[p->code];
         }
     }
+}
+
+static void give_key(session *s, unsigned code, bool down)
+{
+    s->applied_keys[code] = down;
+    v2_hle_set_key(s->hle, code, down);
+    if (s->recording) {
+        v2_input_log_add(&s->record, s->machine.raster.frame, V2_INPUT_KEY, code, down ? 1u : 0u);
+    }
+}
+
+static void give_port(session *s, unsigned port, uint8_t value)
+{
+    s->applied_port[port] = value;
+    v2_hle_set_joystick(s->hle, port, value);
+    if (s->recording) {
+        v2_input_log_add(&s->record, s->machine.raster.frame, V2_INPUT_JOY, port, value);
+    }
+}
+
+/* Applies the replayed inputs due before the next frame. */
+static void replay_inputs(session *s)
+{
+    const v2_input_event *e;
+
+    while ((e = v2_input_log_next(&s->replay, s->machine.raster.frame)) != NULL) {
+        switch (e->kind) {
+        case V2_INPUT_KEY:
+            give_key(s, e->code, e->value != 0);
+            break;
+        case V2_INPUT_JOY:
+            give_port(s, e->code, e->value);
+            break;
+        default:
+            s->replaying = false; /* the live inputs take over */
+            V2_LOGI("input", "replay finished at frame %llu",
+                    (unsigned long long)s->machine.raster.frame);
+            break;
+        }
+    }
+}
+
+/*
+ * Before each frame: gives the machine the state of the keys and joystick
+ * ports, from the replay, or else from the keyboard, the gamepads and the
+ * scripted presses. Inputs therefore only change between two frames, which
+ * keeps a session reproducible from its recording.
+ */
+static void sync_inputs(session *s)
+{
+    update_presses(s);
+    if (s->replaying) {
+        replay_inputs(s);
+        return;
+    }
+    if (s->gamepads_open) {
+        for (unsigned port = 0; port < 2; ++port) {
+            s->pad_port[port] = v2_gamepads_port(&s->gamepads, port);
+        }
+        v2_gamepads_keys(&s->gamepads, &s->pad_start, &s->pad_back);
+    }
+    for (unsigned code = 1; code < 128; ++code) {
+        const bool down = s->host_keys[code] || s->press_keys[code] > 0 ||
+                          (code == KEY_ESC && s->pad_start) || (code == KEY_F1 && s->pad_back);
+
+        if (down != s->applied_keys[code]) {
+            give_key(s, code, down);
+        }
+    }
+    for (unsigned port = 0; port < 2; ++port) {
+        if (s->pad_port[port] != s->applied_port[port]) {
+            give_port(s, port, s->pad_port[port]);
+        }
+    }
+}
+
+/* Last frame of a recording (its end event), or 0 when it has none. */
+static uint64_t recording_end(const v2_input_log *log)
+{
+    for (size_t i = log->count; i-- > 0;) {
+        if (log->events[i].kind == V2_INPUT_END) {
+            return log->events[i].frame;
+        }
+    }
+    return 0;
+}
+
+/* Settings that change the course of the game, kept with a recording and checked on replay. */
+static void course_options(const session *s, char patch[16], char fast_disk[4], char ram[8])
+{
+    SDL_snprintf(patch, 16, s->patch_crc != 0 ? "%08X" : "none", (unsigned)s->patch_crc);
+    SDL_snprintf(fast_disk, 4, "%d", s->opt->fast_disk ? 1 : 0);
+    SDL_snprintf(ram, 8, "%u", s->opt->ram_mb);
+}
+
+static bool start_inputs(session *s, char *message, size_t capacity)
+{
+    char patch[16];
+    char fast_disk[4];
+    char ram[8];
+
+    s->pad_port[0] = s->pad_port[1] = V2_JOY_IDLE;
+    s->applied_port[0] = s->applied_port[1] = V2_JOY_IDLE;
+    v2_input_log_init(&s->record);
+    v2_input_log_init(&s->replay);
+    course_options(s, patch, fast_disk, ram);
+    if (s->opt->replay_path != NULL) {
+        char why[160];
+        const char *names[3] = {"patch", "fast-disk", "ram"};
+        const char *values[3] = {patch, fast_disk, ram};
+
+        if (!v2_input_log_load(&s->replay, s->opt->replay_path, why, sizeof why)) {
+            SDL_snprintf(message, capacity, "The recording %s cannot be read: %s.",
+                         s->opt->replay_path, why);
+            return false;
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            const char *recorded = v2_input_log_get_option(&s->replay, names[i]);
+
+            if (recorded != NULL && strcmp(recorded, values[i]) != 0) {
+                V2_LOGW("input", "the recording was made with %s %s, this session has %s: the "
+                                 "replay will not follow the same course",
+                        names[i], recorded, values[i]);
+            }
+        }
+        s->replaying = true;
+        V2_LOGI("input", "replaying %s: %zu events", s->opt->replay_path, s->replay.count);
+    }
+    if (s->opt->record_path != NULL) {
+        v2_input_log_option(&s->record, "patch", patch);
+        v2_input_log_option(&s->record, "fast-disk", fast_disk);
+        v2_input_log_option(&s->record, "ram", ram);
+        s->recording = true;
+        V2_LOGI("input", "recording the inputs to %s", s->opt->record_path);
+    }
+    return true;
+}
+
+static void end_inputs(session *s)
+{
+    if (s->recording && s->machine_ready) {
+        char header[96];
+
+        v2_input_log_add(&s->record, s->machine.raster.frame, V2_INPUT_END, 0, 0);
+        SDL_snprintf(header, sizeof header, "%s %s input recording", V2_PROJECT_TITLE,
+                     V2_VERSION_STRING);
+        if (v2_input_log_save(&s->record, s->opt->record_path, header)) {
+            V2_LOGI("input", "inputs of %llu frames recorded to %s (%zu events)",
+                    (unsigned long long)s->machine.raster.frame, s->opt->record_path,
+                    s->record.count);
+        } else {
+            V2_LOGW("input", "cannot write the recording %s", s->opt->record_path);
+        }
+    }
+    s->recording = false;
+    v2_input_log_free(&s->record);
+    v2_input_log_free(&s->replay);
 }
 
 /* True when the picture of frame number `frame` is to be saved (--capture). */
 static bool capture_wanted(const session *s, uint64_t frame)
 {
+    if (s->opt->capture_every != 0 && frame % s->opt->capture_every == 0) {
+        return true;
+    }
     for (unsigned i = 0; i < s->opt->capture_count; ++i) {
         if (s->opt->capture[i].frame == frame) {
             return true;
@@ -435,6 +673,13 @@ static void save_captures(session *s)
         if (s->opt->capture[i].frame == frame) {
             save_picture(s, s->opt->capture[i].path);
         }
+    }
+    if (s->opt->capture_every != 0 && frame % s->opt->capture_every == 0) {
+        char path[PATH_CAPACITY];
+
+        SDL_snprintf(path, sizeof path, "%s_%06llu.png", s->opt->capture_prefix,
+                     (unsigned long long)frame);
+        save_picture(s, path);
     }
 }
 
@@ -464,6 +709,31 @@ static bool mount_disks(session *s, const options *opt, char *message, size_t ca
         SDL_snprintf(message, capacity, "No disk image could be mounted from %s.", s->rom_dir);
         return false;
     }
+    return true;
+}
+
+/* Applies the --patch file to the boot disk (disk 1) in memory. */
+static bool apply_patch(session *s, const char *path, char *message, size_t capacity)
+{
+    uint8_t *data = NULL;
+    size_t size = 0;
+    char why[160];
+    game_patch_result result;
+    bool ok;
+
+    if (!v2_fs_read_file(path, 16u * 1024u * 1024u, &data, &size)) {
+        SDL_snprintf(message, capacity, "The patch %s cannot be read.", path);
+        return false;
+    }
+    ok = game_patch_disk(&s->disks, 1, data, size, &result, why, sizeof why);
+    free(data);
+    if (!ok) {
+        SDL_snprintf(message, capacity, "The patch %s cannot be applied to disk 1: %s.", path, why);
+        return false;
+    }
+    s->patch_crc = result.crc32;
+    V2_LOGI(LOG_TAG, "patch %s applied to disk 1 (%u files changed, %u added)",
+            v2_path_file_name(path), result.files_changed, result.files_added);
     return true;
 }
 
@@ -560,6 +830,9 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
     if (!mount_disks(s, opt, message, capacity)) {
         return false;
     }
+    if (opt->patch_path != NULL && !apply_patch(s, opt->patch_path, message, capacity)) {
+        return false;
+    }
     if (!v2_machine_create(&s->machine, opt->ram_mb * 1024u * 1024u)) {
         SDL_snprintf(message, capacity, "Not enough memory for the emulated machine.");
         return false;
@@ -576,14 +849,25 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
     if (opt->layers != V2_VIDEO_LAYER_ALL) {
         V2_LOGI(LOG_TAG, "only some layers are shown (mask $%X)", opt->layers);
     }
+    /* A patched game keeps its own saves and its own code map. */
     if (opt->save_dir != NULL) {
         SDL_strlcpy(save_dir, opt->save_dir, sizeof save_dir);
+    } else if (s->patch_crc != 0) {
+        char name[64];
+
+        SDL_snprintf(name, sizeof name, SAVE_DIR_NAME "/patch-%08X", (unsigned)s->patch_crc);
+        beside_executable(name, save_dir, sizeof save_dir);
     } else {
         beside_executable(SAVE_DIR_NAME, save_dir, sizeof save_dir);
     }
     if (opt->trace) {
         if (opt->trace_path != NULL) {
             SDL_strlcpy(s->trace_path, opt->trace_path, sizeof s->trace_path);
+        } else if (s->patch_crc != 0) {
+            char name[64];
+
+            SDL_snprintf(name, sizeof name, "valis2_trace_patch-%08X.tsv", (unsigned)s->patch_crc);
+            beside_executable(name, s->trace_path, sizeof s->trace_path);
         } else {
             beside_executable(TRACE_FILE_NAME, s->trace_path, sizeof s->trace_path);
         }
@@ -594,16 +878,20 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
         return false;
     }
     V2_LOGI(LOG_TAG, "sectors written by the game are kept in %s", save_dir);
+    v2_hle_set_fast_disk(s->hle, opt->fast_disk);
+    V2_LOGI(LOG_TAG, "floppy access times: %s",
+            opt->fast_disk ? "none (--fast-disk)" : "1 ms per command and 37 ms per sector");
     if (!v2_hle_boot(s->hle)) {
         SDL_snprintf(message, capacity, "The game could not be started: %s. See the log file.",
                      v2_hle_stop_reason(s->hle));
         return false;
     }
-    return true;
+    return start_inputs(s, message, capacity);
 }
 
 static void end_session(session *s, double seconds)
 {
+    end_inputs(s);
     if (s->hle != NULL) {
         const v2_m68k_cpu *cpu = &s->machine.cpu;
         uint64_t hits;
@@ -614,6 +902,14 @@ static void end_session(session *s, double seconds)
         }
         if (s->opt->raw_screenshot_path != NULL) {
             save_raw_view(s, s->opt->raw_screenshot_path);
+        }
+        if (s->opt->dump_ram_path != NULL) {
+            if (v2_fs_write_file(s->opt->dump_ram_path, s->machine.ram, s->machine.ram_size)) {
+                V2_LOGI(LOG_TAG, "main memory at frame %llu written to %s",
+                        (unsigned long long)s->machine.raster.frame, s->opt->dump_ram_path);
+            } else {
+                V2_LOGW(LOG_TAG, "cannot write %s", s->opt->dump_ram_path);
+            }
         }
         V2_LOGI(LOG_TAG, "state at the end of the session:");
         v2_hle_log_state(s->hle);
@@ -661,7 +957,7 @@ static bool run_frame(session *s, bool draw)
         }
         return false;
     }
-    apply_presses(s);
+    sync_inputs(s);
     v2_hle_begin_frame(s->hle);
     v2_video_set_drawing(s->video, draw || capture_wanted(s, s->machine.raster.frame + 1));
     v2_machine_run_frame(&s->machine);
@@ -684,6 +980,9 @@ static void screenshot_path(session *s, const char *prefix, char *out, size_t ca
 /* Returns false when the program should quit. */
 static bool handle_event(session *s, v2_display *display, const SDL_Event *event)
 {
+    if (s->gamepads_open && v2_gamepads_event(&s->gamepads, event)) {
+        return true;
+    }
     switch (event->type) {
     case SDL_EVENT_QUIT:
         V2_LOGI(LOG_TAG, "quit requested");
@@ -696,10 +995,6 @@ static bool handle_event(session *s, v2_display *display, const SDL_Event *event
             V2_LOGD("input", "key down: %s (scancode %d, modifiers 0x%04x)",
                     SDL_GetKeyName(event->key.key), (int)event->key.scancode,
                     (unsigned)event->key.mod);
-            if (event->key.key == SDLK_ESCAPE) {
-                V2_LOGI(LOG_TAG, "escape pressed");
-                return false;
-            }
             if (event->key.key == SDLK_F11 ||
                 (event->key.key == SDLK_RETURN && (event->key.mod & SDL_KMOD_ALT) != 0)) {
                 v2_display_toggle_fullscreen(display);
@@ -725,17 +1020,15 @@ static bool handle_event(session *s, v2_display *display, const SDL_Event *event
         if (!event->key.repeat) {
             const unsigned code = v2_keymap_scancode(event->key.scancode);
 
-            if (code != 0) {
-                v2_hle_set_key(s->hle, code, down);
+            if (code != 0 && code < 128) {
+                s->host_keys[code] = down; /* given to the machine before the next frame */
             }
         }
         break;
     }
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         /* Release every key: their key-up events go to another window. */
-        for (unsigned code = 1; code < 128; ++code) {
-            v2_hle_set_key(s->hle, code, false);
-        }
+        SDL_memset(s->host_keys, 0, sizeof s->host_keys);
         s->fast = false;
         break;
     default:
@@ -893,7 +1186,7 @@ int main(int argc, char *argv[])
         v2_display *display;
         char title[96];
 
-        if (!SDL_Init(SDL_INIT_VIDEO)) {
+        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
             SDL_snprintf(message, sizeof message, "SDL_Init failed: %s", SDL_GetError());
             report_fatal(message, interactive);
             end_session(s, 0);
@@ -917,15 +1210,24 @@ int main(int argc, char *argv[])
                          interactive);
             exit_code = 1;
         } else {
+            v2_gamepads_open(&s->gamepads);
+            s->gamepads_open = true;
             run_window(s, display, &opt);
+            v2_gamepads_close(&s->gamepads);
+            s->gamepads_open = false;
             v2_display_destroy(display);
         }
         seconds = (double)(SDL_GetTicksNS() - start_ns) / (double)SDL_NS_PER_SECOND;
         SDL_Quit();
     } else {
-        /* Only the frames whose picture is wanted are drawn. */
-        while (s->machine.raster.frame < (uint64_t)opt.max_frames &&
-               run_frame(s, s->machine.raster.frame + 1 >= (uint64_t)opt.max_frames)) {
+        /* Only the frames whose picture is wanted are drawn; a replay alone runs to its end. */
+        const uint64_t limit =
+            opt.max_frames > 0 ? (uint64_t)opt.max_frames : recording_end(&s->replay);
+
+        if (limit == 0) {
+            V2_LOGW(LOG_TAG, "the recording has no end: give --frames N");
+        }
+        while (s->machine.raster.frame < limit && run_frame(s, s->machine.raster.frame + 1 >= limit)) {
         }
         V2_LOGI(LOG_TAG, "%s after %llu frames",
                 v2_hle_stopped(s->hle) ? "stopped" : "frame limit reached",

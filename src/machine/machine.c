@@ -182,13 +182,32 @@ static uint32_t raster_irq_line(const v2_machine *m)
     return m->crtc[9];
 }
 
+/*
+ * Line length: R00 + 1 characters of 8 dots, at the dot clock of the mode. The
+ * 31 kHz modes divide a 69.55199 MHz crystal by 6, 3 or 2 (256, 512 or 768
+ * dots wide), the 15 kHz modes a 38.86363 MHz crystal by 8 or 4 (256 or 512
+ * dots; 3 is assumed for the wider settings, which the game does not use).
+ * The standard timings give 31.50 kHz and 15.98 kHz.
+ */
+static double line_cycles(const v2_machine *m)
+{
+    static const unsigned divisors31[4] = {6, 3, 2, 2};
+    static const unsigned divisors15[4] = {8, 4, 3, 3};
+    const bool khz31 = (m->crtc[20] & 0x10) != 0;
+    const unsigned hd = m->crtc[20] & 3u;
+    const double clock = khz31 ? V2_CRTC_CLOCK_31K_HZ : V2_CRTC_CLOCK_15K_HZ;
+    const unsigned divisor = khz31 ? divisors31[hd] : divisors15[hd];
+    const double dots = (double)((m->crtc[0] & 0xFFu) + 1u) * 8.0;
+    const double cycles = dots * divisor * V2_CPU_CLOCK_HZ / clock;
+
+    return cycles < 64.0 ? 64.0 : cycles; /* R00 not programmed yet */
+}
+
 static void raster_configure(v2_machine *m)
 {
     v2_raster *r = &m->raster;
-    const bool khz31 = (m->crtc[20] & 0x10) != 0;
-    /* 31.50 kHz or 15.98 kHz horizontal frequency, with a 10 MHz CPU clock. */
-    r->line_cycles_x256 = khz31 ? (uint32_t)(256.0 * V2_CPU_CLOCK_HZ / 31500.0)
-                                : (uint32_t)(256.0 * V2_CPU_CLOCK_HZ / 15980.0);
+
+    r->line_cycles_x256 = (uint32_t)(256.0 * line_cycles(m) + 0.5);
     r->total_lines = (uint32_t)(m->crtc[4] & 0x3FF) + 1;
     if (r->total_lines < 16) {
         r->total_lines = 16;
@@ -844,7 +863,7 @@ static io_kind crtc_kind(unsigned index)
 static void crtc_write(v2_machine *m, unsigned index, uint16_t value, uint16_t lanes)
 {
     m->crtc[index] = (uint16_t)((m->crtc[index] & ~lanes) | (value & lanes));
-    if (index == 4 || index == 20) {
+    if (index == 0 || index == 4 || index == 20) {
         raster_configure(m);
     }
 }

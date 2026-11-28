@@ -287,6 +287,103 @@ static void close_file(dos_file *f)
     memset(f, 0, sizeof *f);
 }
 
+/* Where a file lies, for the access times: its drive and its size in sectors. */
+typedef struct file_place {
+    unsigned drive;
+    size_t sectors;
+    unsigned sector_size;
+} file_place;
+
+static bool locate_file(v2_hle *h, const char *name, file_place *place)
+{
+    char path[256];
+    const v2_fat_volume *volume;
+    v2_fat_dirent entry;
+
+    memset(place, 0, sizeof *place);
+    if (parse_path(h, name, &place->drive, path, sizeof path) < 0) {
+        return false;
+    }
+    volume = v2_fdd_volume(&h->fdd, place->drive);
+    if (volume == NULL || volume->layout.sector_size == 0 ||
+        !v2_fat_find_path(volume, path, &entry)) {
+        return false;
+    }
+    place->sector_size = volume->layout.sector_size;
+    place->sectors = (entry.size + place->sector_size - 1) / place->sector_size;
+    return true;
+}
+
+/*
+ * Starts the wait of a new DOS call for the time the drive takes for its
+ * sectors. Returns true when the call completes now.
+ */
+static bool access_time(v2_hle *h, unsigned number, unsigned drive, size_t sectors)
+{
+    const uint64_t now = cpu_of(h)->cycles;
+    const uint64_t until = v2_fdd_access(&h->fdd, drive, sectors, now);
+
+    V2_LOGT(LOG_TAG, "frame %llu: %s: %zu sectors on drive %u, %.1f ms",
+            (unsigned long long)h->m->raster.frame, v2_dos_name(number), sectors, drive,
+            (double)(until - now) / 10000.0);
+    return hle_call_delay(h, HLE_CALL_DOS + number, until);
+}
+
+/* _OPEN and _EXEC first read a directory sector, _EXEC then the whole program. */
+static bool open_time(v2_hle *h, unsigned number, uint32_t name_address, bool whole_file)
+{
+    char name[128];
+    file_place place;
+
+    switch (hle_call_timing(h, HLE_CALL_DOS + number)) {
+    case HLE_TIMING_WAIT:
+        return false;
+    case HLE_TIMING_DONE:
+        return true;
+    default:
+        break;
+    }
+    hle_read_string(h, name_address, name, sizeof name);
+    if (!locate_file(h, name, &place)) {
+        return true; /* the call fails at once */
+    }
+    return access_time(h, number, place.drive, 1 + (whole_file ? place.sectors : 0));
+}
+
+/* _READ reads the sectors under the requested bytes, except one the system still holds. */
+static bool read_time(v2_hle *h, unsigned handle, uint32_t length)
+{
+    const dos_file *f;
+    size_t first;
+    size_t last;
+    size_t count;
+
+    switch (hle_call_timing(h, HLE_CALL_DOS + 0x3F)) {
+    case HLE_TIMING_WAIT:
+        return false;
+    case HLE_TIMING_DONE:
+        return true;
+    default:
+        break;
+    }
+    f = (handle >= DOS_FIRST_FILE && handle < DOS_MAX_FILES && h->file[handle].used)
+            ? &h->file[handle]
+            : NULL;
+    if (f == NULL || f->sector_size == 0 || f->position >= f->size || length == 0) {
+        return true;
+    }
+    count = f->size - f->position < length ? f->size - f->position : length;
+    first = f->position / f->sector_size;
+    last = (f->position + count - 1) / f->sector_size;
+    if ((long)first == f->buffered) {
+        ++first;
+    }
+    if (first > last) {
+        return true; /* all in the system's buffer */
+    }
+    return access_time(h, 0x3F, f->drive, last - first + 1);
+}
+
 static uint32_t dos_open(v2_hle *h, uint32_t name_address, unsigned mode)
 {
     char name[128];
@@ -325,7 +422,15 @@ static uint32_t dos_open(v2_hle *h, uint32_t name_address, unsigned mode)
     f->size = size;
     f->position = 0;
     f->mode = mode;
+    f->buffered = -1;
     snprintf(f->name, sizeof f->name, "%s", name);
+    {
+        file_place place;
+
+        if (locate_file(h, name, &place)) {
+            f->sector_size = place.sector_size;
+        }
+    }
     V2_LOGI(LOG_TAG, "%s: _OPEN \"%s\" (drive %u, disk %u, %zu bytes) -> handle %d",
             current_name(h), name, drive, v2_fdd_disk(&h->fdd, drive), size, handle);
     return (uint32_t)handle;
@@ -364,6 +469,12 @@ static uint32_t dos_read(v2_hle *h, unsigned handle, uint32_t buffer, uint32_t l
     }
     hle_copy_in(h, buffer, f->data + f->position, count);
     f->position += count;
+    if (count > 0 && f->sector_size != 0) {
+        /* A sector read in part stays in the system's buffer. */
+        f->buffered = (f->position % f->sector_size) != 0
+                          ? (long)((f->position - 1) / f->sector_size)
+                          : -1;
+    }
     V2_LOGI(LOG_TAG, "%s: _READ handle %u (\"%s\"), %zu bytes to $%06X", current_name(h), handle,
             f->name, count, buffer);
     return (uint32_t)count;
@@ -629,13 +740,16 @@ static void end_process(v2_hle *h, uint32_t code, bool keep, uint32_t keep_size,
             keep ? ", staying resident" : "",
             h->process_count >= 2 ? h->process[h->process_count - 2].name : "?", p->return_pc);
 
+    /*
+     * Human68k does not give the parent its registers back: D1-D7 and A0-A6
+     * are "destroyed" by _EXEC (DOS call reference) and hold what the child
+     * left in them. The translated version of the game relies on it: its
+     * loader enters VAL1 with the registers left by SND_XDRV, whose A2 still
+     * points to an empty command line (VAL1 reads its starting act there).
+     */
+    V2_LOGD(LOG_TAG, "registers left by %s: A0 $%06X A1 $%06X A2 $%06X A3 $%06X A4 $%06X", p->name,
+            cpu->a[0], cpu->a[1], cpu->a[2], cpu->a[3], cpu->a[4]);
     v2_m68k_set_sr(cpu, (uint16_t)(cpu->sr | V2_SR_S));
-    for (unsigned i = 0; i < 8; ++i) {
-        cpu->d[i] = p->d[i];
-    }
-    for (unsigned i = 0; i < 7; ++i) {
-        cpu->a[i] = p->a[i];
-    }
     cpu->d[0] = code;
     cpu->a[7] = p->ssp;
     cpu->usp = p->usp;
@@ -673,12 +787,6 @@ static bool dos_exec(v2_hle *h, uint32_t args, uint32_t *result)
         V2_LOGW(LOG_TAG, "_EXEC \"%s\" failed: error %d", name, status);
         *result = (uint32_t)status;
         return true;
-    }
-    for (unsigned i = 0; i < 8; ++i) {
-        child->d[i] = cpu->d[i];
-    }
-    for (unsigned i = 0; i < 7; ++i) {
-        child->a[i] = cpu->a[i];
     }
     child->usp = cpu->usp;
     child->sr = hle_read16(h, frame);
@@ -790,6 +898,9 @@ bool dos_call(v2_hle *h, unsigned number, uint32_t args, uint32_t *result)
         return true;
     }
     case 0x3D: /* _OPEN */
+        if ((hle_read16(h, args + 4) & 3u) == 0 && !open_time(h, number, hle_read32(h, args), false)) {
+            return false; /* reading the directory */
+        }
         *result = dos_open(h, hle_read32(h, args), hle_read16(h, args + 4));
         return true;
     case 0x3E: { /* _CLOSE */
@@ -805,6 +916,9 @@ bool dos_call(v2_hle *h, unsigned number, uint32_t args, uint32_t *result)
         return true;
     }
     case 0x3F: /* _READ */
+        if (!read_time(h, hle_read16(h, args), hle_read32(h, args + 6))) {
+            return false; /* reading the sectors */
+        }
         *result =
             dos_read(h, hle_read16(h, args), hle_read32(h, args + 2), hle_read32(h, args + 6));
         return true;
@@ -829,6 +943,9 @@ bool dos_call(v2_hle *h, unsigned number, uint32_t args, uint32_t *result)
                 hle_read32(h, args), hle_read32(h, args + 4), *result);
         return true;
     case 0x4B: /* _EXEC */
+        if (hle_read16(h, args) == 0 && !open_time(h, number, hle_read32(h, args + 2), true)) {
+            return false; /* loading the program */
+        }
         return dos_exec(h, args, result);
     case 0x4C: /* _EXIT2 */
         end_process(h, hle_read16(h, args), false, 0, "_EXIT2");

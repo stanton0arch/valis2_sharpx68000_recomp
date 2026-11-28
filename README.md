@@ -98,6 +98,11 @@ exclude data ranges and give names to addresses.
 Neither the listings, the report nor the sources are versioned: they are
 derived from the game.
 
+`valis2_disasm --raw FILE BASE START END` disassembles a memory image instead
+(for instance one saved by `valis2 --dump-ram`, whose BASE is 0), linearly from
+START to END (hexadecimal addresses), to the standard output: this shows code
+that only exists in memory, such as the programs a patch unpacks.
+
 ## Rebuilding the programs
 
 The sources in `analysis/asm` are written for vasm (Motorola syntax). Each
@@ -129,11 +134,12 @@ code is 0 when every program is identical.
 ## Running
 
 ```
-valis2 [--rom DIR] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
-       [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
-       [--fullscreen] [--no-vsync] [--frames N] [--no-window]
-       [--press FRAME:CODE] [--capture FRAME:FILE] [--screenshot FILE]
-       [--raw-screenshot FILE] [--layers LIST]
+valis2 [--rom DIR] [--patch FILE] [--fast-disk] [--font-dir DIR] [--cgrom FILE]
+       [--ram MB] [--save-dir DIR] [--trace FILE] [--no-trace] [--log FILE]
+       [--log-level LEVEL] [--fullscreen] [--no-vsync] [--record FILE]
+       [--replay FILE] [--frames N] [--no-window] [--press FRAME:CODE[:N]]
+       [--capture FRAME:FILE] [--capture-every N:PREFIX] [--screenshot FILE]
+       [--raw-screenshot FILE] [--dump-ram FILE] [--layers LIST]
 ```
 
 The disk images are found like the other tools find them (or given with
@@ -142,16 +148,26 @@ The disk images are found like the other tools find them (or given with
 later program is loaded by the DOS `_EXEC` call from the virtual floppy
 drives. The game runs with two drives; disk changes are made automatically.
 
+Disk accesses take time (1 ms per command and 37 ms per sector), because the
+game uses its loading times as delays, the opening most of all; `--fast-disk`
+makes them instant. `--patch FILE` applies an IPS patch to disk 1 in memory,
+such as the English translation of the game (made for the headerless XDF
+layout; a DIM image is patched correctly as it is). The image file is never
+modified, and a patched game keeps its saves in `save/patch-CRC` and its
+execution trace in `valis2_trace_patch-CRC.tsv`.
+
 The character ROM image comes from `--cgrom FILE`, else from `CGROM.DAT` in
 the disk image directory or next to the executable, else from the BDF fonts of
 `--font-dir DIR`, of a `fonts` or `bdf` directory next to the executable, or of
 `third_party/bdf` found above it. The log names the source used.
 
 What is emulated at this stage: the 68000 (every instruction, exceptions,
-interrupts, approximate cycle counts), main memory (2 MiB by default), the
-graphic and text VRAM access modes, the MFP (interrupt controller and timers),
-the raster timing that drives V-DISP (about 55.5 frames per second), the OPM
-timers, the DMA transfer time of the ADPCM channel, and the video output:
+interrupts, execution times of the MC68000 manual), main memory (2 MiB by
+default), the graphic and text VRAM access modes, the MFP (interrupt controller
+and timers), the raster timing that drives V-DISP and the raster interrupt (line
+length from the CRTC registers and the dot clocks: 55.46 frames per second in
+the game's modes), the OPM timers, the DMA transfer time of the ADPCM channel,
+the keyboard and the two joystick ports, and the video output:
 
 - the visible area and resolution set by the CRTC (in 31 kHz modes of 256
   lines every line is shown twice; the picture keeps the logical resolution,
@@ -160,7 +176,7 @@ timers, the DMA transfer time of the ADPCM channel, and the video output:
   65536 colours, page order and enables, scrolling per page), 128 sprites of
   16x16 dots (32 per line at most) and two BG planes of 8x8 or 16x16 tiles;
 - the layer priorities and enables of the video controller, colour 0 being
-  transparent in every layer;
+  transparent in every layer, graphic colour 0 showing where nothing is opaque;
 - every raster line drawn at the end of that line, so that changes made during
   the frame show where they are made.
 
@@ -179,14 +195,25 @@ Outputs, next to the executable unless given on the command line:
 The keyboard is the X68000 keyboard (by key position), except the arrow keys:
 they give the numeric keypad 8, 2, 4 and 6, where the game reads its
 directions (it never reads the X68000 cursor keys). Enter and Space are the
-two buttons of the game (Z and X too in its first program). Tab (held) runs as
-fast as possible, F12 saves a screenshot, F11 or Alt+Enter toggles fullscreen,
-Esc quits. The title bar shows the running program, the frame number, the frame
-rate and the speed. `--no-window --frames N` runs N frames without a window,
-`--press FRAME:CODE` presses a key (X68000 scan code, hexadecimal) at a given
-frame and `--capture FRAME:FILE` saves the picture of a given frame, for
-automated runs. `--layers` shows only some layers (`t` text, `g` graphics, `s`
-sprites, `b` BG), for diagnosis.
+two buttons of the game (Z and X too in its first program), Esc pauses it and
+F1 shows the equipment; X68000 keys missing on a PC keyboard are on Num Lock
+(CLR), the menu key (HELP, the 15/31 kHz switch of the game), Pause (BREAK)
+and Print Screen (COPY). Tab (held) runs as fast as possible, F12 saves a
+screenshot, F11 or Alt+Enter toggles fullscreen; close the window (or Alt+F4)
+to quit. The first two gamepads are joysticks 1 and 2: D-pad or left stick,
+bottom and left buttons for trigger A, right and top buttons for trigger B,
+Start for Esc and Back for F1; they can be plugged in at any time. The title
+bar shows the running program, the frame number, the frame rate and the speed.
+
+`--record FILE` writes the inputs of a session (keys and joysticks, with the
+frame they change at) and `--replay FILE` plays them back: the emulation being
+deterministic, the replay follows the same course, given the same disk images
+and options. `--no-window --frames N` runs N frames without a window (a replay
+alone runs to its end), `--press FRAME:CODE[:N]` presses a key (X68000 scan
+code, hexadecimal) at a given frame, for N frames, `--capture FRAME:FILE` and
+`--capture-every N:PREFIX` save pictures, `--dump-ram FILE` saves the main
+memory at the end, for automated runs and diagnosis. `--layers` shows only some
+layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 
 ## Source layout
 
@@ -194,15 +221,16 @@ sprites, `b` BG), for diagnosis.
 |---|---|
 | `src/base/` | Platform-independent helpers: logging, CRC-32, SHA-1, UTF-8 file access, PNG writer |
 | `src/disk/` | Disk image containers (DIM, XDF), the Human68k FAT file system, the game's disk set |
-| `src/formats/` | Game and Human68k file formats: `.A68` packed files, `.X` and `.Z` programs |
-| `src/game/` | The game's programs: where each one is stored and how to read it |
+| `src/formats/` | Game and Human68k file formats: `.A68` packed files, `.X` and `.Z` programs, IPS patches |
+| `src/game/` | The game's programs: where each one is stored and how to read it; disk patches |
+| `src/input/` | Player input independent of the host: joystick port byte, input recording and replay |
 | `src/m68k/` | Motorola 68000 instruction decoder, Motorola-syntax formatter and interpreter |
 | `src/x68k/` | Names of the X68000 system calls, exception vectors and I/O registers |
 | `src/machine/` | The emulated X68000: bus and memory map, video memories, MFP, OPM timers, DMAC, raster timing |
 | `src/video/` | The video output: text, graphic, sprite and BG layers drawn line by line, priorities, display geometry |
 | `src/font/` | The character ROM image: BDF font reader, ROM layout, Shift-JIS codes |
 | `src/hle/` | The system software in C: IOCS and DOS calls, processes and memory, virtual floppy drives, boot, execution trace |
-| `src/frontend/` | Host layer: entry point, window, keyboard, raw video memory view |
+| `src/frontend/` | Host layer: entry point, window, keyboard, gamepads, raw video memory view |
 | `tools/extract/` | The disk image extractor |
 | `tools/disasm/` | The program analyser and source generator |
 | `tools/reasm/` | The program rebuilder |

@@ -40,6 +40,10 @@
 #include "m68k/m68k_cpu.h"
 #include "machine/mfp.h"
 
+/* Crystals of the video circuits: dot clocks of the 31 kHz and the 15 kHz modes. */
+#define V2_CRTC_CLOCK_31K_HZ 69551990.0
+#define V2_CRTC_CLOCK_15K_HZ 38863630.0
+
 enum {
     V2_CPU_CLOCK_HZ = 10000000,
     V2_RAM_MAX = 12 * 1024 * 1024,

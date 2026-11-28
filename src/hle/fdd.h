@@ -12,6 +12,15 @@
  * disk ("diskN.sectors": records of a 4-byte big-endian sector number and the
  * sector bytes), and applied again when the drives are opened: the original
  * image files are never modified.
+ *
+ * Accesses take time, because the game uses its loading times as delays (the
+ * opening most of all, whose pictures, texts and voices are paced by the
+ * loads between them). Each command costs 1 ms plus 37 ms per sector. This
+ * average was measured on a recording of the opening: it reproduces the
+ * duration of every phase of it, loads included, once the recording is
+ * brought back to the speed of the real machine. A model of the drive
+ * mechanics (rotation, seeks, motor spin-up) gave loads twice as long as the
+ * recording, whose parts without loads match the emulation exactly.
  */
 #ifndef V2_HLE_FDD_H
 #define V2_HLE_FDD_H
@@ -33,6 +42,12 @@ enum {
     V2_FDD_STATUS_EJECT_INHIBIT = 0x40
 };
 
+/* Access times, in CPU cycles (10 MHz). */
+enum {
+    V2_FDD_COMMAND_CYCLES = 10000, /* 1 ms */
+    V2_FDD_SECTOR_CYCLES = 370000  /* 37 ms */
+};
+
 typedef struct v2_fdd_drive {
     unsigned disk;         /* disk number, 0 when empty */
     unsigned next_disk;    /* disk to insert after an eject */
@@ -45,9 +60,12 @@ typedef struct v2_fdd {
     v2_fdd_drive drive[V2_FDD_DRIVES];
     char save_dir[V2_PATH_CAPACITY];
     uint8_t written[V2_DISK_SET_MAX][V2_FDD_SECTORS / 8];
+    bool instant; /* accesses take no time */
     uint64_t sectors_read;
     uint64_t sectors_written;
     unsigned ejects;
+    uint64_t busy_cycles; /* total time of the accesses */
+    uint64_t commands;    /* timed commands */
 } v2_fdd;
 
 /*
@@ -76,5 +94,11 @@ void v2_fdd_eject(v2_fdd *fdd, unsigned drive, unsigned wanted);
 
 /* Status check (_B_DRVCHK mode 0): completes a pending disk change. */
 unsigned v2_fdd_status(v2_fdd *fdd, unsigned drive);
+
+/*
+ * End of one command that transfers `sectors` sectors, issued at CPU cycle
+ * `now` (in CPU cycles). Returns `now` in instant mode.
+ */
+uint64_t v2_fdd_access(v2_fdd *fdd, unsigned drive, size_t sectors, uint64_t now);
 
 #endif

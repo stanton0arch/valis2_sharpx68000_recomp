@@ -17,9 +17,11 @@
  * address 0. Interrupts are taken between instructions when the requested
  * level is above the mask in SR (level 7 is edge-triggered).
  *
- * Cycle counts are approximate: four cycles per instruction word fetched and
- * per word read or written, plus a per-instruction estimate for internal
- * operations (multiplications, divisions, shifts, branches, exceptions).
+ * Cycle counts are those of the MC68000 User's Manual: four cycles per
+ * instruction word fetched and per word read or written, plus the internal
+ * periods of each instruction, with the exact data-dependent times of
+ * multiplications, divisions, shifts and bit operations, exceptions and
+ * interrupts. Bus wait states are not modelled.
  *
  * The host can also:
  *  - reserve an address range whose execution calls a hook instead of
@@ -109,6 +111,7 @@ struct v2_m68k_cpu {
     unsigned irq_level; /* interrupt level requested by the devices, 0-7 */
 
     uint64_t cycles;       /* total cycles */
+    uint64_t run_end;      /* cycle at which the current v2_m68k_run() slice ends */
     uint64_t instructions; /* total instructions executed */
     uint32_t last_pc;      /* address of the last instruction started */
     /* Addresses of the last instructions, the newest at (instructions - 1) % V2_M68K_HISTORY. */
