@@ -454,7 +454,14 @@ static void disk_transfer(v2_hle *h, bool write)
         V2_LOGD(LOG_TAG, "_B_READ: drive %u empty or sector %u out of range", drive, lba);
         set_d0(h, 0x48000000u);
     } else {
-        hle_copy_in(h, buffer, data, bytes);
+        /*
+         * The controller reads whole sectors, and so much reaches memory even
+         * when D3 asks for less. The game relies on it: its file reader asks
+         * for one byte less than the end of a file holds in its last sector,
+         * then copies the whole end (the script of the ending would lose the
+         * end mark of its last scene and never finish).
+         */
+        hle_copy_in(h, buffer, data, (size_t)count * V2_FDD_SECTOR_SIZE);
         V2_LOGT(LOG_TAG, "_B_READ drive %u (disk %u) sector %u, %u bytes to $%06X", drive,
                 v2_fdd_disk(&h->fdd, drive), lba, bytes, buffer);
         set_d0(h, 0);
@@ -714,7 +721,7 @@ bool iocs_call(v2_hle *h, unsigned number)
         set_d0(h, 0);
         break;
     case 0x02: { /* _B_SFTSNS */
-        const uint8_t group14 = h->keys[14];
+        const uint8_t group14 = hle_key_group(h, 14);
         uint32_t state = 0;
 
         if (group14 & 0x01) {
@@ -736,7 +743,7 @@ bool iocs_call(v2_hle *h, unsigned number)
         set_d0(h, 0);
         break;
     case 0x04: /* _BITSNS */
-        set_d0(h, h->keys[cpu->d[1] & 15u]);
+        set_d0(h, hle_key_group(h, cpu->d[1]));
         break;
     case 0x10: { /* _CRTMOD */
         const int32_t mode = (int16_t)(uint16_t)cpu->d[1];

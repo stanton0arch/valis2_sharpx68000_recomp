@@ -105,6 +105,14 @@ derived from the game.
 START to END (hexadecimal addresses), to the standard output: this shows code
 that only exists in memory, such as the programs a patch unpacks.
 
+`valis2_disasm --coverage TRACE` (repeatable) also reads execution traces
+written by `valis2` and adds two files:
+
+| File | Contents |
+|---|---|
+| `coverage.txt` | per program, how many of the instructions found by the analysis ran (by confidence level), code that only the traces revealed, routines never entered |
+| `codemap.tsv` | the reference code map: every instruction found by the analysis or seen running, with its origin (`proven`, `table`, `pointer` or `runtime`) and whether it ran |
+
 ## Rebuilding the programs
 
 The sources in `analysis/asm` are written for vasm (Motorola syntax). Each
@@ -137,12 +145,13 @@ code is 0 when every program is identical.
 
 ```
 valis2 [--rom DIR] [--patch FILE] [--fast-disk] [--no-sound] [--volume N]
+       [--skip-opening] [--stage N] [--dev-menu] [--music-mode]
        [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
        [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
        [--fullscreen] [--no-vsync] [--record FILE] [--replay FILE] [--frames N]
        [--no-window] [--press FRAME:CODE[:N]] [--capture FRAME:FILE]
        [--capture-every N:PREFIX] [--screenshot FILE] [--raw-screenshot FILE]
-       [--dump-ram FILE] [--layers LIST]
+       [--dump-ram FILE] [--dump-memory START:LENGTH:FILE] [--layers LIST]
 ```
 
 The disk images are found like the other tools find them (or given with
@@ -158,6 +167,21 @@ such as the English translation of the game (made for the headerless XDF
 layout; a DIM image is patched correctly as it is). The image file is never
 modified, and a patched game keeps its saves in `save/patch-CRC` and its
 execution trace in `valis2_trace_patch-CRC.tsv`.
+
+The game has development features of its own, which the following options
+reach without the keys they need (the system software holds those keys for the
+game at the right moment, after checking the game's code; both the original and
+the translated versions are supported):
+
+| Option | Game feature |
+|---|---|
+| `--skip-opening` | RETURN (or joystick trigger B) held as the opening program starts: the opening is skipped |
+| `--music-mode` | F5 held as the opening program starts: the music mode (`MMODE`) instead of the game |
+| `--dev-menu` | SHIFT and W held as the main program starts: its developer menu (`STAGENO` 1 to 6 starts an act with a matching equipment, `GAME-SKIP` skips the action phases, `VISUAL-SKIP` the cutscenes, `MUTEKI` makes the heroine invincible; trigger A changes a line, trigger B moves on) |
+| `--stage N` | the stage number the main program reads on its command line: 1 to 9 and 13 to 16 (acts 1 to 6 begin at stages 1, 4, 7, 9, 13 and 16; the other stages need a program that only the stage before them loads) |
+
+During a game, SHIFT+H+Y refills the heroine's health and SHIFT+M+C ends the
+current act (developer keys of the game, read on the keyboard).
 
 The character ROM image comes from `--cgrom FILE`, else from `CGROM.DAT` in
 the disk image directory or next to the executable, else from the BDF fonts of
@@ -232,12 +256,18 @@ bar shows the running program, the frame number, the frame rate and the speed.
 `--record FILE` writes the inputs of a session (keys and joysticks, with the
 frame they change at) and `--replay FILE` plays them back: the emulation being
 deterministic, the replay follows the same course, given the same disk images
-and options. `--no-window --frames N` runs N frames without a window (a replay
-alone runs to its end), `--press FRAME:CODE[:N]` presses a key (X68000 scan
-code, hexadecimal) at a given frame, for N frames, `--capture FRAME:FILE` and
+and options. A recording also holds a hash of the machine state (main memory,
+CPU registers and cycle count) every 64 frames; a replay compares them and logs
+the first frame where it left the recorded course, which turns a recording
+into a regression test (without a window, the exit code is then 3). Recordings
+are text files: an input script can also be written by hand or by a program.
+`--no-window --frames N` runs N frames without a window (a replay alone runs to
+its end), `--press FRAME:CODE[:N]` presses a key (X68000 scan code,
+hexadecimal) at a given frame, for N frames, `--capture FRAME:FILE` and
 `--capture-every N:PREFIX` save pictures, `--dump-ram FILE` saves the main
-memory at the end, for automated runs and diagnosis. `--layers` shows only some
-layers (`t` text, `g` graphics, `s` sprites, `b` BG).
+memory at the end and `--dump-memory START:LENGTH:FILE` a range of main memory,
+text VRAM or sprite memory, for automated runs and diagnosis. `--layers` shows
+only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 
 ## Source layout
 
@@ -254,10 +284,10 @@ layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/video/` | The video output: text, graphic, sprite and BG layers drawn line by line, priorities, display geometry |
 | `src/sound/` | The sound output: OPM synthesis (ymfm behind a C interface) and ADPCM voice, mixed from the machine's timed sound events |
 | `src/font/` | The character ROM image: BDF font reader, ROM layout, Shift-JIS codes |
-| `src/hle/` | The system software in C: IOCS and DOS calls, processes and memory, virtual floppy drives, boot, execution trace |
+| `src/hle/` | The system software in C: IOCS and DOS calls, processes and memory, virtual floppy drives, boot, start options of the game's programs, execution trace |
 | `src/frontend/` | Host layer: entry point, window, audio output, keyboard, gamepads, raw video memory view |
 | `tools/extract/` | The disk image extractor |
-| `tools/disasm/` | The program analyser and source generator |
+| `tools/disasm/` | The program analyser and source generator, coverage of the analysis by execution traces |
 | `tools/reasm/` | The program rebuilder |
 | `tools/common/` | Shared by the tools: running another program |
 | `tests/` | Unit tests; `tests/cpu/` holds the sources of the 68000 test programs |

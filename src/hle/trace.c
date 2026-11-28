@@ -143,20 +143,29 @@ const v2_trace_known *v2_trace_find(const v2_trace *t, const char *name)
 }
 
 const v2_trace_known *v2_trace_identify(const v2_trace *t, const uint8_t *ram, size_t ram_size,
-                                        uint32_t header_address)
+                                        uint32_t header_address, size_t *data_differences)
 {
     for (size_t i = 0; i < t->known_count; ++i) {
         const v2_trace_known *k = &t->known[i];
+        const size_t code = V2_EXE_Z_HEADER_SIZE + (size_t)k->text_size;
+        size_t differences = 0;
 
         if (k->relocatable || k->load_address != header_address + V2_EXE_Z_HEADER_SIZE) {
             continue;
         }
-        if ((size_t)header_address + k->size > ram_size) {
+        if ((size_t)header_address + k->size > ram_size || code > k->size) {
             continue;
         }
-        if (memcmp(ram + header_address, k->file, k->size) == 0) {
-            return k;
+        if (memcmp(ram + header_address, k->file, code) != 0) {
+            continue;
         }
+        for (size_t j = code; j < k->size; ++j) {
+            differences += ram[header_address + j] != k->file[j];
+        }
+        if (data_differences != NULL) {
+            *data_differences = differences;
+        }
+        return k;
     }
     return NULL;
 }

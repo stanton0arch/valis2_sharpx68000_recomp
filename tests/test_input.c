@@ -87,8 +87,55 @@ static void test_recording(void)
     v2_input_log_free(&again);
 }
 
+static void test_checkpoints(void)
+{
+    static const char text[] = "option stage 4\n"
+                               "0 check 0A1B2C3D\n"
+                               "0 key 1D 1\n"
+                               "64 check FFFFFFFF\n"
+                               "70 end\n";
+    v2_input_log log;
+    v2_input_log again;
+    char error[128];
+    const v2_input_event *e;
+    char path[] = "test_input_checkpoints.txt";
+
+    v2_input_log_init(&log);
+    v2_input_log_init(&again);
+    CHECK(v2_input_log_parse(&log, text, error, sizeof error));
+    CHECK(log.count == 4);
+    CHECK(v2_input_log_checkpoints(&log) == 2);
+    CHECK(strcmp(v2_input_log_get_option(&log, "stage"), "4") == 0);
+
+    /* A checkpoint comes before the inputs of its frame, with its full 32-bit hash. */
+    e = v2_input_log_next(&log, 0);
+    CHECK(e != NULL && e->kind == V2_INPUT_CHECK && e->value == 0x0A1B2C3Du);
+    e = v2_input_log_next(&log, 0);
+    CHECK(e != NULL && e->kind == V2_INPUT_KEY);
+    e = v2_input_log_next(&log, 64);
+    CHECK(e != NULL && e->kind == V2_INPUT_CHECK && e->value == 0xFFFFFFFFu && e->frame == 64);
+
+    /* Saved and read back unchanged. */
+    CHECK(v2_input_log_save(&log, path, "test"));
+    CHECK(v2_input_log_load(&again, path, error, sizeof error));
+    CHECK(again.count == log.count && v2_input_log_checkpoints(&again) == 2);
+    for (size_t i = 0; i < log.count && i < again.count; ++i) {
+        CHECK(again.events[i].kind == log.events[i].kind &&
+              again.events[i].value == log.events[i].value);
+    }
+    remove(path);
+
+    /* A hash longer than 32 bits, or none, is refused. */
+    CHECK(!v2_input_log_parse(&again, "0 check 123456789\n", error, sizeof error));
+    CHECK(!v2_input_log_parse(&again, "0 check\n", error, sizeof error));
+
+    v2_input_log_free(&log);
+    v2_input_log_free(&again);
+}
+
 void test_input(void)
 {
     test_joystick_byte();
     test_recording();
+    test_checkpoints();
 }

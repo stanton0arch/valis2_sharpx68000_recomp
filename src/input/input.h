@@ -15,7 +15,13 @@
  *   F key CODE 1|0        X68000 key CODE (hexadecimal) pressed or released
  *                         before frame F + 1 runs
  *   F joy PORT BITS       joystick port 1 or 2 now reads BITS (hexadecimal)
+ *   F check HASH          hash of the machine state once frame F has run
+ *                         (hexadecimal), checked on replay
  *   F end                 last frame of the session
+ *
+ * The checkpoints turn a recording into a regression test: a replay that
+ * follows the recorded session meets the same hashes, and the first one that
+ * differs tells from which frame the emulation went another way.
  */
 #ifndef V2_INPUT_INPUT_H
 #define V2_INPUT_INPUT_H
@@ -43,13 +49,18 @@ enum {
 uint8_t v2_joy_port_byte(bool up, bool down, bool left, bool right, int stick_x, int stick_y,
                          bool trigger_a, bool trigger_b);
 
-typedef enum v2_input_kind { V2_INPUT_KEY, V2_INPUT_JOY, V2_INPUT_END } v2_input_kind;
+typedef enum v2_input_kind {
+    V2_INPUT_KEY,
+    V2_INPUT_JOY,
+    V2_INPUT_CHECK,
+    V2_INPUT_END
+} v2_input_kind;
 
 typedef struct v2_input_event {
     uint64_t frame;
-    uint8_t kind;  /* v2_input_kind */
-    uint8_t code;  /* key scan code, or joystick port (0 or 1) */
-    uint8_t value; /* 1 pressed / 0 released, or the port byte */
+    uint32_t value; /* 1 pressed / 0 released, the port byte, or the state hash */
+    uint8_t kind;   /* v2_input_kind */
+    uint8_t code;   /* key scan code, or joystick port (0 or 1) */
 } v2_input_event;
 
 typedef struct v2_input_option {
@@ -76,7 +87,10 @@ const char *v2_input_log_get_option(const v2_input_log *log, const char *name);
 
 /* Appends an event; events must come in frame order. False when out of memory. */
 bool v2_input_log_add(v2_input_log *log, uint64_t frame, v2_input_kind kind, unsigned code,
-                      unsigned value);
+                      uint32_t value);
+
+/* Number of checkpoints in the recording. */
+size_t v2_input_log_checkpoints(const v2_input_log *log);
 
 /* Writes the recording; header is the first comment line. */
 bool v2_input_log_save(const v2_input_log *log, const char *path, const char *header);

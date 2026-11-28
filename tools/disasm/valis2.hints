@@ -15,10 +15,21 @@
 # the listings), with or without a leading '$'. A label is an assembler
 # identifier, unique in its module. '#' starts a comment.
 #
-# The analysis needs no entry, noreturn or data hint so far: every program is
-# covered from its entry point.
+# Every program is covered from its entry point, but for the one indirect call
+# the analysis cannot resolve: the entries below come from the execution traces
+# (valis2_disasm --coverage).
 
 # ---- Entry points
+
+ENDING   entry 00F89C                     # scene callbacks of the cutscene script, called
+ENDING   entry 00F8F2                     # through A5 (set by sub_00F750 / ent_00F758)
+ENDING   name 00F758 run_scene_script     # d0: scene; A5 = the mouth animation callback
+ENDING   name 00F89C scene_callback_copy
+ENDING   name 00F8F2 scene_callback_mouth
+ENDING   name 00F7B4 end_of_scene         # script command $8F: saves the script position
+ENDING   name 012714 cutscene_script      # E_PACHI.ADT: (time, command) words per scene
+
+# ---- Program starts
 
 VBOOT    name 800000 start
 GLANG    name 040000 start
@@ -34,6 +45,30 @@ ENDING   name 008000 start
 
 GLANG    name 04207A glang_commands       # 54 command routines, then the keyword table
 VAL1     name 08B48A glang_commands
+
+# ---- Development features (reached by valis2 --stage, --dev-menu, --music-mode)
+
+GLANG    name 040240 opening_keys         # RETURN/trigger B: no opening; F5: music mode
+VAL1     name 080152 read_command_line    # first character -> command_line_char
+VAL1     name 08016C stage_from_command_line
+VAL1     name 0801A2 check_developer_menu # SHIFT+W held at start
+VAL1     name 086904 developer_menu       # STAGENO, GAME-SKIP, VISUAL-SKIP, MUTEKI
+VAL1     name 0803DA developer_equipment  # SHIFT+W at a new game: full equipment
+VAL1     name 0818BC developer_keys       # during an act
+VAL1     name 0818E4 developer_end_act    # SHIFT+M+C
+VAL1     name 081912 developer_refill     # SHIFT+H+Y
+VAL1     name 09813A command_line_char
+VAL1     name 0975E2 stage_number         # 1-21; acts begin at 1, 4, 7, 9, 13, 16
+VAL1     name 0975E6 health
+VAL1     name 0975E8 health_max
+VAL1     name 097B18 game_skip_flag
+VAL1     name 097B1A visual_skip_flag
+VAL1     name 097B20 muteki_flag
+
+# ---- File reading (the same reader in VAL1, the overlays and ENDING)
+
+ENDING   name 009BF0 read_file
+ENDING   name 009EBC read_file_sector     # last sector: asks _B_READ for n-1 bytes, copies n
 
 # ---- Overlays
 

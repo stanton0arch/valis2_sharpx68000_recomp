@@ -21,6 +21,7 @@ add_executable(valis2_disasm
     disasm/listing.c
     disasm/source.c
     disasm/report.c
+    disasm/coverage.c
     extract/sjis.c)
 target_include_directories(valis2_disasm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(valis2_disasm PRIVATE v2_game v2_disk v2_formats v2_m68k v2_x68k v2_base

@@ -136,7 +136,11 @@ void v2_fdd_insert(v2_fdd *fdd, unsigned drive, unsigned disk)
     fdd->drive[drive].disk = disk;
     fdd->drive[drive].empty_checks = 0;
     fdd->drive[drive].next_disk = 0;
-    V2_LOGI(LOG_TAG, "drive %u: %s%u", drive, disk != 0 ? "disk " : "empty", disk);
+    if (disk != 0) {
+        V2_LOGI(LOG_TAG, "drive %u: disk %u", drive, disk);
+    } else {
+        V2_LOGI(LOG_TAG, "drive %u: empty", drive);
+    }
 }
 
 const v2_fat_volume *v2_fdd_volume(const v2_fdd *fdd, unsigned drive)

@@ -19,6 +19,33 @@ enum {
     Z_HEADER = 0x1C
 };
 
+/*
+ * The start of VAL1. sub_080152 keeps the first character of the command line
+ * in $09813A; sub_0801A2 then opens the developer menu when SHIFT (_BITSNS
+ * group $E bit 0) and W (group 2 bit 2) are held and no character was given;
+ * sub_08016C turns the character into the stage number ($0975E2).
+ */
+enum {
+    VAL1_KEY_TESTS = 0x0801A2,  /* sub_0801A2, entered once the command line is read */
+    VAL1_KEYS_READ = 0x0801AE,  /* in sub_0801A2, after both key tests */
+    VAL1_START_CHAR = 0x09813A, /* first character of the command line */
+    KEY_SHIFT = 0x70,
+    KEY_W = 0x12
+};
+
+/*
+ * The start of GLANG. sub_040240 reads the inputs once (sub_0491F4: RETURN or
+ * joystick trigger B set $04E5C6) and skips the opening when trigger B is
+ * held; otherwise F5 (_BITSNS group $C bit 7) also skips it and leaves $FFFF
+ * in $0FFFE0, which makes VAL1 load the music mode instead of the game.
+ */
+enum {
+    GLANG_KEY_TESTS = 0x040240, /* sub_040240 */
+    GLANG_KEYS_READ = 0x04028E, /* its RTS */
+    KEY_RETURN = 0x1D,
+    KEY_F5 = 0x67
+};
+
 /* ---------------------------------------------------------------------------------------------
  * Memory helpers
  */
@@ -218,18 +245,27 @@ static void identify_program(v2_hle *h, uint32_t header_address)
     v2_machine *m = h->m;
     const v2_trace_known *k;
     const char *active = hle_module_at(h, header_address + Z_HEADER);
+    size_t differences = 0;
 
     if (!h->trace_ready) {
         return;
     }
-    k = v2_trace_identify(&h->trace, m->ram, m->ram_size, header_address);
+    k = v2_trace_identify(&h->trace, m->ram, m->ram_size, header_address, &differences);
     if (k != NULL) {
         if (strcmp(active, k->name) == 0) {
             return;
         }
-        V2_LOGI(LOG_TAG,
-                "%s unpacked by the game at $%06X: %zu bytes, identical to the program on the disk",
-                k->name, header_address + Z_HEADER, k->size);
+        if (differences == 0) {
+            V2_LOGI(LOG_TAG,
+                    "%s unpacked by the game at $%06X: %zu bytes, identical to the program on the "
+                    "disk",
+                    k->name, header_address + Z_HEADER, k->size);
+        } else {
+            V2_LOGI(LOG_TAG,
+                    "%s unpacked by the game at $%06X: %zu bytes, same code as the program on the "
+                    "disk, %zu data bytes differ",
+                    k->name, header_address + Z_HEADER, k->size, differences);
+        }
         hle_program_loaded(h, k->name, k->load_address, k->text_size + k->data_size,
                            k->listing_base);
         return;
@@ -253,6 +289,106 @@ static void identify_program(v2_hle *h, uint32_t header_address)
     }
 }
 
+/* True when memory holds VAL1's start code (original and translated versions alike). */
+static bool val1_start_code(v2_hle *h)
+{
+    /* sub_080152: cmpa.l #0,a2; beq.s; move.w (a2),d0; and.w #$FF,d0; move.w d0,($09813A).l */
+    static const uint8_t read_char[20] = {0xB5, 0xFC, 0x00, 0x00, 0x00, 0x00, 0x67,
+                                          0x0C, 0x30, 0x12, 0xC0, 0x7C, 0x00, 0xFF,
+                                          0x33, 0xC0, 0x00, 0x09, 0x81, 0x3A};
+    /* sub_0801A2: bsr.w sub_0818D0; tst.w d0; beq.s; bsr.w sub_0803C6; tst.w d0; beq.s */
+    static const uint8_t key_tests[16] = {0x61, 0x00, 0x17, 0x2C, 0x4A, 0x40, 0x67, 0x32,
+                                          0x61, 0x00, 0x02, 0x1A, 0x4A, 0x40, 0x67, 0x2A};
+    /* sub_08016C: tst.w ($0975E2).l; bne.s; move.w #1,($0975E2).l; move.w ($09813A).l,d0 */
+    static const uint8_t to_stage[22] = {0x4A, 0x79, 0x00, 0x09, 0x75, 0xE2, 0x66, 0x2C,
+                                         0x33, 0xFC, 0x00, 0x01, 0x00, 0x09, 0x75, 0xE2,
+                                         0x30, 0x39, 0x00, 0x09, 0x81, 0x3A};
+    const uint8_t *a = v2_machine_ram(h->m, 0x080152, sizeof read_char);
+    const uint8_t *b = v2_machine_ram(h->m, VAL1_KEY_TESTS, sizeof key_tests);
+    const uint8_t *c = v2_machine_ram(h->m, 0x08016C, sizeof to_stage);
+
+    return a != NULL && b != NULL && c != NULL && memcmp(a, read_char, sizeof read_char) == 0 &&
+           memcmp(b, key_tests, sizeof key_tests) == 0 && memcmp(c, to_stage, sizeof to_stage) == 0;
+}
+
+static void force_key(v2_hle *h, unsigned code)
+{
+    h->forced_keys[code >> 3] |= (uint8_t)(1u << (code & 7u));
+}
+
+/*
+ * True when memory holds GLANG's start code (sub_040240). The translated
+ * version replaces the setting of the F5 test (move.w #$C,d1; moveq #4,d0) by
+ * a call to its own code, which tests F6 then sets the same registers.
+ */
+static bool glang_start_code(v2_hle *h)
+{
+    /* move.w #0,($04A2D4).l; bsr.w sub_042E2E; jsr (sub_0491F4).l; bsr.w sub_042E44;
+       tst.w ($04E5C6).l; bne.s */
+    static const uint8_t inputs[30] = {0x33, 0xFC, 0x00, 0x00, 0x00, 0x04, 0xA2, 0xD4,
+                                       0x61, 0x00, 0x2B, 0xE4, 0x4E, 0xB9, 0x00, 0x04,
+                                       0x91, 0xF4, 0x61, 0x00, 0x2B, 0xF0, 0x4A, 0x79,
+                                       0x00, 0x04, 0xE5, 0xC6, 0x66, 0x20};
+    /* move.w #$C,d1; moveq #4,d0, or jsr (address).l */
+    static const uint8_t setting[6] = {0x32, 0x3C, 0x00, 0x0C, 0x70, 0x04};
+    /* trap #15; btst #7,d0 */
+    static const uint8_t f5_test[6] = {0x4E, 0x4F, 0x08, 0x00, 0x00, 0x07};
+    const uint8_t *p = v2_machine_ram(h->m, GLANG_KEY_TESTS, 42);
+
+    return p != NULL && memcmp(p, inputs, sizeof inputs) == 0 &&
+           (memcmp(p + 30, setting, sizeof setting) == 0 || (p[30] == 0x4E && p[31] == 0xB9)) &&
+           memcmp(p + 36, f5_test, sizeof f5_test) == 0;
+}
+
+/* GLANG is about to read the inputs that decide on the opening. */
+static void glang_start(v2_hle *h)
+{
+    const v2_hle_start *s = &h->start;
+
+    if (h->glang_seen || (!s->skip_opening && !s->music_mode)) {
+        return;
+    }
+    h->glang_seen = true;
+    if (!glang_start_code(h)) {
+        V2_LOGW(LOG_TAG, "the program at $040000 does not have GLANG's start code: opening "
+                         "options ignored");
+        return;
+    }
+    if (s->music_mode) {
+        force_key(h, KEY_F5);
+        V2_LOGI(LOG_TAG, "GLANG skips the opening for the music mode (F5 held as it starts)");
+    } else {
+        force_key(h, KEY_RETURN);
+        V2_LOGI(LOG_TAG, "GLANG skips the opening (RETURN held as it starts)");
+    }
+}
+
+/* VAL1 has read its command line and is about to test SHIFT and W: applies the start options. */
+static void val1_start(v2_hle *h)
+{
+    const v2_hle_start *s = &h->start;
+
+    if (h->start_seen || (s->stage == 0 && !s->developer_menu)) {
+        return;
+    }
+    h->start_seen = true;
+    if (!val1_start_code(h)) {
+        V2_LOGW(LOG_TAG, "the program at $080000 does not have VAL1's start code: start options "
+                         "ignored");
+        return;
+    }
+    if (s->stage != 0) {
+        const unsigned c = s->stage < 10 ? '0' + s->stage : 'A' + (s->stage - 10);
+
+        hle_write16(h, VAL1_START_CHAR, (uint16_t)c);
+        V2_LOGI(LOG_TAG, "VAL1 starts at stage %u (command-line argument \"%c\")", s->stage, c);
+        return;
+    }
+    force_key(h, KEY_SHIFT);
+    force_key(h, KEY_W);
+    V2_LOGI(LOG_TAG, "VAL1 opens its developer menu (SHIFT and W held as it starts)");
+}
+
 static void on_watch(void *context, v2_m68k_cpu *cpu, uint32_t pc)
 {
     v2_hle *h = context;
@@ -262,7 +398,18 @@ static void on_watch(void *context, v2_m68k_cpu *cpu, uint32_t pc)
         identify_program(h, GLANG_HEADER);
     } else if (pc == OVERLAY_TEXT) {
         identify_program(h, OVERLAY_TEXT - Z_HEADER);
+    } else if (pc == VAL1_KEY_TESTS) {
+        val1_start(h);
+    } else if (pc == GLANG_KEY_TESTS) {
+        glang_start(h);
+    } else if (pc == VAL1_KEYS_READ || pc == GLANG_KEYS_READ) {
+        memset(h->forced_keys, 0, sizeof h->forced_keys);
     }
+}
+
+uint8_t hle_key_group(const v2_hle *h, unsigned n)
+{
+    return (uint8_t)(h->keys[n & 15u] | h->forced_keys[n & 15u]);
 }
 
 unsigned hle_wanted_disk(v2_hle *h, unsigned drive, uint32_t caller_pc)
@@ -514,11 +661,20 @@ static void default_exception(v2_hle *h, unsigned vector)
     if (vector == V2_VEC_TRACE || is_interrupt_vector(vector) ||
         (vector >= V2_VEC_TRAP && vector < V2_VEC_TRAP + 15)) {
         if (!h->vector_logged[vector]) {
+            /*
+             * The MFP interrupts all have a system handler on the machine (the
+             * IOCS timer and keyboard services), which ends them: one left to
+             * the system is normal (the game removes its timer D routine before
+             * loading the ending, whose own driver installs another).
+             */
+            const bool mfp = vector >= 0x40 && vector < 0x50;
+
             h->vector_logged[vector] = 1;
-            V2_LOGW(LOG_TAG,
-                    "exception vector $%02X%s%s%s has no handler: ignored (from $%06X, %s)", vector,
-                    name != NULL ? " (" : "", name != NULL ? name : "", name != NULL ? ")" : "",
-                    hle_read32(h, frame + 2), hle_module_at(h, hle_read32(h, frame + 2)));
+            v2_log_write(mfp ? V2_LOG_INFO : V2_LOG_WARN, LOG_TAG,
+                         "exception vector $%02X%s%s%s has no handler%s (from $%06X, %s)", vector,
+                         name != NULL ? " (" : "", name != NULL ? name : "",
+                         name != NULL ? ")" : "", mfp ? ": served by the system" : ": ignored",
+                         hle_read32(h, frame + 2), hle_module_at(h, hle_read32(h, frame + 2)));
         }
         v2_m68k_return_from_exception(cpu);
         return;
@@ -701,6 +857,14 @@ bool v2_hle_boot(v2_hle *h)
     cpu->watch[0] = GLANG_HEADER;
     cpu->watch[1] = OVERLAY_TEXT;
     cpu->watch_count = 2;
+    if (h->start.stage != 0 || h->start.developer_menu) {
+        cpu->watch[cpu->watch_count++] = VAL1_KEY_TESTS;
+        cpu->watch[cpu->watch_count++] = VAL1_KEYS_READ;
+    }
+    if (h->start.skip_opening || h->start.music_mode) {
+        cpu->watch[cpu->watch_count++] = GLANG_KEY_TESTS;
+        cpu->watch[cpu->watch_count++] = GLANG_KEYS_READ;
+    }
     cpu->watcher = on_watch;
     cpu->watch_context = h;
     cpu->sr = V2_SR_S | V2_SR_IPL;
@@ -724,6 +888,23 @@ bool v2_hle_boot(v2_hle *h)
 void v2_hle_set_fast_disk(v2_hle *h, bool fast)
 {
     h->fdd.instant = fast;
+}
+
+bool v2_hle_stage_startable(unsigned stage)
+{
+    return (stage >= 1 && stage <= 9) || (stage >= 13 && stage <= 16);
+}
+
+void v2_hle_set_start(v2_hle *h, const v2_hle_start *start)
+{
+    h->start = *start;
+    if (h->start.stage != 0 && !v2_hle_stage_startable(h->start.stage)) {
+        V2_LOGW(LOG_TAG, "stage %u cannot be started directly: normal start", h->start.stage);
+        h->start.stage = 0;
+    }
+    if (h->start.stage != 0) {
+        h->start.developer_menu = false;
+    }
 }
 
 void v2_hle_set_key(v2_hle *h, unsigned scancode, bool pressed)
@@ -750,7 +931,9 @@ void v2_hle_begin_frame(v2_hle *h)
     uint8_t *matrix = v2_machine_ram(h->m, HLE_KEY_MATRIX, sizeof h->keys);
 
     if (matrix != NULL) {
-        memcpy(matrix, h->keys, sizeof h->keys);
+        for (unsigned n = 0; n < sizeof h->keys; ++n) {
+            matrix[n] = hle_key_group(h, n);
+        }
     }
 }
 

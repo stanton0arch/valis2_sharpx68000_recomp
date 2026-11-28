@@ -154,6 +154,9 @@ typedef struct module {
         uint32_t start;
         uint32_t size;
     } code_like[MAX_CODE_LIKE];
+    /* Coverage: one byte per image byte, 1 where an instruction was seen
+       starting in an execution trace (NULL when no trace was read). */
+    uint8_t *executed;
 } module;
 
 typedef enum hint_kind { HINT_ENTRY, HINT_NORETURN, HINT_DATA, HINT_NAME } hint_kind;
@@ -258,6 +261,31 @@ bool source_write(const analysis *a, size_t module_index, const char *path, unsi
 
 bool report_write(const analysis *a, const v2_disk_set *set, const char *path);
 bool report_write_events(const analysis *a, const char *path);
+
+/* ---- coverage.c */
+
+typedef struct coverage_input {
+    unsigned files;
+    unsigned lines;       /* executed addresses read */
+    unsigned unknown;     /* addresses of a program the analysis does not know ("?") */
+    unsigned outside;     /* addresses outside their program */
+} coverage_input;
+
+/*
+ * Reads an execution trace written by valis2 ("MODULE<TAB>ADDRESS" lines,
+ * addresses numbered as in the listings) and marks the executed instructions
+ * of the analysed programs. Several traces add up. False when the file cannot
+ * be read.
+ */
+bool coverage_read(analysis *a, const char *path, coverage_input *input);
+
+/*
+ * Writes the coverage report (what ran of what the analysis found, code that
+ * only the traces revealed, routines never entered) and the reference code map
+ * (every instruction known to the analysis or seen running, with its origin).
+ */
+bool coverage_write_report(const analysis *a, const coverage_input *input, const char *path);
+bool coverage_write_map(const analysis *a, const char *path);
 
 /* ---- shared helpers */
 

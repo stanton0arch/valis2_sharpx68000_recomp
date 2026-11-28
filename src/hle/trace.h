@@ -70,11 +70,14 @@ void v2_trace_free(v2_trace *t);
 const v2_trace_known *v2_trace_find(const v2_trace *t, const char *name);
 
 /*
- * Identifies the absolute (.Z) program whose image, header included, is in
- * RAM at header_address. Returns NULL when none matches.
+ * Identifies the absolute (.Z) program whose header and text are in RAM at
+ * header_address. Returns NULL when none matches. The data section may differ
+ * (data patched by the game, or damaged by a faulty load, which the count then
+ * reveals): the number of differing data bytes goes to data_differences (may
+ * be NULL).
  */
 const v2_trace_known *v2_trace_identify(const v2_trace *t, const uint8_t *ram, size_t ram_size,
-                                        uint32_t header_address);
+                                        uint32_t header_address, size_t *data_differences);
 
 /* Program `name` now occupies [start, start + size); listing_base numbers its first byte. */
 void v2_trace_activate(v2_trace *t, const char *name, uint32_t start, uint32_t size,

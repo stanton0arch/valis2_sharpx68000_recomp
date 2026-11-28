@@ -41,6 +41,38 @@ bool v2_hle_boot(v2_hle *h);
  */
 void v2_hle_set_fast_disk(v2_hle *h, bool fast);
 
+/*
+ * How the main program (VAL1) starts, through its own development features:
+ *  - the stage it starts at, which it reads from its command line ("1"-"9",
+ *    then "A"-"L" for stages 10 to 21; acts 1 to 6 begin at stages 1, 4, 7,
+ *    9, 13 and 16, the others are their later parts). Stages 10 to 12 and 17
+ *    to 21 cannot be started that way: the game calls there a program that
+ *    only the previous stage loads, and runs into empty memory;
+ *  - its developer menu, opened when SHIFT and W are held as it starts: stage
+ *    of each act with a matching equipment, gameplay skipping, cutscene
+ *    skipping, invincibility (trigger A changes a line, trigger B moves on).
+ * And through the opening program (GLANG), which reads the keys once as it
+ * starts:
+ *  - trigger B (RETURN) held: the opening is skipped;
+ *  - F5 held: the opening is skipped and VAL1 opens its music mode (MMODE).
+ * The programs' code is checked first; an option is ignored (with a warning)
+ * when it differs.
+ */
+enum { V2_HLE_STAGE_MAX = 21 };
+
+typedef struct v2_hle_start {
+    unsigned stage;      /* 1 to V2_HLE_STAGE_MAX, or 0 for the normal start */
+    bool developer_menu; /* ignored when a stage is given */
+    bool skip_opening;
+    bool music_mode; /* skips the opening as well */
+} v2_hle_start;
+
+/* True for the stages the game can start at (see above). */
+bool v2_hle_stage_startable(unsigned stage);
+
+/* To be set before v2_hle_boot(); a stage that cannot be started is ignored. */
+void v2_hle_set_start(v2_hle *h, const v2_hle_start *start);
+
 /* Keyboard: X68000 scan code (0x01-0x7F) pressed or released. */
 void v2_hle_set_key(v2_hle *h, unsigned scancode, bool pressed);
 /* Joystick port 0 or 1, active-low bits as the PPI reads them. */

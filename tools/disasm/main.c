@@ -40,6 +40,8 @@
 #define HINTS_PATH "tools/disasm/valis2.hints"
 #define SOURCE_DIR "asm"
 
+enum { MAX_COVERAGE = 32 };
+
 typedef struct options {
     const char *rom_dir;
     const char *output;
@@ -53,6 +55,8 @@ typedef struct options {
     uint32_t raw_base;
     uint32_t raw_start;
     uint32_t raw_end;
+    const char *coverage[MAX_COVERAGE]; /* --coverage: execution traces */
+    unsigned coverage_count;
 } options;
 
 typedef enum parse_result { PARSE_OK, PARSE_EXIT, PARSE_ERROR } parse_result;
@@ -78,6 +82,9 @@ static void print_usage(void)
            "  --no-speculate     follow proven control flow only (no code pointer search)\n"
            "  --no-sources       do not write the reassemblable sources\n"
            "  --no-pause         never wait for Enter before closing\n"
+           "  --coverage TRACE   also read an execution trace of valis2 (repeatable) and\n"
+           "                     write coverage.txt (what ran of what the analysis found)\n"
+           "                     and codemap.tsv (the reference code map)\n"
            "  --log FILE         log file (default: " LOG_FILE_NAME " next to the executable)\n"
            "  --log-level LEVEL  trace, debug, info, warn, error or off (default: info)\n"
            "  --raw FILE BASE START END\n"
@@ -155,13 +162,19 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             i += 4;
         } else if (strcmp(arg, "-o") == 0 || strcmp(arg, "--output") == 0 ||
                    strcmp(arg, "--hints") == 0 || strcmp(arg, "--log") == 0 ||
-                   strcmp(arg, "--log-level") == 0) {
+                   strcmp(arg, "--log-level") == 0 || strcmp(arg, "--coverage") == 0) {
             if (value == NULL) {
                 fprintf(stderr, "error: %s needs a value\n", arg);
                 return PARSE_ERROR;
             }
             ++i;
-            if (strcmp(arg, "--log") == 0) {
+            if (strcmp(arg, "--coverage") == 0) {
+                if (opt->coverage_count == MAX_COVERAGE) {
+                    fprintf(stderr, "error: at most %d traces\n", MAX_COVERAGE);
+                    return PARSE_ERROR;
+                }
+                opt->coverage[opt->coverage_count++] = value;
+            } else if (strcmp(arg, "--log") == 0) {
                 opt->log_path = value;
             } else if (strcmp(arg, "--hints") == 0) {
                 opt->hints = value;
@@ -270,6 +283,39 @@ static bool write_outputs(const analysis *a, const v2_disk_set *set, const char 
         ok = false;
     } else {
         V2_LOGI(LOG_TAG, "report: %s", path);
+    }
+    return ok;
+}
+
+/* --coverage: reads the traces, writes coverage.txt and codemap.tsv. */
+static bool write_coverage(analysis *a, const options *opt, const char *output, unsigned *warnings)
+{
+    coverage_input input;
+    char path[V2_PATH_CAPACITY];
+    bool ok = true;
+
+    memset(&input, 0, sizeof input);
+    for (unsigned i = 0; i < opt->coverage_count; ++i) {
+        if (!coverage_read(a, opt->coverage[i], &input)) {
+            V2_LOGW(LOG_TAG, "cannot read the trace %s: %s", opt->coverage[i], strerror(errno));
+            ++*warnings;
+        }
+    }
+    V2_LOGI(LOG_TAG, "traces: %u read, %u executed addresses (%u of unknown programs, %u outside "
+                     "their program)",
+            input.files, input.lines, input.unknown, input.outside);
+    if (!v2_path_join(path, sizeof path, output, "coverage.txt") ||
+        !coverage_write_report(a, &input, path)) {
+        V2_LOGE(LOG_TAG, "cannot write %s: %s", path, strerror(errno));
+        ok = false;
+    } else {
+        V2_LOGI(LOG_TAG, "coverage report: %s", path);
+    }
+    if (!v2_path_join(path, sizeof path, output, "codemap.tsv") || !coverage_write_map(a, path)) {
+        V2_LOGE(LOG_TAG, "cannot write %s: %s", path, strerror(errno));
+        ok = false;
+    } else {
+        V2_LOGI(LOG_TAG, "code map: %s", path);
     }
     return ok;
 }
@@ -402,6 +448,9 @@ static int run(int argc, char **argv, bool *pause)
         code = 1;
     }
     if (opt.sources && !write_sources(a, output, &warnings)) {
+        code = 1;
+    }
+    if (opt.coverage_count != 0 && !write_coverage(a, &opt, output, &warnings)) {
         code = 1;
     }
     {

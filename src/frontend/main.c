@@ -48,8 +48,12 @@ enum {
     FAST_FRAMES_PER_UPDATE = 16,
     MAX_PRESSES = 64,
     MAX_CAPTURES = 64,
-    PRESS_FRAMES = 6 /* how long a scripted key stays down */
+    PRESS_FRAMES = 6,      /* how long a scripted key stays down */
+    CHECKPOINT_PERIOD = 64 /* frames between two state hashes of a recording */
 };
+
+/* Exit code of a run whose replay left the recorded course. */
+enum { EXIT_REPLAY_DIVERGED = 3 };
 
 typedef struct key_press {
     uint64_t frame;
@@ -66,6 +70,9 @@ typedef struct options {
     const char *screenshot_path;
     const char *raw_screenshot_path;
     const char *dump_ram_path;
+    const char *dump_memory_path; /* --dump-memory */
+    uint32_t dump_memory_start;
+    uint32_t dump_memory_length;
     key_press press[MAX_PRESSES];
     unsigned press_count;
     capture capture[MAX_CAPTURES];
@@ -93,6 +100,10 @@ typedef struct options {
     const char *replay_path;
     unsigned layers;
     unsigned ram_mb;
+    unsigned stage;      /* --stage: 0 for the normal start */
+    bool developer_menu; /* --dev-menu */
+    bool skip_opening;   /* --skip-opening */
+    bool music_mode;     /* --music-mode */
 } options;
 
 typedef enum parse_result { PARSE_OK, PARSE_EXIT, PARSE_ERROR } parse_result;
@@ -117,14 +128,28 @@ static void print_usage(void)
         "/patch-CRC\n"
         "  --fast-disk        disk accesses take no time (the game uses its loading times\n"
         "                     as delays, the opening most of all)\n"
+        "  --stage N          the main program starts at stage N, 1 to 9 or 13 to 16 (its\n"
+        "                     own development feature; acts 1 to 6 begin at stages 1, 4,\n"
+        "                     7, 9, 13 and 16)\n"
+        "  --dev-menu         open the developer menu of the main program as it starts\n"
+        "                     (stage, gameplay and cutscene skipping, invincibility:\n"
+        "                     trigger A changes a line, trigger B moves on)\n"
+        "  --skip-opening     skip the opening (as RETURN held when the game starts)\n"
+        "  --music-mode       the game's music mode instead of the game (as F5 held when\n"
+        "                     the game starts)\n"
         "  --no-sound         no audio output\n"
         "  --volume N         audio output volume, 0 to 100 (default 100)\n"
         "  --wav FILE         record the sound to a WAV file (62500 Hz, 16-bit stereo),\n"
         "                     with or without a window\n"
-        "  --record FILE      record the inputs of the session (keys, joysticks)\n"
+        "  --record FILE      record the inputs of the session (keys, joysticks), with a\n"
+        "                     hash of the machine state every %d frames\n"
         "  --replay FILE      replay recorded inputs (same disk images and options);\n"
-        "                     the live inputs take over at the end of the recording\n"
-        "  --ram MB           main memory size, 1 to 12 MiB (default: 2)\n"
+        "                     the live inputs take over at the end of the recording;\n"
+        "                     the state hashes are checked (exit code %d without a window\n"
+        "                     when the replay leaves the recorded course)\n"
+        "  --ram MB           main memory size, 1 to 12 MiB (default: 2)\n",
+        V2_PROJECT_TITLE, V2_VERSION_STRING, CHECKPOINT_PERIOD, EXIT_REPLAY_DIVERGED);
+    printf(
         "  --save-dir DIR     where the sectors the game writes are kept (default: " SAVE_DIR_NAME
         "/ next to the executable)\n"
         "  --trace FILE       execution trace file (default: " TRACE_FILE_NAME
@@ -145,6 +170,8 @@ static void print_usage(void)
         "  --screenshot FILE  save the picture as PNG when quitting\n"
         "  --raw-screenshot FILE  save the raw video memory view as PNG when quitting\n"
         "  --dump-ram FILE    save the main memory when quitting (diagnosis)\n"
+        "  --dump-memory START:LENGTH:FILE  save a memory range (hexadecimal; main\n"
+        "                     memory, text VRAM, sprites and BG) when quitting\n"
         "  --layers LIST      layers to show, any of t (text), g (graphics), s (sprites)\n"
         "                     and b (BG); default tgsb (diagnosis)\n"
         "  --help             show this help\n"
@@ -156,8 +183,9 @@ static void print_usage(void)
         "Close the window (or Alt+F4) to quit.\n"
         "Gamepads: the first two are joysticks 1 and 2 (D-pad or left stick, bottom and\n"
         "left buttons = trigger A, right and top buttons = trigger B); Start is Esc,\n"
-        "Back is F1.\n",
-        V2_PROJECT_TITLE, V2_VERSION_STRING, PRESS_FRAMES);
+        "Back is F1. During a game, SHIFT+H+Y refills the health and SHIFT+M+C ends the\n"
+        "act (developer keys of the game).\n",
+        PRESS_FRAMES);
 }
 
 static bool needs_value(const char *arg)
@@ -166,7 +194,8 @@ static bool needs_value(const char *arg)
         "--log",      "--log-level", "--frames",     "--rom",     "--ram",
         "--trace",    "--save-dir",  "--press",      "--capture", "--screenshot",
         "--font-dir", "--cgrom",     "--raw-screenshot", "--layers",  "--patch",
-        "--capture-every", "--dump-ram", "--record", "--replay", "--wav", "--volume"};
+        "--capture-every", "--dump-ram", "--record", "--replay", "--wav", "--volume", "--stage",
+        "--dump-memory"};
 
     for (size_t i = 0; i < V2_ARRAY_COUNT(with_value); ++i) {
         if (strcmp(arg, with_value[i]) == 0) {
@@ -197,6 +226,12 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             opt->fast_disk = true;
         } else if (strcmp(arg, "--no-sound") == 0) {
             opt->sound = false;
+        } else if (strcmp(arg, "--dev-menu") == 0) {
+            opt->developer_menu = true;
+        } else if (strcmp(arg, "--skip-opening") == 0) {
+            opt->skip_opening = true;
+        } else if (strcmp(arg, "--music-mode") == 0) {
+            opt->music_mode = true;
         } else if (needs_value(arg)) {
             if (value == NULL) {
                 fprintf(stderr, "error: %s needs a value\n", arg);
@@ -217,6 +252,28 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                 opt->raw_screenshot_path = value;
             } else if (strcmp(arg, "--dump-ram") == 0) {
                 opt->dump_ram_path = value;
+            } else if (strcmp(arg, "--dump-memory") == 0) {
+                char *end = NULL;
+                const unsigned long start = strtoul(value, &end, 16);
+                unsigned long length = 0;
+
+                if (end != value && *end == ':') {
+                    const char *p = end + 1;
+
+                    length = strtoul(p, &end, 16);
+                    if (end == p) {
+                        length = 0;
+                    }
+                }
+                if (length == 0 || length > 0x1000000ul || start > 0xFFFFFFul || *end != ':' ||
+                    end[1] == '\0') {
+                    fprintf(stderr, "error: --dump-memory takes START:LENGTH:FILE, e.g. "
+                                    "E60000:4000:tvram.bin\n");
+                    return PARSE_ERROR;
+                }
+                opt->dump_memory_start = (uint32_t)start;
+                opt->dump_memory_length = (uint32_t)length;
+                opt->dump_memory_path = end + 1;
             } else if (strcmp(arg, "--font-dir") == 0) {
                 opt->font_dir = value;
             } else if (strcmp(arg, "--cgrom") == 0) {
@@ -315,6 +372,13 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                         return PARSE_ERROR;
                     }
                     opt->volume = (unsigned)number;
+                } else if (strcmp(arg, "--stage") == 0) {
+                    if (number > V2_HLE_STAGE_MAX || !v2_hle_stage_startable((unsigned)number)) {
+                        fprintf(stderr, "error: --stage takes 1 to 9 or 13 to 16 (the game cannot "
+                                        "start at the other stages)\n");
+                        return PARSE_ERROR;
+                    }
+                    opt->stage = (unsigned)number;
                 } else {
                     opt->max_frames = number;
                 }
@@ -330,6 +394,14 @@ static parse_result parse_options(int argc, char **argv, options *opt)
     }
     if (opt->record_path != NULL && opt->replay_path != NULL) {
         fprintf(stderr, "error: --record and --replay cannot be used together\n");
+        return PARSE_ERROR;
+    }
+    if (opt->stage != 0 && opt->developer_menu) {
+        fprintf(stderr, "error: --stage and --dev-menu cannot be used together\n");
+        return PARSE_ERROR;
+    }
+    if (opt->music_mode && (opt->stage != 0 || opt->developer_menu)) {
+        fprintf(stderr, "error: --music-mode leaves the game aside: no --stage or --dev-menu\n");
         return PARSE_ERROR;
     }
     return PARSE_OK;
@@ -456,6 +528,9 @@ typedef struct session {
     v2_input_log replay; /* --replay */
     bool recording;
     bool replaying;
+    uint64_t checks_passed; /* replay checkpoints met */
+    uint64_t checks_failed;
+    uint64_t divergence_frame; /* first checkpoint that differed */
 } session;
 
 static void save_picture(session *s, const char *path)
@@ -538,7 +613,26 @@ static void give_port(session *s, unsigned port, uint8_t value)
     }
 }
 
-/* Applies the replayed inputs due before the next frame. */
+/* Compares the machine state with a checkpoint of the recording. */
+static void check_replay(session *s, uint32_t recorded)
+{
+    const uint32_t hash = v2_machine_state_hash(&s->machine);
+
+    if (hash == recorded) {
+        ++s->checks_passed;
+        return;
+    }
+    if (s->checks_failed++ == 0) {
+        s->divergence_frame = s->machine.raster.frame;
+        V2_LOGW("input",
+                "the replay leaves the recorded course at frame %llu (state hash %08X, recorded "
+                "%08X): it diverged during the last %d frames",
+                (unsigned long long)s->machine.raster.frame, (unsigned)hash, (unsigned)recorded,
+                CHECKPOINT_PERIOD);
+    }
+}
+
+/* Applies the replayed inputs due before the next frame, and checks the checkpoints met. */
 static void replay_inputs(session *s)
 {
     const v2_input_event *e;
@@ -549,7 +643,10 @@ static void replay_inputs(session *s)
             give_key(s, e->code, e->value != 0);
             break;
         case V2_INPUT_JOY:
-            give_port(s, e->code, e->value);
+            give_port(s, e->code, (uint8_t)e->value);
+            break;
+        case V2_INPUT_CHECK:
+            check_replay(s, e->value);
             break;
         default:
             s->replaying = false; /* the live inputs take over */
@@ -557,6 +654,16 @@ static void replay_inputs(session *s)
                     (unsigned long long)s->machine.raster.frame);
             break;
         }
+    }
+}
+
+/* Recording: the state hash once every CHECKPOINT_PERIOD frames, before this frame's inputs. */
+static void record_checkpoint(session *s)
+{
+    const uint64_t frame = s->machine.raster.frame;
+
+    if (s->recording && frame % CHECKPOINT_PERIOD == 0) {
+        v2_input_log_add(&s->record, frame, V2_INPUT_CHECK, 0, v2_machine_state_hash(&s->machine));
     }
 }
 
@@ -568,6 +675,7 @@ static void replay_inputs(session *s)
  */
 static void sync_inputs(session *s)
 {
+    record_checkpoint(s);
     update_presses(s);
     if (s->replaying) {
         replay_inputs(s);
@@ -606,62 +714,123 @@ static uint64_t recording_end(const v2_input_log *log)
 }
 
 /* Settings that change the course of the game, kept with a recording and checked on replay. */
-static void course_options(const session *s, char patch[16], char fast_disk[4], char ram[8])
+enum { COURSE_OPTIONS = 7 };
+
+typedef struct course_option {
+    const char *name;
+    const char *absent; /* value of a recording made before the option existed */
+    char value[16];
+} course_option;
+
+static void course_options(const session *s, course_option out[COURSE_OPTIONS])
 {
-    SDL_snprintf(patch, 16, s->patch_crc != 0 ? "%08X" : "none", (unsigned)s->patch_crc);
-    SDL_snprintf(fast_disk, 4, "%d", s->opt->fast_disk ? 1 : 0);
-    SDL_snprintf(ram, 8, "%u", s->opt->ram_mb);
+    const options *opt = s->opt;
+
+    out[0] = (course_option){"patch", NULL, ""};
+    SDL_snprintf(out[0].value, sizeof out[0].value, s->patch_crc != 0 ? "%08X" : "none",
+                 (unsigned)s->patch_crc);
+    out[1] = (course_option){"fast-disk", NULL, ""};
+    SDL_snprintf(out[1].value, sizeof out[1].value, "%d", opt->fast_disk ? 1 : 0);
+    out[2] = (course_option){"ram", NULL, ""};
+    SDL_snprintf(out[2].value, sizeof out[2].value, "%u", opt->ram_mb);
+    out[3] = (course_option){"stage", "0", ""};
+    SDL_snprintf(out[3].value, sizeof out[3].value, "%u", opt->stage);
+    out[4] = (course_option){"dev-menu", "0", ""};
+    SDL_snprintf(out[4].value, sizeof out[4].value, "%d", opt->developer_menu ? 1 : 0);
+    out[5] = (course_option){"skip-opening", "0", ""};
+    SDL_snprintf(out[5].value, sizeof out[5].value, "%d", opt->skip_opening ? 1 : 0);
+    out[6] = (course_option){"music-mode", "0", ""};
+    SDL_snprintf(out[6].value, sizeof out[6].value, "%d", opt->music_mode ? 1 : 0);
 }
 
 static bool start_inputs(session *s, char *message, size_t capacity)
 {
-    char patch[16];
-    char fast_disk[4];
-    char ram[8];
+    course_option course[COURSE_OPTIONS];
 
     s->pad_port[0] = s->pad_port[1] = V2_JOY_IDLE;
     s->applied_port[0] = s->applied_port[1] = V2_JOY_IDLE;
     v2_input_log_init(&s->record);
     v2_input_log_init(&s->replay);
-    course_options(s, patch, fast_disk, ram);
+    course_options(s, course);
     if (s->opt->replay_path != NULL) {
         char why[160];
-        const char *names[3] = {"patch", "fast-disk", "ram"};
-        const char *values[3] = {patch, fast_disk, ram};
 
         if (!v2_input_log_load(&s->replay, s->opt->replay_path, why, sizeof why)) {
             SDL_snprintf(message, capacity, "The recording %s cannot be read: %s.",
                          s->opt->replay_path, why);
             return false;
         }
-        for (unsigned i = 0; i < 3; ++i) {
-            const char *recorded = v2_input_log_get_option(&s->replay, names[i]);
+        for (unsigned i = 0; i < COURSE_OPTIONS; ++i) {
+            const char *recorded = v2_input_log_get_option(&s->replay, course[i].name);
 
-            if (recorded != NULL && strcmp(recorded, values[i]) != 0) {
+            if (recorded == NULL) {
+                recorded = course[i].absent;
+            }
+            if (recorded != NULL && strcmp(recorded, course[i].value) != 0) {
                 V2_LOGW("input", "the recording was made with %s %s, this session has %s: the "
                                  "replay will not follow the same course",
-                        names[i], recorded, values[i]);
+                        course[i].name, recorded, course[i].value);
             }
         }
         s->replaying = true;
-        V2_LOGI("input", "replaying %s: %zu events", s->opt->replay_path, s->replay.count);
+        V2_LOGI("input", "replaying %s: %zu events, %zu checkpoints", s->opt->replay_path,
+                s->replay.count, v2_input_log_checkpoints(&s->replay));
     }
     if (s->opt->record_path != NULL) {
-        v2_input_log_option(&s->record, "patch", patch);
-        v2_input_log_option(&s->record, "fast-disk", fast_disk);
-        v2_input_log_option(&s->record, "ram", ram);
+        for (unsigned i = 0; i < COURSE_OPTIONS; ++i) {
+            v2_input_log_option(&s->record, course[i].name, course[i].value);
+        }
         s->recording = true;
         V2_LOGI("input", "recording the inputs to %s", s->opt->record_path);
     }
     return true;
 }
 
+/* At the end of a session: the checkpoints of the last frame, then the outcome of the replay. */
+static void finish_replay(session *s)
+{
+    if (s->opt->replay_path == NULL || !s->machine_ready) {
+        return;
+    }
+    if (s->replaying) {
+        const v2_input_event *e;
+
+        while ((e = v2_input_log_next(&s->replay, s->machine.raster.frame)) != NULL) {
+            if (e->kind == V2_INPUT_CHECK) {
+                check_replay(s, e->value);
+            }
+        }
+    }
+    if (s->checks_failed != 0) {
+        V2_LOGW("input",
+                "replay: %llu of %llu checkpoints differ from the recording, from frame %llu on",
+                (unsigned long long)s->checks_failed,
+                (unsigned long long)(s->checks_failed + s->checks_passed),
+                (unsigned long long)s->divergence_frame);
+    } else if (s->checks_passed != 0) {
+        V2_LOGI("input", "replay: the %llu checkpoints met agree with the recording",
+                (unsigned long long)s->checks_passed);
+    } else {
+        V2_LOGI("input", "replay: the recording has no checkpoint to compare with");
+    }
+}
+
 static void end_inputs(session *s)
 {
+    finish_replay(s);
     if (s->recording && s->machine_ready) {
         char header[96];
+        const uint64_t frame = s->machine.raster.frame;
+        bool checked = false;
 
-        v2_input_log_add(&s->record, s->machine.raster.frame, V2_INPUT_END, 0, 0);
+        for (size_t i = s->record.count; i-- > 0 && s->record.events[i].frame == frame;) {
+            checked = checked || s->record.events[i].kind == V2_INPUT_CHECK;
+        }
+        if (!checked) {
+            v2_input_log_add(&s->record, frame, V2_INPUT_CHECK, 0,
+                             v2_machine_state_hash(&s->machine));
+        }
+        v2_input_log_add(&s->record, frame, V2_INPUT_END, 0, 0);
         SDL_snprintf(header, sizeof header, "%s %s input recording", V2_PROJECT_TITLE,
                      V2_VERSION_STRING);
         if (v2_input_log_save(&s->record, s->opt->record_path, header)) {
@@ -907,6 +1076,12 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
     v2_hle_set_fast_disk(s->hle, opt->fast_disk);
     V2_LOGI(LOG_TAG, "floppy access times: %s",
             opt->fast_disk ? "none (--fast-disk)" : "1 ms per command and 37 ms per sector");
+    if (opt->stage != 0 || opt->developer_menu || opt->skip_opening || opt->music_mode) {
+        const v2_hle_start start = {opt->stage, opt->developer_menu, opt->skip_opening,
+                                    opt->music_mode};
+
+        v2_hle_set_start(s->hle, &start);
+    }
     if (!v2_hle_boot(s->hle)) {
         SDL_snprintf(message, capacity, "The game could not be started: %s. See the log file.",
                      v2_hle_stop_reason(s->hle));
@@ -971,6 +1146,34 @@ static void close_wav(session *s)
     }
 }
 
+/* --dump-memory: a memory range read without side effects (unreadable bytes as $FF). */
+static void dump_memory(session *s)
+{
+    const options *opt = s->opt;
+    uint8_t *data = malloc(opt->dump_memory_length);
+    unsigned unreadable = 0;
+
+    if (data == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < opt->dump_memory_length; ++i) {
+        if (!v2_machine_peek(&s->machine, opt->dump_memory_start + i, &data[i])) {
+            data[i] = 0xFF;
+            ++unreadable;
+        }
+    }
+    if (v2_fs_write_file(opt->dump_memory_path, data, opt->dump_memory_length)) {
+        V2_LOGI(LOG_TAG, "memory $%06X-$%06X at frame %llu written to %s%s",
+                (unsigned)opt->dump_memory_start,
+                (unsigned)(opt->dump_memory_start + opt->dump_memory_length - 1),
+                (unsigned long long)s->machine.raster.frame, opt->dump_memory_path,
+                unreadable != 0 ? " (some addresses cannot be read: $FF)" : "");
+    } else {
+        V2_LOGW(LOG_TAG, "cannot write %s", opt->dump_memory_path);
+    }
+    free(data);
+}
+
 static void end_session(session *s, double seconds)
 {
     end_inputs(s);
@@ -992,6 +1195,9 @@ static void end_session(session *s, double seconds)
             } else {
                 V2_LOGW(LOG_TAG, "cannot write %s", s->opt->dump_ram_path);
             }
+        }
+        if (s->opt->dump_memory_path != NULL) {
+            dump_memory(s);
         }
         V2_LOGI(LOG_TAG, "state at the end of the session:");
         v2_hle_log_state(s->hle);
@@ -1339,6 +1545,9 @@ int main(int argc, char *argv[])
     }
 
     end_session(s, seconds);
+    if (exit_code == 0 && s->checks_failed != 0) {
+        exit_code = EXIT_REPLAY_DIVERGED;
+    }
     free(s);
     V2_LOGI(LOG_TAG, "shutdown complete");
     v2_log_close();

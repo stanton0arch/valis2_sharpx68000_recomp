@@ -283,6 +283,35 @@ static void test_floppy_saves(void)
     v2_fs_remove_dir(dir);
 }
 
+/* The state hash follows memory, registers and time; peek reads without side effects. */
+static void test_state_hash(v2_machine *m)
+{
+    const uint32_t first = v2_machine_state_hash(m);
+    uint8_t value = 0;
+
+    CHECK(v2_machine_state_hash(m) == first);
+    m->ram[0x12345] ^= 0x01;
+    CHECK(v2_machine_state_hash(m) != first);
+    m->ram[0x12345] ^= 0x01;
+    CHECK(v2_machine_state_hash(m) == first);
+    m->cpu.d[3] += 1;
+    CHECK(v2_machine_state_hash(m) != first);
+    m->cpu.d[3] -= 1;
+    m->cpu.cycles += 4;
+    CHECK(v2_machine_state_hash(m) != first);
+    m->cpu.cycles -= 4;
+    CHECK(v2_machine_state_hash(m) == first);
+
+    m->ram[0x400] = 0xA5;
+    CHECK(v2_machine_peek(m, 0x400, &value) && value == 0xA5);
+    m->tvram[0x60001] = 0x3C; /* plane 3 */
+    CHECK(v2_machine_peek(m, 0xE60001, &value) && value == 0x3C);
+    m->sprite[0x8000] = 0x77;
+    CHECK(v2_machine_peek(m, 0xEB8000, &value) && value == 0x77);
+    CHECK(!v2_machine_peek(m, 0xE88001, &value)); /* I/O: never read for diagnosis */
+    CHECK(!v2_machine_peek(m, 0x900000, &value)); /* past the end of the 1 MiB of RAM */
+}
+
 void test_machine(void)
 {
     const v2_log_level level = v2_log_get_level();
@@ -295,6 +324,7 @@ void test_machine(void)
     if (m != NULL && m->ram != NULL) {
         test_memory_map(m);
         test_timing(m);
+        test_state_hash(m);
         v2_machine_destroy(m);
     }
     free(m);

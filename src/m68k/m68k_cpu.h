@@ -68,7 +68,7 @@ enum {
 };
 
 /* Returned by the interrupt acknowledge callback to request the autovector. */
-enum { V2_M68K_AUTOVECTOR = -1, V2_M68K_WATCH_MAX = 4, V2_M68K_HISTORY = 64 };
+enum { V2_M68K_AUTOVECTOR = -1, V2_M68K_WATCH_MAX = 8, V2_M68K_HISTORY = 64 };
 
 typedef struct v2_m68k_bus {
     void *context;

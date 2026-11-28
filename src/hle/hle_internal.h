@@ -116,6 +116,12 @@ struct v2_hle {
     unsigned apage;
     int crt_mode;
     uint8_t keys[16];
+    uint8_t forced_keys[16]; /* held on behalf of the player (start options) */
+
+    /* Start options of the main program and of the opening. */
+    v2_hle_start start;
+    bool start_seen;
+    bool glang_seen;
 
     /* Call waiting for the drives. */
     hle_wait wait;
@@ -182,6 +188,9 @@ void hle_fatal(v2_hle *h, const char *format, ...) V2_PRINTF_LIKE(2, 3);
 void hle_log_cpu(v2_hle *h, int level);
 /* Name of the program that holds an address ("VAL1", "?"), for messages. */
 const char *hle_module_at(const v2_hle *h, uint32_t address);
+
+/* State of key group n (scan codes 8n to 8n+7) as the programs see it. */
+uint8_t hle_key_group(const v2_hle *h, unsigned n);
 
 /* A program now occupies [text, text + size): traces and identifies it. */
 void hle_program_loaded(v2_hle *h, const char *name, uint32_t text, uint32_t size,

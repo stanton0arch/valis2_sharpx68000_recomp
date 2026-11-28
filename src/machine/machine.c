@@ -1530,6 +1530,57 @@ uint8_t *v2_machine_ram(v2_machine *m, uint32_t address, uint32_t size)
     return m->ram + address;
 }
 
+bool v2_machine_peek(const v2_machine *m, uint32_t address, uint8_t *value)
+{
+    address &= V2_M68K_ADDRESS_MASK;
+    if (address < m->ram_size) {
+        *value = m->ram[address];
+        return true;
+    }
+    if (address >= 0xE00000u && address < 0xE80000u) {
+        *value = m->tvram[address - 0xE00000u];
+        return true;
+    }
+    if (address >= 0xEB0000u && address < 0xEC0000u) {
+        *value = m->sprite[address - 0xEB0000u];
+        return true;
+    }
+    return false;
+}
+
+/* One step of the state hash: mixes a 64-bit word into h (multiply and rotate). */
+static uint64_t hash_mix(uint64_t h, uint64_t word)
+{
+    word *= 0x87C37B91114253D5u;
+    word = (word << 31) | (word >> 33);
+    h ^= word * 0x4CF5AD432745937Fu;
+    return ((h << 27) | (h >> 37)) * 5u + 0x52DCE729u;
+}
+
+uint32_t v2_machine_state_hash(const v2_machine *m)
+{
+    const v2_m68k_cpu *cpu = &m->cpu;
+    uint64_t h = m->ram_size;
+
+    /* Main memory eight bytes at a time (its size is a multiple of 1 MiB). */
+    for (uint32_t offset = 0; offset + 8 <= m->ram_size; offset += 8) {
+        uint64_t word;
+
+        memcpy(&word, m->ram + offset, sizeof word);
+        h = hash_mix(h, word);
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        h = hash_mix(h, (uint64_t)cpu->d[i] << 32 | cpu->a[i]);
+    }
+    h = hash_mix(h, (uint64_t)cpu->pc << 32 | cpu->sr);
+    h = hash_mix(h, (uint64_t)cpu->usp << 32 | cpu->ssp);
+    h = hash_mix(h, cpu->cycles);
+    h ^= h >> 33;
+    h *= 0xFF51AFD7ED558CCDu;
+    h ^= h >> 33;
+    return (uint32_t)(h ^ (h >> 32));
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Life cycle and execution
  */

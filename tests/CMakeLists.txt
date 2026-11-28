@@ -5,6 +5,7 @@ add_executable(valis2_tests
     test_disk.c
     test_font.c
     test_formats.c
+    test_hle.c
     test_input.c
     test_m68k.c
     test_machine.c

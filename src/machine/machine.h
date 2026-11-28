@@ -211,6 +211,12 @@ double v2_machine_frame_rate(const v2_machine *m);
 /* Direct RAM access for the system services: NULL when [address, address + size) is not RAM. */
 uint8_t *v2_machine_ram(v2_machine *m, uint32_t address, uint32_t size);
 
+/*
+ * Reads a byte without any side effect, for diagnosis: main memory, text VRAM
+ * (planes as stored), the sprite and BG area. False for any other address.
+ */
+bool v2_machine_peek(const v2_machine *m, uint32_t address, uint8_t *value);
+
 /* Bus accesses as the CPU makes them (I/O side effects included), for the system services. */
 uint8_t v2_bus_read8(v2_machine *m, uint32_t address);
 uint16_t v2_bus_read16(v2_machine *m, uint32_t address);
@@ -221,5 +227,13 @@ void v2_bus_write32(v2_machine *m, uint32_t address, uint32_t value);
 
 /* Logs every I/O register the program accessed, with counts, then the unmapped accesses. */
 void v2_machine_log_io_summary(const v2_machine *m);
+
+/*
+ * Hash of the state that tells two runs apart: main memory, CPU registers and
+ * cycle count (a fast 64-bit multiply-and-rotate hash folded to 32 bits, not a
+ * checksum of any standard). Two runs with the same hash at the same frame
+ * have, in practice, followed the same course.
+ */
+uint32_t v2_machine_state_hash(const v2_machine *m);
 
 #endif

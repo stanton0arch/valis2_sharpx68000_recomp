@@ -85,8 +85,18 @@ const char *v2_input_log_get_option(const v2_input_log *log, const char *name)
     return NULL;
 }
 
+size_t v2_input_log_checkpoints(const v2_input_log *log)
+{
+    size_t count = 0;
+
+    for (size_t i = 0; i < log->count; ++i) {
+        count += log->events[i].kind == V2_INPUT_CHECK;
+    }
+    return count;
+}
+
 bool v2_input_log_add(v2_input_log *log, uint64_t frame, v2_input_kind kind, unsigned code,
-                      unsigned value)
+                      uint32_t value)
 {
     v2_input_event *e;
 
@@ -104,7 +114,7 @@ bool v2_input_log_add(v2_input_log *log, uint64_t frame, v2_input_kind kind, uns
     e->frame = frame;
     e->kind = (uint8_t)kind;
     e->code = (uint8_t)code;
-    e->value = (uint8_t)value;
+    e->value = value;
     return true;
 }
 
@@ -125,10 +135,15 @@ bool v2_input_log_save(const v2_input_log *log, const char *path, const char *he
 
         switch (e->kind) {
         case V2_INPUT_KEY:
-            fprintf(f, "%llu key %02X %u\n", (unsigned long long)e->frame, e->code, e->value);
+            fprintf(f, "%llu key %02X %u\n", (unsigned long long)e->frame, e->code,
+                    (unsigned)e->value);
             break;
         case V2_INPUT_JOY:
-            fprintf(f, "%llu joy %u %02X\n", (unsigned long long)e->frame, e->code + 1u, e->value);
+            fprintf(f, "%llu joy %u %02X\n", (unsigned long long)e->frame, e->code + 1u,
+                    (unsigned)e->value);
+            break;
+        case V2_INPUT_CHECK:
+            fprintf(f, "%llu check %08X\n", (unsigned long long)e->frame, (unsigned)e->value);
             break;
         default:
             fprintf(f, "%llu end\n", (unsigned long long)e->frame);
@@ -208,6 +223,14 @@ static bool parse_line(v2_input_log *log, char *line, uint64_t *last_frame, char
             return false;
         }
         return v2_input_log_add(log, frame, V2_INPUT_JOY, (unsigned)a - 1u, (unsigned)b);
+    }
+    if (strncmp(p, "check ", 6) == 0) {
+        a = strtoul(p + 6, &end, 16);
+        if (end == p + 6 || end - (p + 6) > 8) {
+            snprintf(why, capacity, "invalid state hash");
+            return false;
+        }
+        return v2_input_log_add(log, frame, V2_INPUT_CHECK, 0, (uint32_t)a);
     }
     snprintf(why, capacity, "unknown event");
     return false;

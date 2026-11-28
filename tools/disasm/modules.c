@@ -139,6 +139,7 @@ void modules_free(analysis *a)
         free(a->modules[i].attr);
         free(a->modules[i].xrefs);
         free(a->modules[i].names);
+        free(a->modules[i].executed);
     }
     free(a->events);
     a->events = NULL;
