@@ -24,6 +24,8 @@ int main(void)
     test_x68k();
     test_cpu();
     test_machine();
+    test_video();
+    test_font();
     printf("%d checks, %d failures\n", g_test_checks, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

@@ -28,5 +28,7 @@ void test_m68k(void);
 void test_x68k(void);
 void test_cpu(void);
 void test_machine(void);
+void test_video(void);
+void test_font(void);
 
 #endif

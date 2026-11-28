@@ -4,65 +4,48 @@
 #include "frontend/preview.h"
 
 #include "base/bytes.h"
-
-/* GRBi word (5 bits per channel and a shared intensity bit) to 0x00RRGGBB. */
-static uint32_t grbi_to_rgb(uint16_t c)
-{
-    const unsigned g = ((c >> 10) & 0x3Eu) | (c & 1u);
-    const unsigned r = ((c >> 5) & 0x3Eu) | (c & 1u);
-    const unsigned b = (c & 0x3Fu);
-    const unsigned r8 = r << 2 | r >> 4;
-    const unsigned g8 = g << 2 | g >> 4;
-    const unsigned b8 = b << 2 | b >> 4;
-
-    return (uint32_t)(r8 << 16 | g8 << 8 | b8);
-}
+#include "video/video.h"
 
 void v2_preview_draw(const v2_machine *m, uint32_t *pixels, int width, int height)
 {
+    /* Distinct colours for the 16 text colour indexes; 0 stays black. */
+    static const uint32_t text_colours[16] = {
+        0x000000, 0x4080FF, 0xFF4040, 0xFF40FF, 0x40FF40, 0x40FFFF, 0xFFFF40, 0xFFFFFF,
+        0x808080, 0x2040A0, 0xA02020, 0xA020A0, 0x20A020, 0x20A0A0, 0xA0A020, 0xC0C0C0};
     const unsigned mode = (m->crtc[20] >> 8) & 3u;
-    const bool graphics_on = (m->vc[2] & 0x1Fu) != 0;
-    const bool text_on = (m->vc[2] & 0x20u) != 0;
     uint32_t graphic_palette[256];
-    uint32_t text_palette[16];
 
     for (unsigned i = 0; i < 256; ++i) {
-        graphic_palette[i] = grbi_to_rgb(v2_read_be16(m->palette + 2 * i));
-    }
-    for (unsigned i = 0; i < 16; ++i) {
-        text_palette[i] = grbi_to_rgb(v2_read_be16(m->palette + 0x200 + 2 * i));
+        graphic_palette[i] = v2_video_grbi_to_rgb(v2_read_be16(m->palette + 2 * i));
     }
     for (int y = 0; y < V2_PREVIEW_HEIGHT && y < height; ++y) {
         uint32_t *row = pixels + (size_t)y * (size_t)width;
         const uint8_t *text = m->tvram + (size_t)y * 128u;
 
-        for (int x = 0; x < V2_PREVIEW_WIDTH && x < width; ++x) {
-            const uint16_t word = m->gvram[(size_t)y * 512u + (size_t)x];
+        for (int x = 0; x < 512 && x < width; ++x) {
+            const uint16_t word = y < 512 ? m->gvram[(size_t)y * 512u + (size_t)x] : 0;
+
+            if (y >= 512) {
+                row[x] = 0x202020;
+            } else if (mode == 3) {
+                row[x] = v2_video_grbi_to_rgb(word);
+            } else if (mode == 0) {
+                row[x] = graphic_palette[word & 0xFu];
+            } else {
+                row[x] = graphic_palette[word & 0xFFu];
+            }
+        }
+        for (int x = 0; x < 1024 && x + 512 < width; ++x) {
             const unsigned bit = 7u - ((unsigned)x & 7u);
             const size_t byte = (size_t)x >> 3;
             unsigned index = 0;
-            uint32_t colour = 0;
 
-            if (graphics_on) {
-                if (mode == 3) {
-                    colour = word != 0 ? grbi_to_rgb(word) : 0;
-                } else if (mode == 0) {
-                    colour = graphic_palette[word & 0xFu];
-                } else {
-                    colour = graphic_palette[word & 0xFFu];
+            for (unsigned plane = 0; plane < 4; ++plane) {
+                if ((text[plane * 0x20000u + byte] >> bit) & 1u) {
+                    index |= 1u << plane;
                 }
             }
-            if (text_on) {
-                for (unsigned plane = 0; plane < 4; ++plane) {
-                    if ((text[plane * 0x20000u + byte] >> bit) & 1u) {
-                        index |= 1u << plane;
-                    }
-                }
-                if (index != 0) {
-                    colour = text_palette[index];
-                }
-            }
-            row[x] = colour;
+            row[512 + x] = text_colours[index];
         }
     }
 }

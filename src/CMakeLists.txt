@@ -48,6 +48,17 @@ add_library(v2_machine STATIC
     machine/mfp.c)
 target_link_libraries(v2_machine PUBLIC v2_m68k v2_x68k v2_base PRIVATE v2_options)
 
+# Character ROM image: BDF font reader, ROM layout, Shift-JIS codes.
+add_library(v2_font STATIC
+    font/bdf.c
+    font/cgrom.c)
+target_link_libraries(v2_font PUBLIC v2_base PRIVATE v2_options)
+
+# Video output: text, graphic, sprite and BG layers drawn line by line.
+add_library(v2_video STATIC
+    video/video.c)
+target_link_libraries(v2_video PUBLIC v2_machine v2_base PRIVATE v2_options)
+
 # System software reimplemented in C: IOCS, Human68k DOS, floppy drives, boot, trace.
 add_library(v2_hle STATIC
     hle/dos.c
@@ -55,7 +66,7 @@ add_library(v2_hle STATIC
     hle/hle.c
     hle/iocs.c
     hle/trace.c)
-target_link_libraries(v2_hle PUBLIC v2_machine v2_game v2_disk v2_formats v2_x68k v2_base
+target_link_libraries(v2_hle PUBLIC v2_machine v2_game v2_disk v2_formats v2_font v2_x68k v2_base
     PRIVATE v2_options)
 
 # Main executable.
@@ -64,7 +75,8 @@ add_executable(valis2
     frontend/display.c
     frontend/keymap.c
     frontend/preview.c)
-target_link_libraries(valis2 PRIVATE v2_hle v2_machine v2_base v2_options SDL3::SDL3)
+target_link_libraries(valis2 PRIVATE v2_hle v2_video v2_font v2_machine v2_base v2_options
+    SDL3::SDL3)
 if(WIN32 AND NOT V2_CONSOLE)
     set_target_properties(valis2 PROPERTIES WIN32_EXECUTABLE ON)
 endif()

@@ -13,15 +13,22 @@ The project is at an early stage. Four programs exist so far:
 - `valis2_reasm` assembles those sources with vasm and checks that every
   rebuilt program is identical to the original;
 - `valis2` boots the game from the disk images on a 68000 interpreter, with
-  the X68000 system software (IOCS and Human68k DOS calls) reimplemented in C.
-  It shows a raw view of the video memories (the video hardware is not
-  emulated yet), logs every service or register the game uses that is not
-  handled, and records which instructions ran.
+  the X68000 system software (IOCS and Human68k DOS calls) reimplemented in C,
+  and draws the picture line by line as the X68000 video circuits do (text,
+  graphic, sprite and BG layers). It logs every service or register the game
+  uses that is not handled, and records which instructions ran.
 
 ## Game data
 
 No game data is included or distributed. The programs read the original five
 floppy disk images (DIM or XDF), which must be supplied separately.
+
+The game also reads its texts from the X68000 character ROM, which is not part
+of the game either. `valis2` builds an equivalent image from free 16-dot
+bitmap fonts in BDF format (for instance the public domain Shinonome fonts,
+see [third_party/README.md](third_party/README.md)), or uses a dump of a real
+character ROM (`CGROM.DAT`, 768 KiB) when one is supplied. Without either, the
+game runs but its texts stay invisible.
 
 ## Building on Windows
 
@@ -122,9 +129,11 @@ code is 0 when every program is identical.
 ## Running
 
 ```
-valis2 [--rom DIR] [--ram MB] [--save-dir DIR] [--trace FILE] [--no-trace]
-       [--log FILE] [--log-level LEVEL] [--fullscreen] [--no-vsync]
-       [--frames N] [--no-window] [--press FRAME:CODE] [--screenshot FILE]
+valis2 [--rom DIR] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
+       [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
+       [--fullscreen] [--no-vsync] [--frames N] [--no-window]
+       [--press FRAME:CODE] [--capture FRAME:FILE] [--screenshot FILE]
+       [--raw-screenshot FILE] [--layers LIST]
 ```
 
 The disk images are found like the other tools find them (or given with
@@ -133,13 +142,29 @@ The disk images are found like the other tools find them (or given with
 later program is loaded by the DOS `_EXEC` call from the virtual floppy
 drives. The game runs with two drives; disk changes are made automatically.
 
+The character ROM image comes from `--cgrom FILE`, else from `CGROM.DAT` in
+the disk image directory or next to the executable, else from the BDF fonts of
+`--font-dir DIR`, of a `fonts` or `bdf` directory next to the executable, or of
+`third_party/bdf` found above it. The log names the source used.
+
 What is emulated at this stage: the 68000 (every instruction, exceptions,
 interrupts, approximate cycle counts), main memory (2 MiB by default), the
 graphic and text VRAM access modes, the MFP (interrupt controller and timers),
 the raster timing that drives V-DISP (about 55.5 frames per second), the OPM
-timers and the DMA transfer time of the ADPCM channel. Other registers keep the
-values written to them. The window shows graphic page 0 and the text planes as
-they are in memory, without scrolling, sprites or priorities.
+timers, the DMA transfer time of the ADPCM channel, and the video output:
+
+- the visible area and resolution set by the CRTC (in 31 kHz modes of 256
+  lines every line is shown twice; the picture keeps the logical resolution,
+  512x256 or 256x256 for this game, and is shown at 4:3);
+- the text layer (TVRAM, 4 planes, scrolling), the graphic layer (16, 256 or
+  65536 colours, page order and enables, scrolling per page), 128 sprites of
+  16x16 dots (32 per line at most) and two BG planes of 8x8 or 16x16 tiles;
+- the layer priorities and enables of the video controller, colour 0 being
+  transparent in every layer;
+- every raster line drawn at the end of that line, so that changes made during
+  the frame show where they are made.
+
+Other registers keep the values written to them.
 
 Outputs, next to the executable unless given on the command line:
 
@@ -148,13 +173,17 @@ Outputs, next to the executable unless given on the command line:
 | `valis2.log` | the session: programs loaded, DOS calls, first use of each IOCS call, anything not handled, statistics, every I/O register accessed |
 | `valis2_trace.tsv` | executed instructions, one per line (`MODULE<TAB>ADDRESS`), numbered as in the `valis2_disasm` listings; accumulated over sessions |
 | `save/diskN.sectors` | sectors the game wrote to disk N (its saves); the image files are never modified |
-| `valis2_screenshot_NNN.png` | screenshots taken with F12 |
+| `valis2_screenshot_NNN.png` | pictures saved with F12, at the logical resolution |
+| `valis2_vram_NNN.png` | raw views of the video memories saved with Shift+F12 (graphic page 0, and the whole text VRAM in a fixed palette); the log then lists the video registers and the displayed sprites |
 
 The keyboard is the X68000 keyboard (by key position). Tab (held) runs as fast
 as possible, F12 saves a screenshot, F11 or Alt+Enter toggles fullscreen, Esc
-quits. `--no-window --frames N` runs N frames without a window, and
+quits. The title bar shows the running program, the frame number, the frame
+rate and the speed. `--no-window --frames N` runs N frames without a window,
 `--press FRAME:CODE` presses a key (X68000 scan code, hexadecimal) at a given
-frame, for automated runs.
+frame and `--capture FRAME:FILE` saves the picture of a given frame, for
+automated runs. `--layers` shows only some layers (`t` text, `g` graphics, `s`
+sprites, `b` BG), for diagnosis.
 
 ## Source layout
 
@@ -167,8 +196,10 @@ frame, for automated runs.
 | `src/m68k/` | Motorola 68000 instruction decoder, Motorola-syntax formatter and interpreter |
 | `src/x68k/` | Names of the X68000 system calls, exception vectors and I/O registers |
 | `src/machine/` | The emulated X68000: bus and memory map, video memories, MFP, OPM timers, DMAC, raster timing |
+| `src/video/` | The video output: text, graphic, sprite and BG layers drawn line by line, priorities, display geometry |
+| `src/font/` | The character ROM image: BDF font reader, ROM layout, Shift-JIS codes |
 | `src/hle/` | The system software in C: IOCS and DOS calls, processes and memory, virtual floppy drives, boot, execution trace |
-| `src/frontend/` | Host layer: entry point, window, keyboard, video memory view |
+| `src/frontend/` | Host layer: entry point, window, keyboard, raw video memory view |
 | `tools/extract/` | The disk image extractor |
 | `tools/disasm/` | The program analyser and source generator |
 | `tools/reasm/` | The program rebuilder |

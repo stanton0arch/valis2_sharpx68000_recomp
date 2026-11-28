@@ -7,6 +7,7 @@ directory before configuring the build.
 |---|---|---|
 | `SDL3-3.4.20/` | SDL3 3.4.20 development package for Visual Studio (`SDL3-devel-3.4.20-VC.zip`, from the SDL releases page) | Window, rendering, input and audio on Windows |
 | `vbcc/` | vbcc binary distribution for Windows x64, with vasm 1.9a (`bin/vasmm68k_mot.exe`, Motorola syntax) | Development only: `valis2_reasm` assembles the generated sources with it. Neither built into nor shipped with the game |
+| `bdf/` | Shinonome bitmap fonts, BDF files (public domain); `shnmk16.bdf` (JIS X 0208, 16x16) and `shnm8x16r.bdf` (JIS X 0201, 8x16) are the ones used | Read by `valis2` at start-up to build the character ROM image (the game's texts). Any other set of 16-dot BDF fonts works too |
 
 The expected SDL3 layout is the one of the official archive:
 
@@ -20,6 +21,13 @@ third_party/SDL3-3.4.20/
 
 Another location can be given with `-DV2_SDL3_DIR=<path>`. On other platforms,
 an SDL3 installation found by CMake is used instead.
+
+The fonts are read at run time, not at build time: `valis2` looks for a `fonts`
+or `bdf` directory next to the executable, then for `third_party/bdf` above it
+(`--font-dir` gives another location). Among the BDF files there it keeps the
+regular (neither bold nor slanted) 16-dot fonts: one JIS X 0208 font for the
+full-width characters, one JIS X 0201 font for the half-width ones, and an
+ISO 8859-1 font for the ASCII characters still missing.
 
 vasm is only needed to run `valis2_reasm`, which looks for
 `third_party/vbcc/bin/vasmm68k_mot.exe` (`vasmm68k_mot` outside Windows), then

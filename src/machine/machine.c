@@ -828,19 +828,16 @@ static bool crtc_register(uint32_t a, unsigned *index)
     return false;
 }
 
+/* R05 (vertical sync end), R08 (external sync adjust) and R22 (raster copy) have no effect yet. */
 static io_kind crtc_kind(unsigned index)
 {
     switch (index) {
-    case 4:
-    case 6:
-    case 7:
-    case 9:
-    case 20:
-    case 21:
-    case 23:
-        return IO_MODELLED;
-    default:
+    case 5:
+    case 8:
+    case 22:
         return IO_STORED;
+    default:
+        return IO_MODELLED;
     }
 }
 
@@ -886,7 +883,7 @@ static uint16_t io_read16(v2_machine *m, uint32_t a)
         if (a < 0xE82700) {
             const unsigned r = (a - 0xE82400u) >> 8;
 
-            io_note(m, 0xE82400u + r * 0x100u, false, 2, m->vc[r], IO_STORED);
+            io_note(m, 0xE82400u + r * 0x100u, false, 2, m->vc[r], IO_MODELLED);
             return m->vc[r];
         }
         io_note(m, a, false, 2, 0xFFFF, IO_UNHANDLED);
@@ -897,7 +894,7 @@ static uint16_t io_read16(v2_machine *m, uint32_t a)
 
         if (offset >= 0x400 && offset < 0x8000) {
             io_note(m, a, false, 2, v2_read_be16(m->sprite + offset),
-                    (offset >= 0x800 && offset < 0x812) ? IO_STORED : IO_UNHANDLED);
+                    (offset >= 0x800 && offset < 0x812) ? IO_MODELLED : IO_UNHANDLED);
         }
         return v2_read_be16(m->sprite + offset);
     }
@@ -907,9 +904,11 @@ static uint16_t io_read16(v2_machine *m, uint32_t a)
         io_note(m, a, false, 2, v, IO_STORED);
         return v;
     }
-    if (a >= 0xF00000 && a < 0xFC0000) {
-        io_note(m, a & 0xFFF000u, false, 2, 0, IO_UNHANDLED);
-        return 0;
+    if (a >= V2_CGROM_BASE && a < V2_CGROM_BASE + V2_CGROM_SIZE) {
+        const uint16_t v = v2_read_be16(m->cgrom + (a - V2_CGROM_BASE));
+
+        io_note(m, a & 0xFFF000u, false, 2, v, m->cgrom_loaded ? IO_MODELLED : IO_UNHANDLED);
+        return v;
     }
     if (a >= V2_ROM_BASE) {
         return v2_read_be16(m->rom + (a - V2_ROM_BASE));
@@ -961,7 +960,7 @@ static void io_write16(v2_machine *m, uint32_t a, uint16_t value)
             const unsigned r = (a - 0xE82400u) >> 8;
 
             m->vc[r] = value;
-            io_note(m, 0xE82400u + r * 0x100u, true, 2, value, IO_STORED);
+            io_note(m, 0xE82400u + r * 0x100u, true, 2, value, IO_MODELLED);
             return;
         }
         io_note(m, a, true, 2, value, IO_UNHANDLED);
@@ -973,7 +972,7 @@ static void io_write16(v2_machine *m, uint32_t a, uint16_t value)
         if (offset >= 0x400 && offset < 0x8000) {
             const bool control = offset >= 0x800 && offset < 0x812;
 
-            io_note(m, a, true, 2, value, control ? IO_STORED : IO_UNHANDLED);
+            io_note(m, a, true, 2, value, control ? IO_MODELLED : IO_UNHANDLED);
             if (!control) {
                 return;
             }
@@ -1057,7 +1056,7 @@ static void io_write8(v2_machine *m, uint32_t a, uint8_t value)
 
             m->vc[r] = (a & 1u) ? (uint16_t)((m->vc[r] & 0xFF00u) | value)
                                 : (uint16_t)((m->vc[r] & 0x00FFu) | (unsigned)value << 8);
-            io_note(m, 0xE82400u + r * 0x100u, true, 1, value, IO_STORED);
+            io_note(m, 0xE82400u + r * 0x100u, true, 1, value, IO_MODELLED);
             return;
         }
         io_note(m, a, true, 1, value, IO_UNHANDLED);
@@ -1069,7 +1068,7 @@ static void io_write8(v2_machine *m, uint32_t a, uint8_t value)
         if (offset >= 0x400 && offset < 0x8000) {
             const bool control = offset >= 0x800 && offset < 0x812;
 
-            io_note(m, a & ~1u, true, 1, value, control ? IO_STORED : IO_UNHANDLED);
+            io_note(m, a & ~1u, true, 1, value, control ? IO_MODELLED : IO_UNHANDLED);
             if (!control) {
                 return;
             }
@@ -1221,9 +1220,10 @@ bool v2_machine_create(v2_machine *m, uint32_t ram_size)
     m->sprite = calloc(1, V2_SPRITE_SIZE);
     m->sram = calloc(1, V2_SRAM_SIZE);
     m->rom = calloc(1, V2_ROM_SIZE);
+    m->cgrom = calloc(1, V2_CGROM_SIZE);
     m->io_log = calloc(1, sizeof *m->io_log);
     if (m->ram == NULL || m->gvram == NULL || m->tvram == NULL || m->sprite == NULL ||
-        m->sram == NULL || m->rom == NULL || m->io_log == NULL) {
+        m->sram == NULL || m->rom == NULL || m->cgrom == NULL || m->io_log == NULL) {
         v2_machine_destroy(m);
         return false;
     }
@@ -1252,8 +1252,15 @@ void v2_machine_destroy(v2_machine *m)
     free(m->sprite);
     free(m->sram);
     free(m->rom);
+    free(m->cgrom);
     free(m->io_log);
     memset(m, 0, sizeof *m);
+}
+
+void v2_machine_set_line_hook(v2_machine *m, v2_machine_line_hook hook, void *context)
+{
+    m->line_hook = hook;
+    m->line_hook_context = context;
 }
 
 void v2_machine_reset(v2_machine *m)
@@ -1297,6 +1304,9 @@ static void end_of_line(v2_machine *m, uint64_t end)
     bool vdisp;
 
     advance_devices(m, end);
+    if (m->line_hook != NULL) {
+        m->line_hook(m->line_hook_context, m, r->line);
+    }
     r->line_start = end;
     if (++r->line >= r->total_lines) {
         r->line = 0;

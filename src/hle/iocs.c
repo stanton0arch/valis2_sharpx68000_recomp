@@ -4,14 +4,16 @@
  * Register conventions and results follow docs/x68000-dev-guide where it
  * describes the call, and the standard IOCS call list otherwise. Display
  * calls set the video registers the same way the game sets them itself; text
- * output is logged (glyph drawing needs the character ROM, absent here).
- * Sound calls are accepted and logged: sound comes with a later stage.
+ * output is drawn into the text VRAM with the character ROM image (and
+ * logged). Sound calls are accepted and logged: sound comes with a later stage.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/bytes.h"
 #include "base/log.h"
+#include "font/cgrom.h"
 #include "hle/hle_internal.h"
 #include "x68k/x68k_names.h"
 
@@ -105,8 +107,10 @@ static void set_crt_mode(v2_hle *h, unsigned mode)
 }
 
 /* ---------------------------------------------------------------------------------------------
- * Text output (logged)
+ * Text output: the console in text VRAM planes 0 and 1, 8x16 cells
  */
+
+enum { CONSOLE_COLUMNS = 128, CONSOLE_ROWS = 64 };
 
 static void log_text(v2_hle *h, const char *what, const char *text)
 {
@@ -115,6 +119,93 @@ static void log_text(v2_hle *h, const char *what, const char *text)
     hle_printable(text, printable, sizeof printable);
     V2_LOGI(LOG_TAG, "%s at (%u,%u) colour %u: \"%s\"", what, h->text_x, h->text_y, h->text_color,
             printable);
+}
+
+static bool sjis_lead_byte(unsigned c)
+{
+    return (c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xEF);
+}
+
+static void console_newline(v2_hle *h)
+{
+    h->text_x = 0;
+    if (h->text_y + 1 < CONSOLE_ROWS) {
+        ++h->text_y;
+    }
+}
+
+/*
+ * Draws a character at the cursor and moves the cursor. The attribute set by
+ * _B_COLOR gives the colour (bits 0-1: the planes that receive the glyph),
+ * bold (bit 2) and reverse (bit 3).
+ */
+static void console_draw(v2_hle *h, unsigned code)
+{
+    const v2_font_location where = v2_cgrom_locate16(code);
+    const uint8_t *glyph = h->m->cgrom + where.offset;
+    const unsigned attribute = h->text_color;
+    const unsigned width = where.bytes_per_row;
+
+    if (h->text_x + width > CONSOLE_COLUMNS) {
+        console_newline(h);
+    }
+    for (unsigned row = 0; row < 16; ++row) {
+        unsigned bits = width == 2 ? v2_read_be16(glyph + row * 2u) : glyph[row];
+        const uint32_t offset = ((h->text_y * 16u + row) * 128u + h->text_x) & 0x1FFFFu;
+
+        if (attribute & 4u) {
+            bits |= bits >> 1;
+        }
+        if (attribute & 8u) {
+            bits = ~bits;
+        }
+        for (unsigned plane = 0; plane < 2; ++plane) {
+            uint8_t *p = h->m->tvram + plane * 0x20000u + offset;
+            const unsigned value = (attribute & (1u << plane)) ? bits : 0u;
+
+            if (width == 2) {
+                p[0] = (uint8_t)(value >> 8);
+                p[1] = (uint8_t)value;
+            } else {
+                p[0] = (uint8_t)value;
+            }
+        }
+    }
+    h->text_x += width;
+}
+
+/* Handles one byte of console output (Shift-JIS characters come in two bytes). */
+static void console_byte(v2_hle *h, unsigned byte)
+{
+    if (h->text_lead != 0) {
+        const unsigned code = h->text_lead << 8 | byte;
+
+        h->text_lead = 0;
+        console_draw(h, code);
+        return;
+    }
+    if (sjis_lead_byte(byte)) {
+        h->text_lead = byte;
+        return;
+    }
+    switch (byte) {
+    case 0x0D:
+        h->text_x = 0;
+        break;
+    case 0x0A:
+        console_newline(h);
+        break;
+    case 0x08:
+        if (h->text_x > 0) {
+            --h->text_x;
+        }
+        break;
+    default:
+        if (byte >= 0x20) {
+            console_draw(h, byte);
+        }
+        break;
+    }
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -460,20 +551,19 @@ bool iocs_call(v2_hle *h, unsigned number)
         }
         break;
     }
-    case 0x16: { /* _FNTADR: the character ROM is absent; its address is returned */
-        const unsigned code = cpu->d[1] & 0xFFFFu;
+    case 0x16: { /* _FNTADR: D1 code, D2 size (6, 8 or 12 dots); 16-dot font only */
         const unsigned size = cpu->d[2] & 0xFFu;
-        uint32_t address;
+        const v2_font_location where = v2_cgrom_locate16(cpu->d[1]);
 
-        if (code < 0x100) {
-            address = (size >= 12 ? 0xF3B800u : 0xF3A000u) + code * (size >= 12 ? 48u : 16u);
-            cpu->d[1] = size >= 12 ? 1u : 0u; /* bytes per row - 1 */
-        } else {
-            address = 0xF00000u + (((code >> 8) & 0x7Fu) * 94u + (code & 0xFFu)) * 32u;
-            cpu->d[1] = 1;
+        if (size != 8 && !h->font_size_warned) {
+            h->font_size_warned = true;
+            V2_LOGW(LOG_TAG, "_FNTADR: font size %u not available, 16-dot font returned", size);
         }
-        cpu->d[2] = size >= 12 ? 23u : 15u;
-        set_d0(h, address & 0xFFFFFFu);
+        V2_LOGT(LOG_TAG, "_FNTADR code $%04X size %u -> $%06X", cpu->d[1] & 0xFFFFu, size,
+                V2_CGROM_BASE + where.offset);
+        cpu->d[1] = where.bytes_per_row - 1u;
+        cpu->d[2] = where.rows - 1u;
+        set_d0(h, V2_CGROM_BASE + where.offset);
         break;
     }
     case 0x1D: { /* _SCROLL: D1 = 0-3 graphic page, 8 text */
@@ -493,11 +583,21 @@ bool iocs_call(v2_hle *h, unsigned number)
         h->cursor_on = false;
         set_d0(h, 0);
         break;
-    case 0x20: { /* _B_PUTC */
-        char text[2] = {(char)(cpu->d[1] & 0xFF), 0};
+    case 0x20: { /* _B_PUTC: D1.W character (one byte, or a whole Shift-JIS code) */
+        const unsigned code = cpu->d[1] & 0xFFFFu;
+        char text[3] = {0, 0, 0};
 
-        log_text(h, "_B_PUTC", text);
-        ++h->text_x;
+        if (code > 0xFF) {
+            text[0] = (char)(code >> 8);
+            text[1] = (char)code;
+            log_text(h, "_B_PUTC", text);
+            h->text_lead = 0;
+            console_draw(h, code);
+        } else {
+            text[0] = (char)code;
+            log_text(h, "_B_PUTC", text);
+            console_byte(h, code);
+        }
         set_d0(h, (uint32_t)h->text_x << 16 | h->text_y);
         break;
     }
@@ -506,7 +606,9 @@ bool iocs_call(v2_hle *h, unsigned number)
         const size_t length = hle_read_string(h, cpu->a[1], text, sizeof text);
 
         log_text(h, "_B_PRINT", text);
-        h->text_x += (unsigned)length;
+        for (size_t i = 0; i < length; ++i) {
+            console_byte(h, (unsigned char)text[i]);
+        }
         cpu->a[1] += (uint32_t)length + 1u;
         set_d0(h, (uint32_t)h->text_x << 16 | h->text_y);
         break;
@@ -651,11 +753,25 @@ bool iocs_call(v2_hle *h, unsigned number)
         set_d0(h, previous);
         break;
     }
-    case 0xB2: /* _VPAGE */
-        v2_bus_write16(m, 0xE82600,
-                       (uint16_t)((v2_bus_read16(m, 0xE82600) & ~0x0Fu) | (cpu->d[1] & 0x0Fu)));
+    case 0xB2: { /* _VPAGE: D1 bit n shows page n of the current colour mode */
+        const unsigned pages = cpu->d[1] & 0x0Fu;
+        unsigned enables;
+
+        switch (m->vc[0] & 3u) {
+        case 0: /* 16 colours: four pages, one plane each */
+            enables = pages;
+            break;
+        case 3: /* 65536 colours: one page of four planes */
+            enables = (pages & 1u) ? 0x0Fu : 0u;
+            break;
+        default: /* 256 colours: two pages of two planes */
+            enables = ((pages & 1u) ? 0x03u : 0u) | ((pages & 2u) ? 0x0Cu : 0u);
+            break;
+        }
+        v2_bus_write16(m, 0xE82600, (uint16_t)((v2_bus_read16(m, 0xE82600) & ~0x0Fu) | enables));
         set_d0(h, 0);
         break;
+    }
     case 0xB3: /* _HOME: D1 page bits, D2 x, D3 y */
         for (unsigned page = 0; page < 4; ++page) {
             if (cpu->d[1] & (1u << page)) {
@@ -780,6 +896,7 @@ void iocs_init(v2_hle *h)
     h->text_x = 0;
     h->text_y = 0;
     h->text_color = 3;
+    h->text_lead = 0;
     h->cursor_on = true;
     h->apage = 0;
     memset(h->keys, 0, sizeof h->keys);

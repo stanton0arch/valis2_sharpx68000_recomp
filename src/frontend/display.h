@@ -1,6 +1,7 @@
 /*
- * Host display: a resizable window that shows a CPU-side framebuffer scaled to
- * a fixed display aspect ratio (letterboxed), with an optional text overlay.
+ * Host display: a resizable window that shows a picture of variable size
+ * scaled to a fixed display aspect ratio (letterboxed), with an optional text
+ * overlay.
  */
 #ifndef V2_FRONTEND_DISPLAY_H
 #define V2_FRONTEND_DISPLAY_H
@@ -12,9 +13,9 @@ typedef struct v2_display v2_display;
 
 typedef struct v2_display_config {
     const char *title;
-    int fb_width; /* framebuffer size, in source pixels */
-    int fb_height;
-    int aspect_num; /* displayed aspect ratio of the whole framebuffer */
+    int max_width; /* largest picture, in source pixels */
+    int max_height;
+    int aspect_num; /* displayed aspect ratio of the whole picture */
     int aspect_den;
     int window_height; /* preferred client height, reduced to fit the desktop */
     bool fullscreen;
@@ -24,14 +25,15 @@ typedef struct v2_display_config {
 v2_display *v2_display_create(const v2_display_config *config);
 void v2_display_destroy(v2_display *display);
 
-/* Framebuffer of fb_width * fb_height pixels in 0x00RRGGBB format, row-major. */
-uint32_t *v2_display_pixels(v2_display *display);
-int v2_display_width(const v2_display *display);
-int v2_display_height(const v2_display *display);
+/*
+ * Shows a picture of width x height pixels in 0x00RRGGBB format, pitch
+ * pixels per row, stretched to the display aspect ratio; overlay lines are
+ * drawn on top of it.
+ */
+void v2_display_present(v2_display *display, const uint32_t *pixels, int width, int height,
+                        int pitch, const char *const *overlay, int overlay_count);
 
-/* Uploads the framebuffer and shows it; overlay lines are drawn on top of it. */
-void v2_display_present(v2_display *display, const char *const *overlay, int overlay_count);
-
+void v2_display_set_title(v2_display *display, const char *title);
 void v2_display_toggle_fullscreen(v2_display *display);
 bool v2_display_is_minimized(const v2_display *display);
 bool v2_display_has_vsync(const v2_display *display);

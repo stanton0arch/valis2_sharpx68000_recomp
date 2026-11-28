@@ -1,6 +1,7 @@
 /*
- * Host display built on the SDL renderer. The framebuffer lives in system
- * memory and is uploaded to a streaming texture once per presented frame.
+ * Host display built on the SDL renderer. The picture is uploaded to the
+ * top-left corner of a streaming texture of the largest size once per
+ * presented frame, and that part of the texture is drawn.
  */
 #include "frontend/display.h"
 
@@ -16,9 +17,8 @@ struct v2_display {
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_Texture *texture;
-    uint32_t *pixels;
-    int fb_width;
-    int fb_height;
+    int max_width;
+    int max_height;
     int aspect_num;
     int aspect_den;
     bool vsync;
@@ -55,7 +55,7 @@ static void initial_window_size(const v2_display_config *config, int *width, int
     const SDL_DisplayID primary = SDL_GetPrimaryDisplay();
     const float content_scale = SDL_GetDisplayContentScale(primary);
     SDL_Rect usable;
-    long long h = (config->window_height > 0) ? config->window_height : config->fb_height;
+    long long h = (config->window_height > 0) ? config->window_height : config->max_height;
 
     if (content_scale > 1.0f) {
         h = (long long)((float)h * content_scale);
@@ -139,7 +139,7 @@ v2_display *v2_display_create(const v2_display_config *config)
     int win_w = 0;
     int win_h = 0;
 
-    if (config->fb_width <= 0 || config->fb_height <= 0 || config->aspect_num <= 0 ||
+    if (config->max_width <= 0 || config->max_height <= 0 || config->aspect_num <= 0 ||
         config->aspect_den <= 0) {
         V2_LOGE(LOG_TAG, "invalid display configuration");
         return NULL;
@@ -150,16 +150,10 @@ v2_display *v2_display_create(const v2_display_config *config)
         V2_LOGE(LOG_TAG, "out of memory");
         return NULL;
     }
-    display->fb_width = config->fb_width;
-    display->fb_height = config->fb_height;
+    display->max_width = config->max_width;
+    display->max_height = config->max_height;
     display->aspect_num = config->aspect_num;
     display->aspect_den = config->aspect_den;
-    display->pixels =
-        SDL_calloc((size_t)config->fb_width * (size_t)config->fb_height, sizeof(uint32_t));
-    if (display->pixels == NULL) {
-        V2_LOGE(LOG_TAG, "out of memory");
-        goto fail;
-    }
 
     log_displays();
     initial_window_size(config, &win_w, &win_h);
@@ -187,7 +181,7 @@ v2_display *v2_display_create(const v2_display_config *config)
 
     display->texture =
         SDL_CreateTexture(display->renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
-                          config->fb_width, config->fb_height);
+                          config->max_width, config->max_height);
     if (display->texture == NULL) {
         V2_LOGE(LOG_TAG, "SDL_CreateTexture failed: %s", SDL_GetError());
         goto fail;
@@ -203,11 +197,11 @@ v2_display *v2_display_create(const v2_display_config *config)
 
         SDL_GetWindowSizeInPixels(display->window, &px_w, &px_h);
         V2_LOGI(LOG_TAG,
-                "window %dx%d (%dx%d pixels)%s, renderer %s, vsync %s, framebuffer %dx%d shown "
-                "at %d:%d",
+                "window %dx%d (%dx%d pixels)%s, renderer %s, vsync %s, pictures up to %dx%d "
+                "shown at %d:%d",
                 win_w, win_h, px_w, px_h, config->fullscreen ? ", fullscreen" : "",
-                v2_display_renderer_name(display), display->vsync ? "on" : "off", config->fb_width,
-                config->fb_height, config->aspect_num, config->aspect_den);
+                v2_display_renderer_name(display), display->vsync ? "on" : "off",
+                config->max_width, config->max_height, config->aspect_num, config->aspect_den);
     }
     return display;
 
@@ -230,42 +224,41 @@ void v2_display_destroy(v2_display *display)
     if (display->window != NULL) {
         SDL_DestroyWindow(display->window);
     }
-    SDL_free(display->pixels);
     SDL_free(display);
 }
 
-uint32_t *v2_display_pixels(v2_display *display)
-{
-    return display->pixels;
-}
-
-int v2_display_width(const v2_display *display)
-{
-    return display->fb_width;
-}
-
-int v2_display_height(const v2_display *display)
-{
-    return display->fb_height;
-}
-
-void v2_display_present(v2_display *display, const char *const *overlay, int overlay_count)
+void v2_display_present(v2_display *display, const uint32_t *pixels, int width, int height,
+                        int pitch, const char *const *overlay, int overlay_count)
 {
     SDL_Renderer *renderer = display->renderer;
+    SDL_Rect area;
     int out_w = 0;
     int out_h = 0;
 
-    SDL_UpdateTexture(display->texture, NULL, display->pixels,
-                      display->fb_width * (int)sizeof(uint32_t));
+    area.x = 0;
+    area.y = 0;
+    area.w = SDL_clamp(width, 1, display->max_width);
+    area.h = SDL_clamp(height, 1, display->max_height);
+    SDL_UpdateTexture(display->texture, &area, pixels, pitch * (int)sizeof(uint32_t));
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
     if (SDL_GetCurrentRenderOutputSize(renderer, &out_w, &out_h) && out_w > 0 && out_h > 0) {
         const SDL_FRect dst = fit_rect(out_w, out_h, display->aspect_num, display->aspect_den);
+        SDL_FRect src;
 
-        SDL_RenderTexture(renderer, display->texture, NULL, &dst);
+        src.x = 0.0f;
+        src.y = 0.0f;
+        src.w = (float)area.w;
+        src.h = (float)area.h;
+        SDL_RenderTexture(renderer, display->texture, &src, &dst);
         draw_overlay(renderer, out_h, overlay, overlay_count);
     }
     SDL_RenderPresent(renderer);
+}
+
+void v2_display_set_title(v2_display *display, const char *title)
+{
+    SDL_SetWindowTitle(display->window, title);
 }
 
 void v2_display_toggle_fullscreen(v2_display *display)

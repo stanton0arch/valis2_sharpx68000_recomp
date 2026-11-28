@@ -92,7 +92,9 @@ struct v2_hle {
     /* IOCS */
     unsigned text_x, text_y;
     unsigned text_color;
+    unsigned text_lead; /* first byte of a Shift-JIS character being output, or 0 */
     bool cursor_on;
+    bool font_size_warned;
     unsigned apage;
     int crt_mode;
     uint8_t keys[16];
