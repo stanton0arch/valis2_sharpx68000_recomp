@@ -34,5 +34,6 @@ void test_input(void);
 void test_keymap(void);
 void test_sound(void);
 void test_hle(void);
+void test_native(void);
 
 #endif

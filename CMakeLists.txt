@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.29)
 
 project(valis2_recomp
-    VERSION 0.9.3
+    VERSION 0.10.0
     DESCRIPTION "Native recompilation of Valis II for the Sharp X68000"
     LANGUAGES C CXX)
 
@@ -27,6 +27,11 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 option(V2_CONSOLE "Build the Windows executable as a console program (log visible live)" ON)
 option(V2_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(V2_BUILD_TESTS "Build the unit tests (run them with ctest)" ON)
+option(V2_NATIVE "Translate the game's programs into C when the disk images are present" ON)
+set(V2_ROM_DIR "${PROJECT_SOURCE_DIR}/rom"
+    CACHE PATH "Disk images the native code is translated from (never distributed)")
+set(V2_NATIVE_TRACES ""
+    CACHE STRING "Execution traces of valis2 adding code the analysis did not reach (list)")
 
 set(V2_SDL3_DIR "${PROJECT_SOURCE_DIR}/third_party/SDL3-3.4.20"
     CACHE PATH "Location of a prebuilt SDL3 development package")

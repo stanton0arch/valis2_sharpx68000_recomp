@@ -91,6 +91,48 @@ add_library(v2_hle STATIC
 target_link_libraries(v2_hle PUBLIC v2_machine v2_game v2_disk v2_formats v2_font v2_x68k v2_base
     PRIVATE v2_options)
 
+# Native code runtime: active modules, lookup from the run loop, comparison with the interpreter.
+add_library(v2_native STATIC
+    native/native.c)
+target_link_libraries(v2_native PUBLIC v2_m68k v2_base PRIVATE v2_options)
+
+# Native code of the game's programs, translated at build time from the disk
+# images by valis2_recomp (derived from the game's code: never distributed).
+# Without the images the executable has no native code and interprets the game.
+file(GLOB V2_DISK_IMAGES "${V2_ROM_DIR}/*.dim")
+if(V2_NATIVE AND V2_DISK_IMAGES)
+    set(V2_NATIVE_DIR "${PROJECT_BINARY_DIR}/native")
+    set(V2_NATIVE_CHUNKS 8)
+    set(V2_NATIVE_SOURCES "${V2_NATIVE_DIR}/native_modules.c")
+    math(EXPR last_chunk "${V2_NATIVE_CHUNKS} - 1")
+    foreach(i RANGE 0 ${last_chunk})
+        if(i LESS 10)
+            list(APPEND V2_NATIVE_SOURCES "${V2_NATIVE_DIR}/native_code_0${i}.c")
+        else()
+            list(APPEND V2_NATIVE_SOURCES "${V2_NATIVE_DIR}/native_code_${i}.c")
+        endif()
+    endforeach()
+    set(V2_HINTS "${PROJECT_SOURCE_DIR}/tools/disasm/valis2.hints")
+    set(trace_args "")
+    foreach(trace IN LISTS V2_NATIVE_TRACES)
+        list(APPEND trace_args --trace "${trace}")
+    endforeach()
+    add_custom_command(
+        OUTPUT ${V2_NATIVE_SOURCES} "${V2_NATIVE_DIR}/native_code.h"
+        COMMAND valis2_recomp --rom "${V2_ROM_DIR}" --hints "${V2_HINTS}" --out "${V2_NATIVE_DIR}"
+                --chunks ${V2_NATIVE_CHUNKS} ${trace_args}
+        DEPENDS valis2_recomp ${V2_DISK_IMAGES} "${V2_HINTS}" ${V2_NATIVE_TRACES}
+        COMMENT "Translating the game's programs into C"
+        VERBATIM)
+    add_library(v2_native_code STATIC ${V2_NATIVE_SOURCES})
+    target_include_directories(v2_native_code PRIVATE "${V2_NATIVE_DIR}")
+    message(STATUS "Native code: translated from the disk images in ${V2_ROM_DIR}")
+else()
+    add_library(v2_native_code STATIC native/no_code.c)
+    message(STATUS "Native code: none (no disk images in ${V2_ROM_DIR}, or V2_NATIVE off)")
+endif()
+target_link_libraries(v2_native_code PUBLIC v2_native PRIVATE v2_options)
+
 # Player input independent of the host: joystick port byte, recording and replay.
 add_library(v2_input STATIC
     input/input.c)
@@ -109,7 +151,7 @@ add_executable(valis2
     frontend/gamepad.c
     frontend/preview.c)
 target_link_libraries(valis2 PRIVATE v2_hle v2_video v2_sound v2_font v2_game v2_input v2_keymap
-    v2_machine v2_base v2_options SDL3::SDL3)
+    v2_native_code v2_native v2_machine v2_base v2_options SDL3::SDL3)
 if(WIN32 AND NOT V2_CONSOLE)
     set_target_properties(valis2 PROPERTIES WIN32_EXECUTABLE ON)
 endif()

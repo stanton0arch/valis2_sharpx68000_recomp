@@ -96,6 +96,8 @@ struct v2_hle {
     v2_fdd fdd;
     v2_trace trace;
     bool trace_ready;
+    v2_hle_program_observer program_observer;
+    void *program_context;
 
     /* DOS */
     dos_block block[DOS_MAX_BLOCKS];
@@ -192,9 +194,12 @@ const char *hle_module_at(const v2_hle *h, uint32_t address);
 /* State of key group n (scan codes 8n to 8n+7) as the programs see it. */
 uint8_t hle_key_group(const v2_hle *h, unsigned n);
 
-/* A program now occupies [text, text + size): traces and identifies it. */
+/*
+ * A program now occupies [text, text + size): traces it and tells the program
+ * observer. file_crc: CRC-32 of its file, 0 for a program not of the game.
+ */
 void hle_program_loaded(v2_hle *h, const char *name, uint32_t text, uint32_t size,
-                        uint32_t listing_base);
+                        uint32_t listing_base, uint32_t file_crc);
 
 /*
  * Disk the game wants in a drive when it ejects the disk there, or 0 when not

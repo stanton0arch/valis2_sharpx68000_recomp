@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "base/bytes.h"
+#include "base/crc32.h"
 #include "base/log.h"
 #include "formats/human_exe.h"
 #include "game/programs.h"
@@ -578,11 +579,13 @@ static int load_process(v2_hle *h, const char *path, uint32_t command_line, uint
     uint8_t *ram;
     dos_process *p;
     const game_program *program;
+    uint32_t file_crc;
     int result = read_file(h, path, &drive, &file, &file_size);
 
     if (result < 0) {
         return result;
     }
+    file_crc = v2_crc32(file, file_size);
     if (h->process_count == DOS_MAX_PROCESSES) {
         free(file);
         return DOS_ENOMEM;
@@ -667,7 +670,8 @@ static int load_process(v2_hle *h, const char *path, uint32_t command_line, uint
             p->name, v2_exe_format_name(info.format), load, load + info.text_size, info.data_size,
             info.bss_size, p->entry, start, end);
     hle_program_loaded(h, p->name, load, info.text_size + info.data_size,
-                       program != NULL && info.format == V2_EXE_X ? program->analysis_base : load);
+                       program != NULL && info.format == V2_EXE_X ? program->analysis_base : load,
+                       program != NULL ? file_crc : 0);
     *out = p;
     return 0;
 }

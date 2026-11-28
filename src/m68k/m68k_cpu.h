@@ -27,7 +27,20 @@
  *  - reserve an address range whose execution calls a hook instead of
  *    decoding memory (high-level emulation of system services);
  *  - watch a few addresses and be called before they execute;
- *  - get a bitmap of every executed instruction address.
+ *  - get a bitmap of every instruction address the interpreter executed;
+ *  - run native code instead of interpreting (see below).
+ *
+ * Native code: when native_enter is set, v2_m68k_run() offers it every
+ * instruction it would interpret, after taking the pending interrupts, as the
+ * interpreter does. native_enter either declines (the instruction is then
+ * interpreted) or runs code translated from the program, which works on this
+ * structure as the interpreter does and returns as soon as the cycle count
+ * reaches stop_cycle. v2_m68k_run() sets stop_cycle to the end of its slice;
+ * it drops to 0 when an interrupt the CPU must take is requested
+ * (v2_m68k_set_irq) or when the host asks to yield, so that the native code
+ * gives control back at the same instruction boundary the interpreter would
+ * take it. Native code returns after any instruction that changes the
+ * interrupt mask, raises an exception or reaches code it does not hold.
  */
 #ifndef V2_M68K_M68K_CPU_H
 #define V2_M68K_M68K_CPU_H
@@ -96,6 +109,11 @@ typedef void (*v2_m68k_watcher)(void *context, v2_m68k_cpu *cpu, uint32_t pc);
 /* Called when an exception is taken (after the stack frame is built). Optional. */
 typedef void (*v2_m68k_exception_observer)(void *context, v2_m68k_cpu *cpu, unsigned vector,
                                            uint32_t stacked_pc);
+/*
+ * Runs native code from cpu->pc, or returns false (nothing done) when there is
+ * none for that address. See the description of native code above.
+ */
+typedef bool (*v2_m68k_native_enter)(void *context, v2_m68k_cpu *cpu);
 
 struct v2_m68k_cpu {
     uint32_t d[8];
@@ -112,7 +130,9 @@ struct v2_m68k_cpu {
 
     uint64_t cycles;       /* total cycles */
     uint64_t run_end;      /* cycle at which the current v2_m68k_run() slice ends */
-    uint64_t instructions; /* total instructions executed */
+    uint64_t stop_cycle;   /* native code returns once cycles reach it */
+    uint64_t instructions; /* instructions executed by the interpreter */
+    uint64_t native_instructions; /* instructions executed by native code */
     uint32_t last_pc;      /* address of the last instruction started */
     /* Addresses of the last instructions, the newest at (instructions - 1) % V2_M68K_HISTORY. */
     uint32_t history[V2_M68K_HISTORY];
@@ -127,12 +147,32 @@ struct v2_m68k_cpu {
     unsigned watch_count;
     v2_m68k_watcher watcher;
     void *watch_context;
+    /* Watched address whose watcher already ran for the instruction about to start (odd: none). */
+    uint32_t watch_done;
+    /* Native code returns before a watched address instead of calling the watcher itself, so
+       that the run loop calls it outside native code (for comparisons with the interpreter). */
+    bool watch_outside_native;
 
     v2_m68k_exception_observer on_exception;
     void *exception_context;
 
-    /* Optional: one bit per even address, set when an instruction starts there (1 MiB). */
+    /* Optional: one bit per even address, set when the interpreter starts an instruction there
+       (1 MiB). */
     uint8_t *exec_map;
+
+    /* Optional native code (see above). */
+    v2_m68k_native_enter native_enter;
+    void *native_context;
+
+    /*
+     * Main memory as native code may access it without the bus: bytes below
+     * fast_read_size are read from fast_ram, bytes below fast_write_size are
+     * written there. Both are 0 when every access must go through the bus. The
+     * interpreter always uses the bus.
+     */
+    uint8_t *fast_ram;
+    uint32_t fast_read_size;
+    uint32_t fast_write_size;
 
     struct v2_m68k_internal *internal;
 };
@@ -160,6 +200,40 @@ void v2_m68k_set_ssp(v2_m68k_cpu *cpu, uint32_t value);
 
 /* Takes an exception as the CPU would (frame on the supervisor stack, vector fetch). */
 void v2_m68k_exception(v2_m68k_cpu *cpu, unsigned vector, uint32_t stacked_pc);
+/*
+ * The same, with the internal time beyond the frame writes and the vector
+ * read: 10 for TRAP and the like (34 cycles in all with the opcode fetch), 14
+ * for a division by zero.
+ */
+void v2_m68k_exception_timed(v2_m68k_cpu *cpu, unsigned vector, uint32_t stacked_pc,
+                             unsigned internal);
+
+/*
+ * Sets the interrupt level the devices request (0-7). When the CPU must take
+ * it (above the mask in SR, or level 7), native code is asked to return at
+ * the end of its instruction.
+ */
+void v2_m68k_set_irq(v2_m68k_cpu *cpu, unsigned level);
+
+/*
+ * For native code, inside v2_m68k_run(): the address error of a word or long
+ * access to an odd address by the instruction at last_pc. Does not return.
+ */
+void v2_m68k_address_error(v2_m68k_cpu *cpu, uint32_t address, bool write);
+
+/*
+ * For native code at a watched address: calls the watcher (unless the run
+ * loop already did for this instruction). True when the watcher moved the PC
+ * or halted the CPU, the native code then returns.
+ */
+bool v2_m68k_native_watch(v2_m68k_cpu *cpu, uint32_t pc);
+
+/*
+ * Interprets exactly count instructions (fewer if the CPU halts or stops),
+ * without taking interrupts and without native code; hooks and watchers run
+ * as usual. Returns the number interpreted. For comparisons with native code.
+ */
+uint64_t v2_m68k_interpret(v2_m68k_cpu *cpu, uint64_t count);
 
 /* Stack and memory helpers for hooks; they use the bus like the CPU does. */
 void v2_m68k_push16(v2_m68k_cpu *cpu, uint16_t value);

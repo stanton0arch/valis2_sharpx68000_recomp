@@ -818,7 +818,7 @@ void v2_machine_update_irq(v2_machine *m)
     } else if (dmac_irq_channel(m, &channel)) {
         level = 3;
     }
-    m->cpu.irq_level = level;
+    v2_m68k_set_irq(&m->cpu, level);
 }
 
 static int bus_acknowledge(void *context, unsigned level)
@@ -1630,6 +1630,10 @@ bool v2_machine_create(v2_machine *m, uint32_t ram_size)
         v2_machine_destroy(m);
         return false;
     }
+    /* Native code reads and writes main memory directly, as bus_read8() and the others do. */
+    m->cpu.fast_ram = m->ram;
+    m->cpu.fast_read_size = m->ram_size;
+    m->cpu.fast_write_size = m->ram_size;
     v2_machine_reset(m);
     return true;
 }

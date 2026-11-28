@@ -31,6 +31,7 @@
 #include "hle/hle.h"
 #include "input/input.h"
 #include "machine/machine.h"
+#include "native/native.h"
 #include "sound/sound.h"
 #include "v2_version.h"
 #include "video/video.h"
@@ -104,6 +105,8 @@ typedef struct options {
     bool developer_menu; /* --dev-menu */
     bool skip_opening;   /* --skip-opening */
     bool music_mode;     /* --music-mode */
+    bool interpreter;    /* --interpreter: no native code */
+    bool native_check;   /* --native-check: native code compared with the interpreter */
 } options;
 
 typedef enum parse_result { PARSE_OK, PARSE_EXIT, PARSE_ERROR } parse_result;
@@ -147,6 +150,11 @@ static void print_usage(void)
         "                     the live inputs take over at the end of the recording;\n"
         "                     the state hashes are checked (exit code %d without a window\n"
         "                     when the replay leaves the recorded course)\n"
+        "  --interpreter      interpret the game's programs instead of running their\n"
+        "                     native code\n"
+        "  --native-check     run the native code and the interpreter on every stretch\n"
+        "                     of code and compare them (several times slower; the\n"
+        "                     differences are logged)\n"
         "  --ram MB           main memory size, 1 to 12 MiB (default: 2)\n",
         V2_PROJECT_TITLE, V2_VERSION_STRING, CHECKPOINT_PERIOD, EXIT_REPLAY_DIVERGED);
     printf(
@@ -233,6 +241,10 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             opt->skip_opening = true;
         } else if (strcmp(arg, "--music-mode") == 0) {
             opt->music_mode = true;
+        } else if (strcmp(arg, "--interpreter") == 0) {
+            opt->interpreter = true;
+        } else if (strcmp(arg, "--native-check") == 0) {
+            opt->native_check = true;
         } else if (needs_value(arg)) {
             if (value == NULL) {
                 fprintf(stderr, "error: %s needs a value\n", arg);
@@ -405,6 +417,10 @@ static parse_result parse_options(int argc, char **argv, options *opt)
         fprintf(stderr, "error: --music-mode leaves the game aside: no --stage or --dev-menu\n");
         return PARSE_ERROR;
     }
+    if (opt->interpreter && opt->native_check) {
+        fprintf(stderr, "error: --native-check needs the native code: no --interpreter\n");
+        return PARSE_ERROR;
+    }
     return PARSE_OK;
 }
 
@@ -506,7 +522,8 @@ typedef struct session {
     bool machine_ready;
     v2_video *video;
     v2_hle *hle;
-    v2_sound *sound; /* NULL when the sound is neither played nor recorded */
+    v2_native *native; /* NULL when the game is interpreted */
+    v2_sound *sound;   /* NULL when the sound is neither played nor recorded */
     v2_audio *audio; /* NULL without an audio device */
     v2_wav wav;      /* --wav */
     bool wav_open;
@@ -1018,6 +1035,47 @@ static void load_character_rom(session *s, const options *opt)
     }
 }
 
+static void native_program_loaded(void *context, const char *name, uint32_t text, uint32_t size,
+                                  uint32_t file_crc)
+{
+    v2_native_program_loaded(context, name, text, size, file_crc);
+}
+
+/*
+ * The native code of the game's programs, unless the game is to be
+ * interpreted: on request, without native code in this build, or for a
+ * patched game (the translated version stays interpreted).
+ */
+static bool start_native(session *s, char *message, size_t capacity)
+{
+    const options *opt = s->opt;
+
+    if (opt->interpreter) {
+        V2_LOGI(LOG_TAG, "programs: interpreted (--interpreter)");
+        return true;
+    }
+    if (v2_native_registry_count == 0) {
+        V2_LOGI(LOG_TAG, "programs: interpreted (this build has no native code: the disk images "
+                         "were absent when it was made)");
+        return true;
+    }
+    if (s->patch_crc != 0) {
+        V2_LOGI(LOG_TAG, "programs: interpreted (the native code is that of the original "
+                         "programs, the patched game runs on the interpreter)");
+        return true;
+    }
+    s->native = v2_native_create(&s->machine.cpu, v2_native_registry, v2_native_registry_count);
+    if (s->native == NULL) {
+        SDL_snprintf(message, capacity, "Not enough memory for the native code.");
+        return false;
+    }
+    v2_hle_set_program_observer(s->hle, native_program_loaded, s->native);
+    v2_native_set_check(s->native, opt->native_check);
+    V2_LOGI(LOG_TAG, "programs: native code of %zu programs%s", (size_t)v2_native_registry_count,
+            opt->native_check ? ", compared with the interpreter (--native-check)" : "");
+    return true;
+}
+
 static bool start_session(session *s, const options *opt, char *message, size_t capacity)
 {
     char save_dir[PATH_CAPACITY];
@@ -1083,6 +1141,9 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
                                     opt->music_mode};
 
         v2_hle_set_start(s->hle, &start);
+    }
+    if (!start_native(s, message, capacity)) {
+        return false;
     }
     if (!v2_hle_boot(s->hle)) {
         SDL_snprintf(message, capacity, "The game could not be started: %s. See the log file.",
@@ -1208,13 +1269,20 @@ static void end_session(session *s, double seconds)
             v2_sound_log_summary(s->sound);
         }
         v2_m68k_cache_stats(cpu, &hits, &misses);
-        V2_LOGI(LOG_TAG,
-                "emulated %llu frames, %.2f s of machine time, %llu instructions, %llu cycles; "
-                "%.1f million instructions per second of real time",
-                (unsigned long long)s->machine.raster.frame,
-                (double)cpu->cycles / (double)V2_CPU_CLOCK_HZ,
-                (unsigned long long)cpu->instructions, (unsigned long long)cpu->cycles,
-                seconds > 0 ? (double)cpu->instructions / seconds / 1e6 : 0.0);
+        {
+            const uint64_t instructions = cpu->instructions + cpu->native_instructions;
+
+            V2_LOGI(LOG_TAG,
+                    "emulated %llu frames, %.2f s of machine time, %llu instructions, %llu "
+                    "cycles; %.1f million instructions per second of real time",
+                    (unsigned long long)s->machine.raster.frame,
+                    (double)cpu->cycles / (double)V2_CPU_CLOCK_HZ,
+                    (unsigned long long)instructions, (unsigned long long)cpu->cycles,
+                    seconds > 0 ? (double)instructions / seconds / 1e6 : 0.0);
+        }
+        if (s->native != NULL) {
+            v2_native_log_summary(s->native);
+        }
         V2_LOGI(LOG_TAG, "decoding cache: %llu hits, %llu misses", (unsigned long long)hits,
                 (unsigned long long)misses);
         if (s->video != NULL) {
@@ -1237,6 +1305,8 @@ static void end_session(session *s, double seconds)
     close_wav(s);
     v2_sound_destroy(s->sound);
     s->sound = NULL;
+    v2_native_destroy(s->native);
+    s->native = NULL;
     if (s->machine_ready) {
         v2_machine_set_line_hook(&s->machine, NULL, NULL);
         v2_machine_destroy(&s->machine);

@@ -3,7 +3,7 @@
 A native recompilation of *Mugen Senshi Valis II* (Telenet, 1989) for the
 Sharp X68000, targeting Windows first.
 
-The project is at an early stage. Four programs exist so far:
+The project is at an early stage. Five programs exist so far:
 
 - `valis2_extract` reads the original disk images, extracts and identifies
   their contents and writes an inventory;
@@ -12,12 +12,14 @@ The project is at an early stage. Four programs exist so far:
   reassemblable source of each program;
 - `valis2_reasm` assembles those sources with vasm and checks that every
   rebuilt program is identical to the original;
-- `valis2` boots the game from the disk images on a 68000 interpreter, with
-  the X68000 system software (IOCS and Human68k DOS calls) reimplemented in C,
-  draws the picture line by line as the X68000 video circuits do (text,
-  graphic, sprite and BG layers) and plays its music, sound effects and voices
-  (YM2151 FM synthesis and MSM6258 ADPCM). It logs every service or register
-  the game uses that is not handled, and records which instructions ran.
+- `valis2_recomp` translates the game's 68000 programs into C, at build time;
+- `valis2` boots the game from the disk images and runs the native code of its
+  programs (or interprets them on a 68000 interpreter), with the X68000 system
+  software (IOCS and Human68k DOS calls) reimplemented in C, draws the picture
+  line by line as the X68000 video circuits do (text, graphic, sprite and BG
+  layers) and plays its music, sound effects and voices (YM2151 FM synthesis
+  and MSM6258 ADPCM). It logs every service or register the game uses that is
+  not handled, and records which instructions ran on the interpreter.
 
 ## Game data
 
@@ -50,6 +52,14 @@ ctest --test-dir build/release
 
 The executables and `SDL3.dll` are written to `build/release/bin/`. Use the
 `debug` preset for a debug build. The unit tests need no game data.
+
+When the disk images are in the `rom` directory at build time (or in the
+directory given by the CMake variable `V2_ROM_DIR`), the build translates the
+game's programs into C with `valis2_recomp` and compiles them into `valis2`
+(see [Native code](#native-code)). The generated sources (`build/*/native/`)
+derive from the game's code: they are never versioned or distributed. Without
+the images, or with `-DV2_NATIVE=OFF`, `valis2` has no native code and
+interprets the game.
 
 ## Extracting the disk images
 
@@ -95,7 +105,8 @@ The analysis follows the control flow from each entry point (recursive
 descent), resolves indirect jumps through jump tables and constant registers,
 and tracks the constants loaded just before system calls. Code found only by
 heuristics is marked as such. `tools/disasm/valis2.hints` can add entry points,
-exclude data ranges and give names to addresses.
+exclude data ranges, give names to addresses and mark the instruction words a
+program rewrites as it runs.
 
 Neither the listings, the report nor the sources are versioned: they are
 derived from the game.
@@ -141,11 +152,46 @@ looked for in `third_party/vbcc/bin` (see
 [third_party/README.md](third_party/README.md)), then in the PATH. The exit
 code is 0 when every program is identical.
 
+## Native code
+
+```
+valis2_recomp --out DIR [--rom DIR] [--hints FILE] [--trace FILE]... [--chunks N]
+valis2_recomp --corpus FILE [--count N] [--seed S]
+```
+
+`valis2_recomp` runs the analysis of `valis2_disasm` (with its hints, and
+execution traces for code the analysis did not reach) and translates every
+instruction found into C. Each program becomes a module and each routine a C
+function (a routine is the code an entry point reaches without passing through
+another one: call targets, handlers, table entries...). Branches are `goto`s,
+calls to known routines are C calls, everything else goes back to a lookup
+table. An instruction is written exactly as the interpreter executes it: same
+order of memory accesses, same cycle count added before each of them, same
+functions for the flags (`src/m68k/m68k_alu.h`, shared by both), so that the
+devices see the same accesses at the same cycles. A function can be entered at
+any of its instructions: the native code stops after the instruction at which
+the interpreter would stop (end of a raster line, interrupt to take, change of
+the interrupt mask, exception) and resumes there.
+
+At run time a module is active while its program is in memory: when the very
+file it was generated from (same CRC-32) is loaded or unpacked at the address
+it was compiled for (anywhere for the relocatable `.X` programs), until another
+program is loaded over it; every entry also checks the opcode at the address.
+Code without native code (a patched program, an unknown address) runs on the
+interpreter, and the end-of-session log counts the instructions run each way.
+The patched (translated) game is always interpreted.
+
+The build also writes a corpus of a few thousand pseudo-random instructions
+(every mnemonic, size and addressing mode, nothing of the game) translated by
+`valis2_recomp --corpus`; the unit tests run each one natively and interpreted
+from random states and compare registers, flags, cycle counts and memory.
+
 ## Running
 
 ```
 valis2 [--rom DIR] [--patch FILE] [--fast-disk] [--no-sound] [--volume N]
        [--skip-opening] [--stage N] [--dev-menu] [--music-mode]
+       [--interpreter] [--native-check]
        [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
        [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
        [--fullscreen] [--no-vsync] [--record FILE] [--replay FILE] [--frames N]
@@ -183,6 +229,15 @@ the translated versions are supported):
 During a game, SHIFT+H+Y refills the heroine's health and SHIFT+M+C ends the
 current act (developer keys of the game, read on the keyboard).
 
+The game's programs run as native code when the build has it (see
+[Native code](#native-code)). `--interpreter` runs them on the interpreter
+instead; both follow exactly the same course (a recording made one way replays
+the other way with the same state hashes). `--native-check` runs every stretch
+of native code, then the same instructions on the interpreter from the same
+state (the device accesses replayed, not repeated), compares registers, cycle
+count, memory writes and device accesses, keeps the interpreter's result and
+logs the first differences: a test of the translation, a few times slower.
+
 The character ROM image comes from `--cgrom FILE`, else from `CGROM.DAT` in
 the disk image directory or next to the executable, else from the BDF fonts of
 `--font-dir DIR`, of a `fonts` or `bdf` directory next to the executable, or of
@@ -192,8 +247,9 @@ The sound goes to the default audio output device; `--volume N` sets its
 level (0 to 100) and `--no-sound` turns it off. `--wav FILE` records it to a
 WAV file (62500 Hz, 16-bit stereo), with or without a window.
 
-What is emulated at this stage: the 68000 (every instruction, exceptions,
-interrupts, execution times of the MC68000 manual), main memory (2 MiB by
+What is emulated at this stage: the 68000 when the code is interpreted (every
+instruction, exceptions, interrupts, execution times of the MC68000 manual,
+which the native code reproduces), main memory (2 MiB by
 default), the graphic and text VRAM access modes, the MFP (interrupt controller
 and timers), the raster timing that drives V-DISP and the raster interrupt (line
 length from the CRTC registers and the dot clocks: 55.46 frames per second in
@@ -235,7 +291,7 @@ Outputs, next to the executable unless given on the command line:
 | File | Contents |
 |---|---|
 | `valis2.log` | the session: programs loaded, DOS calls, first use of each IOCS call, anything not handled, statistics, every I/O register accessed |
-| `valis2_trace.tsv` | executed instructions, one per line (`MODULE<TAB>ADDRESS`), numbered as in the `valis2_disasm` listings; accumulated over sessions |
+| `valis2_trace.tsv` | instructions the interpreter executed, one per line (`MODULE<TAB>ADDRESS`), numbered as in the `valis2_disasm` listings; accumulated over sessions (with native code, it shows what still ran interpreted) |
 | `save/diskN.sectors` | sectors the game wrote to disk N (its saves); the image files are never modified |
 | `valis2_screenshot_NNN.png` | pictures saved with F12, at the logical resolution |
 | `valis2_vram_NNN.png` | raw views of the video memories saved with Shift+F12 (graphic page 0, and the whole text VRAM in a fixed palette); the log then lists the video registers and the displayed sprites |
@@ -283,7 +339,8 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/formats/` | Game and Human68k file formats: `.A68` packed files, `.X` and `.Z` programs, IPS patches |
 | `src/game/` | The game's programs: where each one is stored and how to read it; disk patches |
 | `src/input/` | Player input independent of the host: joystick port byte, input recording and replay |
-| `src/m68k/` | Motorola 68000 instruction decoder, Motorola-syntax formatter and interpreter |
+| `src/m68k/` | Motorola 68000 instruction decoder, Motorola-syntax formatter and interpreter; arithmetic and condition codes shared with the native code |
+| `src/native/` | Native code runtime: active modules, lookup, comparison with the interpreter; what the generated code is written with |
 | `src/x68k/` | Names of the X68000 system calls, exception vectors and I/O registers |
 | `src/machine/` | The emulated X68000: bus and memory map, video memories, MFP, OPM timers, DMAC, MSM6258 ADPCM voice, raster timing |
 | `src/video/` | The video output: text, graphic, sprite and BG layers drawn line by line, priorities, display geometry |
@@ -294,6 +351,7 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `tools/extract/` | The disk image extractor |
 | `tools/disasm/` | The program analyser and source generator, coverage of the analysis by execution traces |
 | `tools/reasm/` | The program rebuilder |
+| `tools/recomp/` | The recompiler: functions, C code of each instruction, tables, test corpus |
 | `tools/common/` | Shared by the tools: running another program |
 | `tests/` | Unit tests; `tests/cpu/` holds the sources of the 68000 test programs |
 | `third_party/` | Locally provided third-party packages (not versioned) |

@@ -9,6 +9,9 @@
 #   MODULE name ADDRESS LABEL     a label replacing the generated one (sub_,
 #                                 loc_, dat_...) in the listings, the symbol
 #                                 table and the sources
+#   MODULE volatile START END     instruction extension words the program
+#                                 rewrites as it runs (the recompiled code
+#                                 reads them from memory)
 #
 # MODULE is VBOOT, GLANG, SND_XDRV, VAL1, ACT3, ACT4, ACT5, MMODE or ENDING.
 # Addresses are hexadecimal, in the analysis address space (the addresses of
@@ -45,6 +48,12 @@ ENDING   name 008000 start
 
 GLANG    name 04207A glang_commands       # 54 command routines, then the keyword table
 VAL1     name 08B48A glang_commands
+
+# sub_0454D4 (and its copy in VAL1) writes the displacements of an unrolled
+# run of "move.w (a2),(a5)+ / lea 0(a2),a2" before running it: only the
+# displacement words change, one every 6 bytes.
+GLANG    volatile 045576 0459B6
+VAL1     volatile 08EA16 08EE56
 
 # ---- Development features (reached by valis2 --stage, --dev-menu, --music-mode)
 

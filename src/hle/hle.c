@@ -8,14 +8,15 @@
 
 #include "base/log.h"
 #include "hle/hle_internal.h"
+#include "hle/hle_watch.h"
 #include "x68k/x68k_names.h"
 
 #define LOG_TAG "hle"
 
 /* Where the boot program and the overlays are entered. */
 enum {
-    GLANG_HEADER = 0x03FFE4, /* VBOOT calls the .Z header of GLANG, whose first word branches on */
-    OVERLAY_TEXT = 0x008000, /* VAL1 calls the overlays at the start of their text */
+    GLANG_HEADER = V2_WATCH_GLANG_HEADER, /* VBOOT calls the .Z header of GLANG */
+    OVERLAY_TEXT = V2_WATCH_OVERLAY_TEXT, /* VAL1 calls the overlays at the start of their text */
     Z_HEADER = 0x1C
 };
 
@@ -26,8 +27,8 @@ enum {
  * sub_08016C turns the character into the stage number ($0975E2).
  */
 enum {
-    VAL1_KEY_TESTS = 0x0801A2,  /* sub_0801A2, entered once the command line is read */
-    VAL1_KEYS_READ = 0x0801AE,  /* in sub_0801A2, after both key tests */
+    VAL1_KEY_TESTS = V2_WATCH_VAL1_KEY_TESTS, /* sub_0801A2, entered once the command line is read */
+    VAL1_KEYS_READ = V2_WATCH_VAL1_KEYS_READ, /* in sub_0801A2, after both key tests */
     VAL1_START_CHAR = 0x09813A, /* first character of the command line */
     KEY_SHIFT = 0x70,
     KEY_W = 0x12
@@ -40,8 +41,8 @@ enum {
  * in $0FFFE0, which makes VAL1 load the music mode instead of the game.
  */
 enum {
-    GLANG_KEY_TESTS = 0x040240, /* sub_040240 */
-    GLANG_KEYS_READ = 0x04028E, /* its RTS */
+    GLANG_KEY_TESTS = V2_WATCH_GLANG_KEY_TESTS, /* sub_040240 */
+    GLANG_KEYS_READ = V2_WATCH_GLANG_KEYS_READ, /* its RTS */
     KEY_RETURN = 0x1D,
     KEY_F5 = 0x67
 };
@@ -171,17 +172,19 @@ void hle_log_cpu(v2_hle *h, int level)
     size_t length;
 
     v2_log_write((v2_log_level)level, LOG_TAG,
-                 "CPU: PC $%06X (%s) SR $%04X (%s, IPL %u) USP $%08X SSP $%08X, %llu instructions",
+                 "CPU: PC $%06X (%s) SR $%04X (%s, IPL %u) USP $%08X SSP $%08X, %llu instructions "
+                 "interpreted, %llu native, last at $%06X",
                  cpu->pc, hle_module_at(h, cpu->pc), cpu->sr,
                  (cpu->sr & V2_SR_S) ? "supervisor" : "user", (cpu->sr >> 8) & 7u,
-                 v2_m68k_get_usp(cpu), v2_m68k_get_ssp(cpu), (unsigned long long)cpu->instructions);
+                 v2_m68k_get_usp(cpu), v2_m68k_get_ssp(cpu), (unsigned long long)cpu->instructions,
+                 (unsigned long long)cpu->native_instructions, cpu->last_pc);
     v2_log_write((v2_log_level)level, LOG_TAG, "D0-D7: %08X %08X %08X %08X %08X %08X %08X %08X",
                  cpu->d[0], cpu->d[1], cpu->d[2], cpu->d[3], cpu->d[4], cpu->d[5], cpu->d[6],
                  cpu->d[7]);
     v2_log_write((v2_log_level)level, LOG_TAG, "A0-A7: %08X %08X %08X %08X %08X %08X %08X %08X",
                  cpu->a[0], cpu->a[1], cpu->a[2], cpu->a[3], cpu->a[4], cpu->a[5], cpu->a[6],
                  cpu->a[7]);
-    length = (size_t)snprintf(line, sizeof line, "last instructions:");
+    length = (size_t)snprintf(line, sizeof line, "last instructions interpreted:");
     for (unsigned i = 0; i < 16; ++i) {
         const uint64_t index = cpu->instructions >= 16 ? cpu->instructions - 16 + i : i;
 
@@ -229,7 +232,7 @@ void hle_fatal(v2_hle *h, const char *format, ...)
  */
 
 void hle_program_loaded(v2_hle *h, const char *name, uint32_t text, uint32_t size,
-                        uint32_t listing_base)
+                        uint32_t listing_base, uint32_t file_crc)
 {
     V2_LOGI(LOG_TAG, "%s starts at frame %llu (%.1f s of machine time)", name,
             (unsigned long long)h->m->raster.frame,
@@ -237,6 +240,15 @@ void hle_program_loaded(v2_hle *h, const char *name, uint32_t text, uint32_t siz
     if (h->trace_ready) {
         v2_trace_activate(&h->trace, name, text, size, listing_base);
     }
+    if (h->program_observer != NULL) {
+        h->program_observer(h->program_context, name, text, size, file_crc);
+    }
+}
+
+void v2_hle_set_program_observer(v2_hle *h, v2_hle_program_observer observer, void *context)
+{
+    h->program_observer = observer;
+    h->program_context = context;
 }
 
 /* A .Z program is entered at header_address (its header) or at its text. */
@@ -267,7 +279,7 @@ static void identify_program(v2_hle *h, uint32_t header_address)
                     k->name, header_address + Z_HEADER, k->size, differences);
         }
         hle_program_loaded(h, k->name, k->load_address, k->text_size + k->data_size,
-                           k->listing_base);
+                           k->listing_base, k->crc);
         return;
     }
     {
@@ -285,7 +297,7 @@ static void identify_program(v2_hle *h, uint32_t header_address)
                 header_address + Z_HEADER,
                 header != NULL && header[0] == 0x60 && header[1] == 0x1A ? "$601A" : "absent");
         hle_program_loaded(h, "UNKNOWN", header_address + Z_HEADER, size,
-                           header_address + Z_HEADER);
+                           header_address + Z_HEADER, 0);
     }
 }
 

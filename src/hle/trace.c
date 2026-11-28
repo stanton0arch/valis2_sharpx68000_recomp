@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/crc32.h"
 #include "base/fs.h"
 #include "base/log.h"
 #include "formats/human_exe.h"
@@ -111,6 +112,7 @@ bool v2_trace_init(v2_trace *t, v2_m68k_cpu *cpu, const v2_disk_set *disks)
         k->relocatable = info.format == V2_EXE_X;
         k->load_address = k->relocatable ? 0 : info.base;
         k->listing_base = k->relocatable ? p->analysis_base : info.base;
+        k->crc = v2_crc32(k->file, k->size);
         ++t->known_count;
     }
     V2_LOGD(LOG_TAG, "%zu programs known for identification", t->known_count);
@@ -366,7 +368,7 @@ bool v2_trace_write(v2_trace *t, const char *path)
                 ++current;
             }
         }
-        V2_LOGI(LOG_TAG, "%-8s %6zu instructions executed in this run, %6zu in the trace file",
+        V2_LOGI(LOG_TAG, "%-8s %6zu instructions interpreted in this run, %6zu in the trace file",
                 first->name, current, total);
         i = j;
     }

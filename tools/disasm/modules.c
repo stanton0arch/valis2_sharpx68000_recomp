@@ -289,6 +289,9 @@ bool modules_read_hints(analysis *a, const char *path, unsigned *applied)
         } else if (strcmp(words[1], "data") == 0 && count == 4 && parse_address(words[3], &h.end) &&
                    h.end > h.start) {
             h.kind = HINT_DATA;
+        } else if (strcmp(words[1], "volatile") == 0 && count == 4 &&
+                   parse_address(words[3], &h.end) && h.end > h.start) {
+            h.kind = HINT_VOLATILE;
         } else if (strcmp(words[1], "name") == 0 && count == 4) {
             if (!valid_label_name(words[3])) {
                 V2_LOGW(LOG_TAG, "%s:%u: ignored ('%s' cannot be a label)", path, number,

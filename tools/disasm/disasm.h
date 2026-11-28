@@ -159,7 +159,18 @@ typedef struct module {
     uint8_t *executed;
 } module;
 
-typedef enum hint_kind { HINT_ENTRY, HINT_NORETURN, HINT_DATA, HINT_NAME } hint_kind;
+/*
+ * HINT_VOLATILE: instruction extension words the program rewrites while it
+ * runs (displacements patched by a loop, for instance); the analysis decodes
+ * them as they are on the disk, the recompiler reads them from memory.
+ */
+typedef enum hint_kind {
+    HINT_ENTRY,
+    HINT_NORETURN,
+    HINT_DATA,
+    HINT_NAME,
+    HINT_VOLATILE
+} hint_kind;
 
 enum { MAX_HINTS = 512 };
 
@@ -167,7 +178,7 @@ typedef struct hint {
     uint8_t kind; /* hint_kind */
     uint8_t module;
     uint32_t start;
-    uint32_t end;               /* HINT_DATA: first address after the range */
+    uint32_t end;               /* HINT_DATA, HINT_VOLATILE: first address after the range */
     char name[LABEL_CAPACITY]; /* HINT_NAME: label replacing the generated one */
 } hint;
 
@@ -194,9 +205,9 @@ const module *modules_find(const analysis *a, uint32_t address, const module *ex
 bool module_contains(const module *m, uint32_t address);
 /*
  * Reads a hints file. Each line: MODULE entry ADDRESS | MODULE noreturn ADDRESS |
- * MODULE data START END | MODULE name ADDRESS LABEL; '#' starts a comment;
- * addresses in hexadecimal. Returns false if the file cannot be read; bad
- * lines are logged and skipped.
+ * MODULE data START END | MODULE name ADDRESS LABEL | MODULE volatile START END;
+ * '#' starts a comment; addresses in hexadecimal. Returns false if the file
+ * cannot be read; bad lines are logged and skipped.
  */
 bool modules_read_hints(analysis *a, const char *path, unsigned *applied);
 /*

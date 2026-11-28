@@ -1,8 +1,9 @@
 /*
  * Execution trace: which instruction addresses ran, per program.
  *
- * The CPU marks every instruction address it starts in a bitmap of the whole
- * address space. Programs come and go at the same addresses (the overlays all
+ * The interpreter marks every instruction address it starts in a bitmap of
+ * the whole address space (native code does not: with it, the trace shows
+ * the code that still ran on the interpreter). Programs come and go at the same addresses (the overlays all
  * load at $8000, the sound driver lands where GLANG ran), so the trace keeps
  * a record per program: when a program becomes active over a range, whatever
  * ran there before is credited to the program that was there, and the range
@@ -50,6 +51,7 @@ typedef struct v2_trace_known {
     uint32_t load_address; /* .Z: address of the text; .X: 0 */
     uint32_t listing_base; /* .X: analysis base */
     bool relocatable;
+    uint32_t crc; /* CRC-32 of file */
 } v2_trace_known;
 
 typedef struct v2_trace {

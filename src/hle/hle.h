@@ -94,4 +94,15 @@ void v2_hle_log_state(v2_hle *h);
 /* Logs the call statistics and writes the execution trace (trace_path may be NULL). */
 void v2_hle_shutdown(v2_hle *h, const char *trace_path);
 
+/*
+ * Told whenever a program is loaded (DOS) or recognised in memory once the
+ * game has unpacked it: its name, where its text starts, the bytes of its text
+ * and data, and the CRC-32 of its file as stored on the disk (unpacked), 0 for
+ * a program that is not one of the game's.
+ */
+typedef void (*v2_hle_program_observer)(void *context, const char *name, uint32_t text,
+                                        uint32_t size, uint32_t file_crc);
+/* To be set before v2_hle_boot(). */
+void v2_hle_set_program_observer(v2_hle *h, v2_hle_program_observer observer, void *context);
+
 #endif

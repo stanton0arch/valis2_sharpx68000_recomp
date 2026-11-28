@@ -6,7 +6,9 @@
  * register updates, BCD arithmetic, shift and rotate counts, division
  * overflow, exception stack frames. Where the manual leaves flags undefined
  * (BCD V and N, division overflow N and Z), the values a real 68000 produces
- * as commonly documented are used.
+ * as commonly documented are used. The arithmetic and the condition codes are
+ * in m68k_alu.h, shared with the native code (tools/recomp writes the native
+ * code of an instruction as execute() below runs it).
  *
  * Timing: every word of the instruction and every word read or written costs
  * four clock periods; each instruction adds the internal periods that bring
@@ -21,6 +23,7 @@
 #include <string.h>
 
 #include "m68k/m68k.h"
+#include "m68k/m68k_alu.h"
 
 enum { CACHE_BITS = 16, CACHE_SIZE = 1u << CACHE_BITS };
 
@@ -50,26 +53,6 @@ typedef struct ea {
     uint8_t reg;
     uint32_t addr; /* memory address, or the immediate value */
 } ea;
-
-static inline uint32_t size_mask(unsigned size)
-{
-    return size == 1 ? 0xFFu : (size == 2 ? 0xFFFFu : 0xFFFFFFFFu);
-}
-
-static inline uint32_t size_msb(unsigned size)
-{
-    return size == 1 ? 0x80u : (size == 2 ? 0x8000u : 0x80000000u);
-}
-
-static inline uint32_t sext8(uint32_t v)
-{
-    return (uint32_t)(int32_t)(int8_t)(uint8_t)v;
-}
-
-static inline uint32_t sext16(uint32_t v)
-{
-    return (uint32_t)(int32_t)(int16_t)(uint16_t)v;
-}
 
 /* ---------------------------------------------------------------------------------------------
  * Status register and stacks
@@ -128,6 +111,7 @@ void v2_m68k_set_ssp(v2_m68k_cpu *cpu, uint32_t value)
 static void halt(v2_m68k_cpu *cpu)
 {
     cpu->halted = true;
+    cpu->stop_cycle = 0;
     if (cpu->internal->abort_armed) {
         longjmp(cpu->internal->abort, 1);
     }
@@ -292,8 +276,8 @@ static void write_sized(v2_m68k_cpu *cpu, uint32_t address, unsigned size, uint3
  * vector read, so that TRAP, illegal opcodes and the like take 34 periods in
  * all, the opcode fetch included (CHK 40 + EA, division by zero 38 + EA).
  */
-static void exception_timed(v2_m68k_cpu *cpu, unsigned vector, uint32_t stacked_pc,
-                            unsigned internal)
+void v2_m68k_exception_timed(v2_m68k_cpu *cpu, unsigned vector, uint32_t stacked_pc,
+                             unsigned internal)
 {
     const uint16_t old = cpu->sr;
     uint32_t handler;
@@ -317,7 +301,26 @@ enum { EXCEPTION_INTERNAL = 10 };
 
 void v2_m68k_exception(v2_m68k_cpu *cpu, unsigned vector, uint32_t stacked_pc)
 {
-    exception_timed(cpu, vector, stacked_pc, EXCEPTION_INTERNAL);
+    v2_m68k_exception_timed(cpu, vector, stacked_pc, EXCEPTION_INTERNAL);
+}
+
+void v2_m68k_set_irq(v2_m68k_cpu *cpu, unsigned level)
+{
+    cpu->irq_level = level;
+    if (level == 7 || level > ((cpu->sr >> 8) & 7u)) {
+        cpu->stop_cycle = 0;
+    }
+}
+
+void v2_m68k_address_error(v2_m68k_cpu *cpu, uint32_t address, bool write)
+{
+    uint8_t bytes[2] = {0, 0};
+
+    /* The fault frame holds the opcode of the instruction that made the access. */
+    if (cpu->bus.fetch(cpu->bus.context, cpu->last_pc & V2_M68K_ADDRESS_MASK, bytes, 2) == 2) {
+        cpu->internal->opcode = (uint16_t)(bytes[0] << 8 | bytes[1]);
+    }
+    access_fault(cpu, V2_VEC_ADDRESS_ERROR, address, write, false);
 }
 
 void v2_m68k_return_from_exception(v2_m68k_cpu *cpu)
@@ -386,7 +389,7 @@ static uint32_t index_value(const v2_m68k_cpu *cpu, const v2_m68k_operand *o)
 {
     const uint32_t v = o->index < 8 ? cpu->d[o->index] : cpu->a[o->index - 8];
 
-    return o->index_long ? v : sext16(v);
+    return o->index_long ? v : v2_alu_sext16(v);
 }
 
 /* Byte accesses through A7 move it by two to keep the stack word-aligned. */
@@ -464,13 +467,13 @@ static uint32_t ea_read(v2_m68k_cpu *cpu, const ea *e, unsigned size)
 {
     switch (e->kind) {
     case K_D:
-        return cpu->d[e->reg] & size_mask(size);
+        return cpu->d[e->reg] & v2_alu_mask(size);
     case K_A:
-        return cpu->a[e->reg] & size_mask(size);
+        return cpu->a[e->reg] & v2_alu_mask(size);
     case K_MEM:
         return read_sized(cpu, e->addr, size);
     case K_IMM:
-        return e->addr & size_mask(size);
+        return e->addr & v2_alu_mask(size);
     case K_SR:
         return cpu->sr;
     case K_CCR:
@@ -486,7 +489,7 @@ static void ea_write(v2_m68k_cpu *cpu, const ea *e, unsigned size, uint32_t valu
 {
     switch (e->kind) {
     case K_D: {
-        const uint32_t mask = size_mask(size);
+        const uint32_t mask = v2_alu_mask(size);
 
         cpu->d[e->reg] = (cpu->d[e->reg] & ~mask) | (value & mask);
         break;
@@ -512,318 +515,7 @@ static void ea_write(v2_m68k_cpu *cpu, const ea *e, unsigned size, uint32_t valu
 }
 
 /* ---------------------------------------------------------------------------------------------
- * Condition codes and arithmetic
- */
-
-static void flags_logic(v2_m68k_cpu *cpu, unsigned size, uint32_t r)
-{
-    uint16_t sr = (uint16_t)(cpu->sr & ~(V2_SR_N | V2_SR_Z | V2_SR_V | V2_SR_C));
-
-    r &= size_mask(size);
-    if (r == 0) {
-        sr |= V2_SR_Z;
-    }
-    if (r & size_msb(size)) {
-        sr |= V2_SR_N;
-    }
-    cpu->sr = sr;
-}
-
-/* d + s + x. extended: ADDX rules for Z (cleared when non-zero, unchanged otherwise). */
-static uint32_t do_add(v2_m68k_cpu *cpu, unsigned size, uint32_t s, uint32_t d, uint32_t x,
-                       bool extended)
-{
-    const uint32_t mask = size_mask(size);
-    const uint32_t msb = size_msb(size);
-    uint32_t r;
-    uint16_t sr;
-
-    s &= mask;
-    d &= mask;
-    r = (s + d + x) & mask;
-    sr = (uint16_t)(cpu->sr & ~(V2_SR_X | V2_SR_N | V2_SR_V | V2_SR_C | (extended ? 0 : V2_SR_Z)));
-    if (((s & d) | (~r & d) | (s & ~r)) & msb) {
-        sr |= V2_SR_X | V2_SR_C;
-    }
-    if (((s ^ r) & (d ^ r)) & msb) {
-        sr |= V2_SR_V;
-    }
-    if (r & msb) {
-        sr |= V2_SR_N;
-    }
-    if (extended) {
-        if (r != 0) {
-            sr &= (uint16_t)~V2_SR_Z;
-        }
-    } else if (r == 0) {
-        sr |= V2_SR_Z;
-    }
-    cpu->sr = sr;
-    return r;
-}
-
-/* d - s - x. compare: CMP rules (X unchanged). */
-static uint32_t do_sub(v2_m68k_cpu *cpu, unsigned size, uint32_t s, uint32_t d, uint32_t x,
-                       bool extended, bool compare)
-{
-    const uint32_t mask = size_mask(size);
-    const uint32_t msb = size_msb(size);
-    uint32_t r;
-    uint16_t sr;
-    uint16_t cleared = V2_SR_N | V2_SR_V | V2_SR_C;
-
-    s &= mask;
-    d &= mask;
-    r = (d - s - x) & mask;
-    if (!compare) {
-        cleared |= V2_SR_X;
-    }
-    if (!extended) {
-        cleared |= V2_SR_Z;
-    }
-    sr = (uint16_t)(cpu->sr & ~cleared);
-    if (((s & ~d) | (r & ~d) | (s & r)) & msb) {
-        sr |= compare ? V2_SR_C : (V2_SR_X | V2_SR_C);
-    }
-    if (((s ^ d) & (r ^ d)) & msb) {
-        sr |= V2_SR_V;
-    }
-    if (r & msb) {
-        sr |= V2_SR_N;
-    }
-    if (extended) {
-        if (r != 0) {
-            sr &= (uint16_t)~V2_SR_Z;
-        }
-    } else if (r == 0) {
-        sr |= V2_SR_Z;
-    }
-    cpu->sr = sr;
-    return r;
-}
-
-static uint32_t x_bit(const v2_m68k_cpu *cpu)
-{
-    return (cpu->sr & V2_SR_X) ? 1u : 0u;
-}
-
-/* BCD addition dst + src + X; V and N follow the usual 68000 behaviour. */
-static uint32_t do_abcd(v2_m68k_cpu *cpu, uint32_t src, uint32_t dst)
-{
-    uint32_t r = (src & 0x0Fu) + (dst & 0x0Fu) + x_bit(cpu);
-    uint32_t v = ~r;
-    uint16_t sr = (uint16_t)(cpu->sr & ~(V2_SR_X | V2_SR_C | V2_SR_V | V2_SR_N));
-
-    if (r > 9) {
-        r += 6;
-    }
-    r += (src & 0xF0u) + (dst & 0xF0u);
-    if (r > 0x99) {
-        r -= 0xA0;
-        sr |= V2_SR_X | V2_SR_C;
-    }
-    v &= r;
-    if (v & 0x80u) {
-        sr |= V2_SR_V;
-    }
-    r &= 0xFFu;
-    if (r & 0x80u) {
-        sr |= V2_SR_N;
-    }
-    if (r != 0) {
-        sr &= (uint16_t)~V2_SR_Z;
-    }
-    cpu->sr = sr;
-    return r;
-}
-
-/* BCD subtraction dst - src - X. */
-static uint32_t do_sbcd(v2_m68k_cpu *cpu, uint32_t src, uint32_t dst)
-{
-    uint32_t r = (dst & 0x0Fu) - (src & 0x0Fu) - x_bit(cpu);
-    uint32_t v = ~r;
-    uint16_t sr = (uint16_t)(cpu->sr & ~(V2_SR_X | V2_SR_C | V2_SR_V | V2_SR_N));
-
-    if (r > 9) {
-        r -= 6;
-    }
-    r += (dst & 0xF0u) - (src & 0xF0u);
-    if (r > 0x99) {
-        r += 0xA0;
-        sr |= V2_SR_X | V2_SR_C;
-    }
-    r &= 0xFFu;
-    v &= r;
-    if (v & 0x80u) {
-        sr |= V2_SR_V;
-    }
-    if (r & 0x80u) {
-        sr |= V2_SR_N;
-    }
-    if (r != 0) {
-        sr &= (uint16_t)~V2_SR_Z;
-    }
-    cpu->sr = sr;
-    return r;
-}
-
-/* BCD negation 0 - dst - X. */
-static uint32_t do_nbcd(v2_m68k_cpu *cpu, uint32_t dst)
-{
-    uint32_t r = (0x9Au - (dst & 0xFFu) - x_bit(cpu)) & 0xFFu;
-    uint16_t sr = (uint16_t)(cpu->sr & ~(V2_SR_X | V2_SR_C | V2_SR_V | V2_SR_N));
-
-    if (r != 0x9A) {
-        uint32_t v = ~r;
-
-        if ((r & 0x0Fu) == 0x0A) {
-            r = (r & 0xF0u) + 0x10u;
-        }
-        r &= 0xFFu;
-        v &= r;
-        if (v & 0x80u) {
-            sr |= V2_SR_V;
-        }
-        if (r != 0) {
-            sr &= (uint16_t)~V2_SR_Z;
-        }
-        sr |= V2_SR_X | V2_SR_C;
-    } else {
-        r = 0;
-    }
-    if (r & 0x80u) {
-        sr |= V2_SR_N;
-    }
-    cpu->sr = sr;
-    return r;
-}
-
-/* Shifts and rotates by count (0-63). */
-static uint32_t do_shift(v2_m68k_cpu *cpu, unsigned mnemonic, unsigned size, uint32_t value,
-                         unsigned count)
-{
-    const uint32_t mask = size_mask(size);
-    const uint32_t msb = size_msb(size);
-    uint32_t v = value & mask;
-    uint32_t x = x_bit(cpu);
-    bool carry = false;
-    bool overflow = false;
-    uint16_t sr = (uint16_t)(cpu->sr & ~(V2_SR_N | V2_SR_Z | V2_SR_V | V2_SR_C));
-
-    if (count == 0) {
-        if (mnemonic == V2_OP_ROXL || mnemonic == V2_OP_ROXR) {
-            carry = x != 0;
-        }
-    } else {
-        for (unsigned i = 0; i < count; ++i) {
-            switch (mnemonic) {
-            case V2_OP_ASL: {
-                const uint32_t shifted = (v << 1) & mask;
-
-                carry = (v & msb) != 0;
-                if ((shifted ^ v) & msb) {
-                    overflow = true;
-                }
-                v = shifted;
-                break;
-            }
-            case V2_OP_LSL:
-                carry = (v & msb) != 0;
-                v = (v << 1) & mask;
-                break;
-            case V2_OP_ASR:
-                carry = (v & 1u) != 0;
-                v = (v >> 1) | (v & msb);
-                break;
-            case V2_OP_LSR:
-                carry = (v & 1u) != 0;
-                v >>= 1;
-                break;
-            case V2_OP_ROL:
-                carry = (v & msb) != 0;
-                v = ((v << 1) | (carry ? 1u : 0u)) & mask;
-                break;
-            case V2_OP_ROR:
-                carry = (v & 1u) != 0;
-                v = (v >> 1) | (carry ? msb : 0u);
-                break;
-            case V2_OP_ROXL:
-                carry = (v & msb) != 0;
-                v = ((v << 1) | x) & mask;
-                x = carry ? 1u : 0u;
-                break;
-            default: /* ROXR */
-                carry = (v & 1u) != 0;
-                v = (v >> 1) | (x ? msb : 0u);
-                x = carry ? 1u : 0u;
-                break;
-            }
-        }
-        if (mnemonic != V2_OP_ROL && mnemonic != V2_OP_ROR) {
-            sr = (uint16_t)((sr & ~V2_SR_X) | (carry ? V2_SR_X : 0));
-        }
-    }
-    if (carry) {
-        sr |= V2_SR_C;
-    }
-    if (overflow) {
-        sr |= V2_SR_V;
-    }
-    if (v == 0) {
-        sr |= V2_SR_Z;
-    }
-    if (v & msb) {
-        sr |= V2_SR_N;
-    }
-    cpu->sr = sr;
-    return v;
-}
-
-static bool condition(uint16_t sr, unsigned cond)
-{
-    const bool c = (sr & V2_SR_C) != 0;
-    const bool v = (sr & V2_SR_V) != 0;
-    const bool z = (sr & V2_SR_Z) != 0;
-    const bool n = (sr & V2_SR_N) != 0;
-
-    switch (cond & 15u) {
-    case 0:
-        return true;
-    case 1:
-        return false;
-    case 2:
-        return !c && !z;
-    case 3:
-        return c || z;
-    case 4:
-        return !c;
-    case 5:
-        return c;
-    case 6:
-        return !z;
-    case 7:
-        return z;
-    case 8:
-        return !v;
-    case 9:
-        return v;
-    case 10:
-        return !n;
-    case 11:
-        return n;
-    case 12:
-        return n == v;
-    case 13:
-        return n != v;
-    case 14:
-        return !z && n == v;
-    default:
-        return z || n != v;
-    }
-}
-
-/* ---------------------------------------------------------------------------------------------
- * Instruction groups
+ * Instruction groups (arithmetic and condition codes: m68k_alu.h)
  */
 
 /* Binary operation src, dst -> dst (ADD, SUB, AND, OR, EOR and their immediate forms). */
@@ -855,22 +547,22 @@ static void binary(v2_m68k_cpu *cpu, const v2_m68k_insn *in, unsigned op)
     dv = ea_read(cpu, &d, size);
     switch (op) {
     case V2_OP_ADD:
-        r = do_add(cpu, size, sv, dv, 0, false);
+        r = v2_alu_add(cpu, size, sv, dv, 0, false);
         break;
     case V2_OP_SUB:
-        r = do_sub(cpu, size, sv, dv, 0, false, false);
+        r = v2_alu_sub(cpu, size, sv, dv, 0, false, false);
         break;
     case V2_OP_AND:
         r = dv & sv;
-        flags_logic(cpu, size, r);
+        v2_alu_logic(cpu, size, r);
         break;
     case V2_OP_OR:
         r = dv | sv;
-        flags_logic(cpu, size, r);
+        v2_alu_logic(cpu, size, r);
         break;
     default:
         r = dv ^ sv;
-        flags_logic(cpu, size, r);
+        v2_alu_logic(cpu, size, r);
         break;
     }
     ea_write(cpu, &d, size, r);
@@ -893,14 +585,14 @@ static void compare(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
     resolve(cpu, &in->op[1], size, &d);
     if (in->mnemonic == V2_OP_CMPA) {
         if (size == 2) {
-            sv = sext16(sv);
+            sv = v2_alu_sext16(sv);
         }
-        do_sub(cpu, 4, sv, cpu->a[d.reg], 0, false, true);
+        v2_alu_sub(cpu, 4, sv, cpu->a[d.reg], 0, false, true);
         cpu->cycles += 2;
         return;
     }
     dv = ea_read(cpu, &d, size);
-    do_sub(cpu, size, sv, dv, 0, false, true);
+    v2_alu_sub(cpu, size, sv, dv, 0, false, true);
     if (size == 4 && d.kind == K_D) {
         cpu->cycles += 2; /* CMP.L <ea>,Dn: 6 + EA; CMPI.L #,Dn: 14 */
     }
@@ -925,7 +617,7 @@ static void unary(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
         }
         return;
     case V2_OP_TST:
-        flags_logic(cpu, size, ea_read(cpu, &d, size));
+        v2_alu_logic(cpu, size, ea_read(cpu, &d, size));
         return;
     default:
         break;
@@ -934,19 +626,19 @@ static void unary(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
     switch (in->mnemonic) {
     case V2_OP_NOT:
         r = ~v;
-        flags_logic(cpu, size, r);
+        v2_alu_logic(cpu, size, r);
         break;
     case V2_OP_NEG:
-        r = do_sub(cpu, size, v, 0, 0, false, false);
+        r = v2_alu_sub(cpu, size, v, 0, 0, false, false);
         break;
     case V2_OP_NEGX:
-        r = do_sub(cpu, size, v, 0, x_bit(cpu), true, false);
+        r = v2_alu_sub(cpu, size, v, 0, v2_alu_x(cpu), true, false);
         break;
     case V2_OP_NBCD:
-        r = do_nbcd(cpu, v);
+        r = v2_alu_nbcd(cpu, v);
         break;
     default: /* TAS */
-        flags_logic(cpu, 1, v);
+        v2_alu_logic(cpu, 1, v);
         r = v | 0x80u;
         break;
     }
@@ -976,16 +668,16 @@ static void extended(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
     dv = ea_read(cpu, &d, size);
     switch (in->mnemonic) {
     case V2_OP_ADDX:
-        r = do_add(cpu, size, sv, dv, x_bit(cpu), true);
+        r = v2_alu_add(cpu, size, sv, dv, v2_alu_x(cpu), true);
         break;
     case V2_OP_SUBX:
-        r = do_sub(cpu, size, sv, dv, x_bit(cpu), true, false);
+        r = v2_alu_sub(cpu, size, sv, dv, v2_alu_x(cpu), true, false);
         break;
     case V2_OP_ABCD:
-        r = do_abcd(cpu, sv, dv);
+        r = v2_alu_abcd(cpu, sv, dv);
         break;
     default:
-        r = do_sbcd(cpu, sv, dv);
+        r = v2_alu_sbcd(cpu, sv, dv);
         break;
     }
     ea_write(cpu, &d, size, r);
@@ -999,88 +691,6 @@ static void extended(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
     } else {
         cpu->cycles -= 2; /* -(Ay),-(Ax): 18, .L 30, the two decrements overlapping */
     }
-}
-
-/*
- * Execution times without the effective address, opcode fetch included.
- * MULU: 38 + 2n, n the number of ones in the source; MULS: 38 + 2n, n the
- * number of 01 or 10 pairs in the source with a zero appended below it.
- */
-static unsigned mul_cycles(bool is_signed, uint16_t source)
-{
-    uint32_t bits = source;
-    unsigned n = 0;
-
-    if (is_signed) {
-        const uint32_t x = (uint32_t)source << 1;
-
-        bits = (x ^ (x >> 1)) & 0xFFFFu;
-    }
-    for (; bits != 0; bits &= bits - 1u) {
-        ++n;
-    }
-    return 38u + 2u * n;
-}
-
-/*
- * Division times follow the steps of the 68000's division algorithm (as
- * measured on the chip by J. Cwik): an overflow is detected at once, then
- * each of the 15 quotient bits costs according to the partial remainders.
- */
-static unsigned divu_cycles(uint32_t dividend, uint16_t divisor)
-{
-    const uint32_t hdivisor = (uint32_t)divisor << 16;
-    unsigned mcycles = 38;
-
-    if ((dividend >> 16) >= divisor) {
-        return 10;
-    }
-    for (unsigned i = 0; i < 15; ++i) {
-        const uint32_t before = dividend;
-
-        dividend <<= 1;
-        if (before & 0x80000000u) {
-            dividend -= hdivisor;
-        } else {
-            mcycles += 2;
-            if (dividend >= hdivisor) {
-                dividend -= hdivisor;
-                --mcycles;
-            }
-        }
-    }
-    return mcycles * 2u;
-}
-
-static unsigned divs_cycles(int32_t dividend, int16_t divisor)
-{
-    const uint32_t adividend = dividend < 0 ? 0u - (uint32_t)dividend : (uint32_t)dividend;
-    const uint32_t adivisor = divisor < 0 ? (uint32_t)(0 - (int32_t)divisor) : (uint32_t)divisor;
-    unsigned mcycles = 6;
-    uint32_t quotient;
-
-    if (dividend < 0) {
-        ++mcycles;
-    }
-    if ((adividend >> 16) >= adivisor) {
-        return (mcycles + 2u) * 2u;
-    }
-    quotient = adividend / adivisor;
-    mcycles += 55;
-    if (divisor >= 0) {
-        if (dividend >= 0) {
-            --mcycles;
-        } else {
-            ++mcycles;
-        }
-    }
-    for (unsigned i = 0; i < 15; ++i) {
-        if ((quotient & 0x8000u) == 0) {
-            ++mcycles;
-        }
-        quotient <<= 1;
-    }
-    return mcycles * 2u;
 }
 
 static void muldiv(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
@@ -1098,8 +708,8 @@ static void muldiv(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
 
         cpu->d[reg] = r;
         cpu->sr = sr;
-        flags_logic(cpu, 4, r);
-        cpu->cycles += mul_cycles(false, (uint16_t)sv) - 4u;
+        v2_alu_logic(cpu, 4, r);
+        cpu->cycles += v2_alu_mul_cycles(false, (uint16_t)sv) - 4u;
         return;
     }
     case V2_OP_MULS: {
@@ -1107,8 +717,8 @@ static void muldiv(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
             (uint32_t)((int32_t)(int16_t)(uint16_t)cpu->d[reg] * (int32_t)(int16_t)(uint16_t)sv);
 
         cpu->d[reg] = r;
-        flags_logic(cpu, 4, r);
-        cpu->cycles += mul_cycles(true, (uint16_t)sv) - 4u;
+        v2_alu_logic(cpu, 4, r);
+        cpu->cycles += v2_alu_mul_cycles(true, (uint16_t)sv) - 4u;
         return;
     }
     case V2_OP_DIVU: {
@@ -1117,11 +727,11 @@ static void muldiv(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
 
         if (sv == 0) {
             cpu->sr = sr;
-            exception_timed(cpu, V2_VEC_ZERO_DIVIDE, cpu->pc, 14);
+            v2_m68k_exception_timed(cpu, V2_VEC_ZERO_DIVIDE, cpu->pc, 14);
             return;
         }
         quotient = dividend / sv;
-        cpu->cycles += divu_cycles(dividend, (uint16_t)sv) - 4u;
+        cpu->cycles += v2_alu_divu_cycles(dividend, (uint16_t)sv) - 4u;
         if (quotient > 0xFFFFu) {
             cpu->sr = (uint16_t)(sr | V2_SR_V | V2_SR_N);
             return;
@@ -1144,10 +754,10 @@ static void muldiv(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
 
         if (divisor == 0) {
             cpu->sr = sr;
-            exception_timed(cpu, V2_VEC_ZERO_DIVIDE, cpu->pc, 14);
+            v2_m68k_exception_timed(cpu, V2_VEC_ZERO_DIVIDE, cpu->pc, 14);
             return;
         }
-        cpu->cycles += divs_cycles(dividend, (int16_t)divisor) - 4u;
+        cpu->cycles += v2_alu_divs_cycles(dividend, (int16_t)divisor) - 4u;
         if (dividend == INT32_MIN && divisor == -1) {
             cpu->sr = (uint16_t)(sr | V2_SR_V | V2_SR_N);
             return;
@@ -1179,7 +789,7 @@ static void shift(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
 
         resolve(cpu, &in->op[0], 2, &d);
         v = ea_read(cpu, &d, 2);
-        ea_write(cpu, &d, 2, do_shift(cpu, in->mnemonic, 2, v, 1));
+        ea_write(cpu, &d, 2, v2_alu_shift(cpu, in->mnemonic, 2, v, 1));
         return;
     }
     {
@@ -1187,8 +797,8 @@ static void shift(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
         const unsigned reg = in->op[1].reg;
         const unsigned count =
             in->op[0].mode == V2_AM_IMM ? in->op[0].value : (cpu->d[in->op[0].reg] & 63u);
-        const uint32_t mask = size_mask(size);
-        const uint32_t r = do_shift(cpu, in->mnemonic, size, cpu->d[reg], count);
+        const uint32_t mask = v2_alu_mask(size);
+        const uint32_t r = v2_alu_shift(cpu, in->mnemonic, size, cpu->d[reg], count);
 
         cpu->d[reg] = (cpu->d[reg] & ~mask) | (r & mask);
         cpu->cycles += 2u + 2u * count + (size == 4 ? 2u : 0u); /* 6 + 2n, .L 8 + 2n */
@@ -1295,7 +905,7 @@ static void movem(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
                 uint32_t v = read_sized(cpu, address, size);
 
                 if (size == 2) {
-                    v = sext16(v);
+                    v = v2_alu_sext16(v);
                 }
                 if (i < 8) {
                     cpu->d[i] = v;
@@ -1368,7 +978,7 @@ static void move(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
         }
         return; /* MOVE to or from SR, to CCR, and MOVE USP leave the flags alone */
     }
-    flags_logic(cpu, size, v);
+    v2_alu_logic(cpu, size, v);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1378,25 +988,6 @@ static void move(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
 static bool indexed(const v2_m68k_operand *o)
 {
     return o->mode == V2_AM_AN_INDEX || o->mode == V2_AM_PC_INDEX;
-}
-
-/*
- * Internal time of JMP and JSR by addressing mode, beyond the words fetched:
- * JMP takes 8 with (An), 10 with d16(An), (xxx).W or d16(PC), 12 with (xxx).L
- * and 14 indexed; JSR 8 more for the return address.
- */
-static unsigned jump_extra(const v2_m68k_operand *o)
-{
-    switch (o->mode) {
-    case V2_AM_AN_IND:
-    case V2_AM_AN_INDEX:
-    case V2_AM_PC_INDEX:
-        return 4;
-    case V2_AM_ABS_L:
-        return 0;
-    default:
-        return 2;
-    }
 }
 
 static void execute(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
@@ -1417,12 +1008,12 @@ static void execute(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
 
         resolve(cpu, &in->op[0], size, &e);
         v = ea_read(cpu, &e, size);
-        cpu->a[in->op[1].reg] = size == 2 ? sext16(v) : v;
+        cpu->a[in->op[1].reg] = size == 2 ? v2_alu_sext16(v) : v;
         break;
     }
     case V2_OP_MOVEQ:
         cpu->d[in->op[1].reg] = in->op[0].value;
-        flags_logic(cpu, 4, in->op[0].value);
+        v2_alu_logic(cpu, 4, in->op[0].value);
         break;
     case V2_OP_MOVEM:
         movem(cpu, in);
@@ -1460,7 +1051,7 @@ static void execute(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
         resolve(cpu, &in->op[0], size, &e);
         v = ea_read(cpu, &e, size);
         if (size == 2) {
-            v = sext16(v);
+            v = v2_alu_sext16(v);
         }
         if (in->mnemonic == V2_OP_ADDA) {
             cpu->a[in->op[1].reg] += v;
@@ -1519,11 +1110,11 @@ static void execute(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
         uint32_t *reg = &cpu->d[in->op[0].reg];
 
         if (size == 2) {
-            *reg = (*reg & 0xFFFF0000u) | (sext8(*reg) & 0xFFFFu);
-            flags_logic(cpu, 2, *reg);
+            *reg = (*reg & 0xFFFF0000u) | (v2_alu_sext8(*reg) & 0xFFFFu);
+            v2_alu_logic(cpu, 2, *reg);
         } else {
-            *reg = sext16(*reg);
-            flags_logic(cpu, 4, *reg);
+            *reg = v2_alu_sext16(*reg);
+            v2_alu_logic(cpu, 4, *reg);
         }
         break;
     }
@@ -1531,7 +1122,7 @@ static void execute(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
         uint32_t *reg = &cpu->d[in->op[0].reg];
 
         *reg = *reg >> 16 | *reg << 16;
-        flags_logic(cpu, 4, *reg);
+        v2_alu_logic(cpu, 4, *reg);
         break;
     }
     case V2_OP_EXG: {
@@ -1558,13 +1149,13 @@ static void execute(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
     case V2_OP_JMP:
         resolve(cpu, &in->op[0], 4, &e);
         cpu->pc = e.addr;
-        cpu->cycles += jump_extra(&in->op[0]);
+        cpu->cycles += v2_alu_jump_extra(in->op[0].mode);
         break;
     case V2_OP_JSR:
         resolve(cpu, &in->op[0], 4, &e);
         v2_m68k_push32(cpu, next);
         cpu->pc = e.addr;
-        cpu->cycles += jump_extra(&in->op[0]);
+        cpu->cycles += v2_alu_jump_extra(in->op[0].mode);
         break;
     case V2_OP_BRA:
         cpu->pc = in->target;
@@ -1576,7 +1167,7 @@ static void execute(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
         cpu->cycles += in->length == 2 ? 6u : 2u; /* 18 */
         break;
     case V2_OP_BCC:
-        if (condition(cpu->sr, in->cond)) {
+        if (v2_alu_condition(cpu->sr, in->cond)) {
             cpu->pc = in->target;
             cpu->cycles += in->length == 2 ? 6u : 2u; /* taken: 10 */
         } else {
@@ -1584,7 +1175,7 @@ static void execute(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
         }
         break;
     case V2_OP_DBCC:
-        if (!condition(cpu->sr, in->cond)) {
+        if (!v2_alu_condition(cpu->sr, in->cond)) {
             uint32_t *reg = &cpu->d[in->op[0].reg];
             const uint32_t count = (*reg - 1u) & 0xFFFFu;
 
@@ -1600,7 +1191,7 @@ static void execute(v2_m68k_cpu *cpu, const v2_m68k_insn *in)
         }
         break;
     case V2_OP_SCC: {
-        const bool set = condition(cpu->sr, in->cond);
+        const bool set = v2_alu_condition(cpu->sr, in->cond);
 
         resolve(cpu, &in->op[0], 1, &e);
         ea_write(cpu, &e, 1, set ? 0xFFu : 0u);
@@ -1746,13 +1337,17 @@ static void step(v2_m68k_cpu *cpu)
         }
         return;
     }
-    for (unsigned i = 0; i < cpu->watch_count; ++i) {
-        if (cpu->watch[i] == pc && cpu->watcher != NULL) {
-            cpu->watcher(cpu->watch_context, cpu, pc);
-            if (cpu->pc != pc || cpu->halted) {
-                return; /* the watcher redirected execution */
+    if (cpu->watch_done == pc) {
+        cpu->watch_done = 1; /* the run loop called the watcher for this instruction */
+    } else {
+        for (unsigned i = 0; i < cpu->watch_count; ++i) {
+            if (cpu->watch[i] == pc && cpu->watcher != NULL) {
+                cpu->watcher(cpu->watch_context, cpu, pc);
+                if (cpu->pc != pc || cpu->halted) {
+                    return; /* the watcher redirected execution */
+                }
+                break;
             }
-            break;
         }
     }
     if (cpu->exec_map != NULL) {
@@ -1774,8 +1369,69 @@ static void step(v2_m68k_cpu *cpu)
     }
     execute(cpu, insn);
     if (tracing && !cpu->halted) {
-        exception_timed(cpu, V2_VEC_TRACE, cpu->pc, 14); /* 34 */
+        v2_m68k_exception_timed(cpu, V2_VEC_TRACE, cpu->pc, 14); /* 34 */
     }
+}
+
+/* The watcher of pc, if it is watched; true when it moved the PC or halted the CPU. */
+static bool call_watcher(v2_m68k_cpu *cpu, uint32_t pc)
+{
+    for (unsigned i = 0; i < cpu->watch_count; ++i) {
+        if (cpu->watch[i] == pc && cpu->watcher != NULL) {
+            cpu->pc = pc;
+            cpu->last_pc = pc;
+            cpu->watcher(cpu->watch_context, cpu, pc);
+            return cpu->pc != pc || cpu->halted;
+        }
+    }
+    return false;
+}
+
+bool v2_m68k_native_watch(v2_m68k_cpu *cpu, uint32_t pc)
+{
+    if (cpu->watch_done == pc) {
+        cpu->watch_done = 1;
+        return false;
+    }
+    if (cpu->watch_outside_native) {
+        for (unsigned i = 0; i < cpu->watch_count; ++i) {
+            if (cpu->watch[i] == pc && cpu->watcher != NULL) {
+                cpu->pc = pc; /* back to the run loop, which calls the watcher */
+                return true;
+            }
+        }
+        return false;
+    }
+    return call_watcher(cpu, pc);
+}
+
+/*
+ * Offers the next instruction to the native code. The watcher of its address
+ * runs first (it may load the program the native code is looked up in), and
+ * only once whoever executes the instruction. True when something was done.
+ */
+static bool native_step(v2_m68k_cpu *cpu, uint64_t end)
+{
+    const uint32_t pc = cpu->pc & V2_M68K_ADDRESS_MASK;
+    bool done;
+
+    if ((pc & 1u) != 0 || (cpu->sr & V2_SR_T) != 0 ||
+        (pc >= cpu->hook_start && pc < cpu->hook_end && cpu->hook != NULL)) {
+        return false;
+    }
+    cpu->pc = pc;
+    if (cpu->watch_count != 0 && cpu->watch_done != pc) {
+        if (call_watcher(cpu, pc)) {
+            return true;
+        }
+        cpu->watch_done = pc;
+    }
+    cpu->stop_cycle = end;
+    done = cpu->native_enter(cpu->native_context, cpu);
+    if (done) {
+        cpu->watch_done = 1;
+    }
+    return done;
 }
 
 uint64_t v2_m68k_run(v2_m68k_cpu *cpu, uint64_t cycles)
@@ -1793,6 +1449,7 @@ uint64_t v2_m68k_run(v2_m68k_cpu *cpu, uint64_t cycles)
     if (setjmp(in->abort) != 0) {
         /* An access fault or a halt ended the instruction; the exception is set up. */
         in->group0 = false;
+        cpu->watch_done = 1;
     }
     while (!cpu->halted && !cpu->yield && cpu->cycles < end) {
         if (cpu->irq_level != 0 && check_interrupts(cpu)) {
@@ -1802,10 +1459,36 @@ uint64_t v2_m68k_run(v2_m68k_cpu *cpu, uint64_t cycles)
             cpu->cycles = end;
             break;
         }
+        if (cpu->native_enter != NULL && native_step(cpu, end)) {
+            continue;
+        }
         step(cpu);
     }
     in->abort_armed = false;
     return cpu->cycles - start;
+}
+
+uint64_t v2_m68k_interpret(v2_m68k_cpu *cpu, uint64_t count)
+{
+    struct v2_m68k_internal *in = cpu->internal;
+    const bool armed = in->abort_armed;
+    jmp_buf saved;
+    volatile uint64_t done = 0;
+
+    /* May run inside v2_m68k_run() (from native code checks): its abort point is kept. */
+    memcpy(saved, in->abort, sizeof saved);
+    in->abort_armed = true;
+    if (setjmp(in->abort) != 0) {
+        in->group0 = false;
+        ++done; /* the faulting instruction counts */
+    }
+    while (done < count && !cpu->halted && !cpu->stopped) {
+        step(cpu);
+        ++done;
+    }
+    memcpy(in->abort, saved, sizeof saved);
+    in->abort_armed = armed;
+    return done;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1824,6 +1507,7 @@ bool v2_m68k_init(v2_m68k_cpu *cpu, const v2_m68k_bus *bus)
     }
     cpu->bus = *bus;
     cpu->sr = V2_SR_S | V2_SR_IPL;
+    cpu->watch_done = 1;
     return true;
 }
 
