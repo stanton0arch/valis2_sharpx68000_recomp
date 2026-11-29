@@ -25,8 +25,9 @@
  * whether it left the screen, counts its animation frames and puts it on the
  * screen as a block of 16x16 sprites, taken in turn from sprite 36 on.
  *
- * Yuko's own action, the tests of the objects against Yuko, her shots and
- * the scenery, and the status bar are not rewritten yet: the C calls the
+ * The tests of the objects against Yuko, her sword, her shots and as ground
+ * under her feet, and the items she picks up, are those of scenery.h. Yuko's
+ * own action and the status bar are not rewritten yet: the C calls the
  * translated code for them.
  */
 #ifndef V2_VALIS2_OBJECTS_H
@@ -214,6 +215,7 @@ void object_free_shot(v2r_ctx *r);
 
 /* object_actions.c */
 void object_act(v2r_ctx *r);
+void item_remove(v2r_ctx *r);
 
 /* object_motion.c */
 void object_move(v2r_ctx *r);

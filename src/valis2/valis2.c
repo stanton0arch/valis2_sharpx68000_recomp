@@ -8,6 +8,7 @@
 
 #include "valis2/objects.h"
 #include "valis2/routines.h"
+#include "valis2/scenery.h"
 #include "valis2/sound.h"
 
 /* The routines made at run time from the copies' addresses; out NULL counts them. */
@@ -33,6 +34,11 @@ static const table k_tables[] = {
     {v2_object_actions, &v2_object_action_count},
     {v2_object_motion, &v2_object_motion_count},
     {v2_object_sprites, &v2_object_sprite_count},
+    {v2_scroll_table, &v2_scroll_table_count},
+    {v2_scenery_table, &v2_scenery_table_count},
+    {v2_yuko_scenery_table, &v2_yuko_scenery_table_count},
+    {v2_collisions_table, &v2_collisions_table_count},
+    {v2_items_table, &v2_items_table_count},
 };
 
 const v2r_routine *v2_valis2_routines(size_t *count)

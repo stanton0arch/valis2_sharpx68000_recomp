@@ -5,6 +5,7 @@
  * object's fields; most set a field from the first argument.
  */
 #include "valis2/objects.h"
+#include "valis2/scenery.h"
 
 enum {
     V_SHOT_STRENGTHS = 0x097608, /* words: by weapon (8 bytes) and level */
@@ -31,8 +32,6 @@ enum {
     SPRITE_PALETTE_14 = 0xE823C0, /* colour 0 of sprite palette block 14 */
     STATUS_HEALTH = 0x088DC8,     /* translated: the object's health on the status bar */
     FM_EFFECT = 0x08C0E2,         /* the FM effect V_FM_EFFECT (sound_calls.c) */
-    SCROLL_ADD = 0x086FF4,        /* translated: scenery scroll */
-    SCROLL_SET = 0x086FFE,
     LOAD_FILE = 0x08156A, /* translated: a file of the act loaded */
     SHOT_COUNT = 200
 };
@@ -291,9 +290,9 @@ static void scroll(v2r_ctx *r, uint32_t x, uint32_t y, bool add)
     o_wr16(r, x, dx);
     o_wr16(r, y, dy);
     if (add) {
-        v2r_call(r, SCROLL_ADD);
+        scroll_positions(r);
     }
-    v2r_call(r, SCROLL_SET);
+    scroll_registers(r);
 }
 
 static void cmd_scroll_add(v2r_ctx *r)

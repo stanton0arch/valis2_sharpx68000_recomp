@@ -16,6 +16,7 @@
  *  - Yuko acts on her own (translated code).
  */
 #include "valis2/objects.h"
+#include "valis2/scenery.h"
 
 enum {
     V_SHOTS_HELD = 0x098F02, /* word: set: the shots do not act */
@@ -37,10 +38,6 @@ enum {
     SHOT_COUNT = 200,
     HIT_PALETTE = 13,
     YUKO_ACTION = 0x084E28,   /* translated: Yuko's own action */
-    TOUCHES_YUKO = 0x08431E,  /* translated: an enemy tested against Yuko */
-    HIT_BY_SHOTS = 0x0844A2,  /* translated: an enemy tested against Yuko's shots */
-    UNDER_YUKO = 0x0840F8,    /* translated: an object Yuko can stand on */
-    PICKED_UP = 0x08470A,     /* translated: an item tested against Yuko */
     STATUS_HEALTH = 0x088DC8, /* translated: the object's health on the status bar */
     WAIT_DISPLAY = 0x08C2D4,  /* the frame waited for: the display, then the blank */
     WAIT_BLANK = 0x08C2E0
@@ -424,7 +421,7 @@ static void enemy_draw(v2r_ctx *r)
         }
     }
     if (next == TEST_YUKO) {
-        v2r_call(r, TOUCHES_YUKO);
+        object_touches_yuko(r);
         if (o_rd16(r, V_PAUSE) != 0) {
             pause_six_frames(r);
             next = COLOUR;
@@ -439,12 +436,12 @@ static void enemy_draw(v2r_ctx *r)
         }
     }
     if (next == TEST_SHOTS) {
-        v2r_call(r, HIT_BY_SHOTS);
+        object_hit_by_shots(r);
         v2r_set_a(r, 0, fields);
         next = o_rd8(r, fields + F_SOLID) != 0 ? TEST_GROUND : CHECK;
     }
     if (next == TEST_GROUND) {
-        v2r_call(r, UNDER_YUKO);
+        object_under_yuko(r);
         next = CHECK;
     }
     if (next == CHECK) {
@@ -515,7 +512,7 @@ static void enemy_act(v2r_ctx *r)
 }
 
 /* An item removed: its number forgotten, the object ended. */
-static void item_remove(v2r_ctx *r)
+void item_remove(v2r_ctx *r)
 {
     const uint32_t fields = object_fields(r);
 
@@ -555,7 +552,7 @@ static void item_act(v2r_ctx *r)
         }
     }
     object_item_sprite(r);
-    v2r_call(r, PICKED_UP);
+    item_picked_up(r);
 }
 
 /*
