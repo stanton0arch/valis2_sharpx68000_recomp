@@ -153,7 +153,7 @@ static void count_digits(v2r_ctx *r, const script_engine *s)
  * last digit (above it, the upper word of the last product), and D2, D3 as
  * the weighing of the last but one digit leaves them.
  */
-static void parse_decimal(v2r_ctx *r, const script_engine *s)
+void script_parse_decimal(v2r_ctx *r, const script_engine *s)
 {
     uint32_t at;
     uint16_t count;
@@ -212,7 +212,7 @@ void script_find_variable(v2r_ctx *r, const script_engine *s)
     if (first >= '0' && first <= '9') {
         v2r_wr32(r, s->digits_text, s->word);
         v2r_wr32(r, s->number_out, s->term);
-        parse_decimal(r, s);
+        script_parse_decimal(r, s);
         wr16(r, s->variable, 0);
         return;
     }
@@ -632,7 +632,7 @@ static void count_digits_routine(v2r_ctx *r)
 
 static void parse_decimal_routine(v2r_ctx *r)
 {
-    parse_decimal(r, v2r_data(r));
+    script_parse_decimal(r, v2r_data(r));
 }
 
 static void find_variable_routine(v2r_ctx *r)

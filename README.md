@@ -222,12 +222,19 @@ system software completes, without making their effects, the IOCS calls that
 need nothing but the registers (supervisor mode, keys, font address, cursor,
 scroll registers...). A rewrite may call translated code itself (`v2r_call`,
 `v2r_trap`, `v2r_iocs`): routines not rewritten yet, the sound driver, the
-system. A comparison is skipped when the translated routine goes further:
-another exception or system call (a disk access, a drawing call), a register
-that changes how video memory behaves, a register read back after a write when
-its reads do not give the write back, code that is not translated, a stop, or
-more cycles than its budget (a wait for the display does not end in a run with
-no interrupt).
+system. Nothing runs between two reads in these runs, so the bit of the MFP's
+input port that tells the display from the vertical blank changes at each read
+of it (the first read giving it as it is): a wait for the frame ends after a
+read or two, and every read of that port is compared, in order, with the
+device writes (a rewrite waits as its routine does). A comparison is skipped
+when the translated routine goes further: another exception or system call (a
+disk access, a drawing call), a register that changes how video memory
+behaves, a register read back after a write when its reads do not give the
+write back, code that is not translated, a stop, or more cycles than its
+budget (a wait for a counter that an interrupt moves never ends in a run with
+no interrupt). A routine whose loop goes back to its own first instruction (a
+two-instruction wait) is not attached: each turn would count as a call; it is
+compared as part of its callers.
 
 Rewritten so far:
 
@@ -236,8 +243,15 @@ Rewritten so far:
 | `files.c` | The file reader of VAL1, the act overlays, MMODE and ENDING: finding a file in the directory copy, following its FAT12 chain, the `_B_READ` parameters of a sector (18 copies) |
 | `lzss.c` | The LZSS decoder of the `.A68` files and of the data packed the same way, with its window and its template (25 copies in 9 programs) |
 | `script.c` | The script engine of the cutscenes (the opening in GLANG, its copy in VAL1): words, keyword and variable tables, numbers, expressions, conditions and assignments, argument lists, the compilation of a script (20 routines per copy) |
-| `script_commands.c` | Its flow (WHILE, IF, GOSUB, RETURN, SEIGYO, END) and the commands that set palettes, clear a graphic page, scroll the text, or hand their arguments to the display and sound routines (49 routines in GLANG, 48 in VAL1) |
+| `script_commands.c` | Its flow (WHILE, IF, GOSUB, RETURN, SEIGYO, END) and the commands that set palettes, clear a graphic page, scroll the text, or hand their arguments to the display routines (rewritten, below) and the sound routines (49 routines in GLANG, 48 in VAL1) |
 | `script_engines.c` | Where each copy of the engine keeps its things |
+| `palettes.c` | The display library of the cutscenes (GLANG, its copy in VAL1, also used by VAL1's own screens), palettes: the graphic and text palettes kept in memory, the fades towards them (GJIWA, the text fade), GPACLS, GJALL, waits for the frame; VAL1's WAIT |
+| `pages.c` | Graphic pages shown (APAGE, `_VPAGE`) and scrolled (HOME, SCROLL, `_HOME`), the text screen shown or hidden, rectangles of text VRAM filled (TFILL) |
+| `rectangles.c` | Rectangles of a graphic page kept and put back (GET, PUT), whole or dissolved in eight calls, opaque or transparent |
+| `text.c` | Text: glyphs from the font (`_FNTADR`) or from the program, in the planes of a colour; the writer (at a cursor or in a window, new lines, scrolling, comments); MOJI, WMOJI with its hooks (SEIGYO blocks, SEIMOJI, ENDSEI) |
+| `windows.c` | The 17 windows: their definition and their frames (corners, edges, background) |
+| `pcg.c` | VAL1's copies to and from the sprite patterns: Yuko's patterns from text VRAM, patterns made from blocks in text form, the pattern memory saved and refilled |
+| `display_libraries.c` | Where each copy of the display library keeps its things (60 routines in GLANG, 70 in VAL1) |
 
 ## Running
 

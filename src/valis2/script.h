@@ -48,15 +48,17 @@ typedef struct script_code {
         command_mkouka, command_mkload, command_mloop, command_mfout, command_fmkouka,
         command_ghencls, command_gpacls, command_gjiwa, command_window, command_bgmask,
         command_scrollm;
-    /* What the commands hand over to (not rewritten). */
-    uint32_t scroll_routine, home_routine, fill_routine, music_start, music_stop,
-        music_wait_routine, effect_routine, effects_load, fade_out, fm_effect, ghencls_routine,
-        gpacls_routine, gjiwa_routine, window_open, window_draw, bgmask_routine;
+    /* What the commands hand over to (not rewritten; the display ones are, see display.h). */
+    uint32_t music_start, music_stop, music_wait_routine, effect_routine, effects_load, fade_out,
+        fm_effect, bgmask_routine;
 } script_code;
+
+struct display_library;
 
 /* Where one copy of the engine keeps its things (listing addresses). */
 typedef struct script_engine {
     script_code code;
+    const struct display_library *display; /* the display library of the same program */
 
     /* The script and its compiled form. */
     uint32_t start;    /* long: the script's text */
@@ -173,6 +175,15 @@ enum {
 void script_read_word(v2r_ctx *r, const script_engine *s);
 void script_find_word(v2r_ctx *r, const script_engine *s, uint32_t table);
 void script_find_variable(v2r_ctx *r, const script_engine *s);
+/* The decimal number at digits_text, its value written where number_out points. */
+void script_parse_decimal(v2r_ctx *r, const script_engine *s);
+
+/*
+ * script_commands.c: supervisor mode (IOCS _B_SUPER), entered and left around
+ * the accesses to the video registers and memories.
+ */
+void script_enter_supervisor(v2r_ctx *r, const script_engine *s);
+void script_leave_supervisor(v2r_ctx *r, const script_engine *s);
 void script_evaluate(v2r_ctx *r, const script_engine *s);
 void script_condition(v2r_ctx *r, const script_engine *s);
 void script_skip_past(v2r_ctx *r, uint32_t pattern);

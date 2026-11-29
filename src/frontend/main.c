@@ -1133,6 +1133,9 @@ static bool start_native(session *s, char *message, size_t capacity)
         shadow.read_register = shadow_read_register;
         shadow.register_kind = shadow_register_kind;
         shadow.system_call = shadow_system_call;
+        /* The game waits for the frame on the MFP's input port, vertical display bit. */
+        shadow.frame_register = 0xE88001u + 2u * V2_MFP_GPIP;
+        shadow.frame_bits = V2_GPIP_VDISP;
         v2_native_set_shadow(s->native, &shadow);
         v2_native_attach_rewrites(s->native, routines, count);
     } else {

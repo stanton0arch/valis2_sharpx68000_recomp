@@ -23,6 +23,7 @@ enum {
     STORED = 0xE80018,  /* registers whose reads do (8 bytes) */
     MAPPING = 0xE8002A, /* a register that changes how memory behaves */
     STATUS = 0xE90003,  /* written: data; read: a status */
+    FRAME = 0xE88009,   /* polled for the frame: bit 4 changes at each read, bit 6 is set */
     STACK = 0x8000,
     RETURN = 0x3000,
     SPAN = 0x1000,                         /* the toy module: $2000-$2FFF */
@@ -36,6 +37,7 @@ typedef struct toy_memory {
     uint8_t stored[8];
     unsigned device_reads;
     unsigned device_writes;
+    unsigned frame_reads;
 } toy_memory;
 
 static toy_memory g_mem;
@@ -44,6 +46,9 @@ static uint8_t t_value8(const toy_memory *m, uint32_t a)
 {
     if (a < RAM) {
         return m->ram[a];
+    }
+    if (a == FRAME) {
+        return (uint8_t)(0x40u | ((m->frame_reads & 1u) != 0 ? 0x10u : 0u));
     }
     if (a >= VIDEO && a < VIDEO + VIDEO_SIZE) {
         return m->video[a - VIDEO];
@@ -57,11 +62,15 @@ static uint8_t t_value8(const toy_memory *m, uint32_t a)
 static uint8_t t_read8(void *context, uint32_t a)
 {
     toy_memory *m = context;
+    const uint8_t value = t_value8(m, a);
 
     if (a == DEVICE) {
         ++m->device_reads;
     }
-    return t_value8(m, a);
+    if (a == FRAME) {
+        ++m->frame_reads; /* time goes on between two reads of the real machine */
+    }
+    return value;
 }
 
 static uint16_t t_read16(void *context, uint32_t a)
@@ -168,13 +177,14 @@ enum {
     TOY_IOCS,
     TOY_IOCS_AFTER,
     TOY_STATUS,
+    TOY_FRAME,
     TOY_COUNT
 };
 
 static v2_native_rewrite *g_toy_rewrites[TOY_COUNT];
 static const uint32_t g_toy_entries[TOY_COUNT] = {0x2000, 0x2100, 0x2200, 0x2300, 0x2400, 0x2500,
                                                   0x2600, 0x2700, 0x2800, 0x2802, 0x2900, 0x2A00,
-                                                  0x2A06, 0x2B00, 0x2B02, 0x2C00};
+                                                  0x2A06, 0x2B00, 0x2B02, 0x2C00, 0x2D00};
 /* One per word of the module, filled by make_toy_entries(). */
 static v2_native_entry g_toy_entry_table[SPAN / 2];
 
@@ -331,10 +341,23 @@ static void toy_status(v2_m68k_cpu *c)
     c->pc = v2n_pop32(c);
 }
 
+/* Waits for the display, then for the blank (FRAME bit 4); D6 = the last value read. */
+static void toy_frame(v2_m68k_cpu *c)
+{
+    TOY_HOOK(TOY_FRAME, toy_frame);
+    while (((c->d[6] = v2n_rd8(c, FRAME)) & 0x10u) == 0) {
+        c->cycles += 20;
+    }
+    while (((c->d[6] = v2n_rd8(c, FRAME)) & 0x10u) != 0) {
+        c->cycles += 20;
+    }
+    c->pc = v2n_pop32(c);
+}
+
 static const v2_native_fn g_toy_functions[TOY_COUNT] = {
     toy_store,        toy_video,   toy_device,     toy_trap,        toy_loop,    toy_registers,
     toy_readback,     toy_mapping, toy_trap0,      toy_trap0_after, toy_handler, toy_caller,
-    toy_caller_after, toy_iocs,    toy_iocs_after, toy_status};
+    toy_caller_after, toy_iocs,    toy_iocs_after, toy_status,      toy_frame};
 
 static const v2_native_module g_toy = {"TOY",
                                        0,
@@ -557,6 +580,28 @@ static void rw_iocs_other_a1(v2r_ctx *r)
     v2r_set_d(r, 2, 0x1244);
 }
 
+static void rw_frame(v2r_ctx *r)
+{
+    while (((v2r_rd8(r, FRAME)) & 0x10u) == 0) {
+    }
+    while (((v2r_rd8(r, FRAME)) & 0x10u) != 0) {
+    }
+    v2r_set_d(r, 6, 0x40);
+}
+
+/* Waits for the blank only: one read where the routine makes three. */
+static void rw_frame_blank_only(v2r_ctx *r)
+{
+    while (((v2r_rd8(r, FRAME)) & 0x10u) != 0) {
+    }
+    v2r_set_d(r, 6, 0x40);
+}
+
+static void rw_frame_no_wait(v2r_ctx *r)
+{
+    v2r_set_d(r, 6, 0x40);
+}
+
 static uint32_t g_relocated[2];
 
 static void rw_reloc(v2r_ctx *r)
@@ -637,7 +682,8 @@ static void call(const v2_native_module *module, v2_native_fn f, uint32_t entry,
         v2_native_program_loaded(n, module->name, module->text, module->text_size, 0);
     }
     if (g_full_shadow) {
-        const v2_native_shadow shadow = {NULL, t_is_memory, t_peek, t_kind, t_system_call};
+        const v2_native_shadow shadow = {NULL,          t_is_memory, t_peek, t_kind,
+                                         t_system_call, FRAME,       0x10};
 
         v2_native_set_shadow(n, &shadow);
         cpu.hook = t_hook;
@@ -676,7 +722,8 @@ static bool same_machine(const outcome *a, const outcome *b)
            memcmp(a->memory.video, b->memory.video, sizeof a->memory.video) == 0 &&
            memcmp(a->memory.stored, b->memory.stored, sizeof a->memory.stored) == 0 &&
            a->memory.device_reads == b->memory.device_reads &&
-           a->memory.device_writes == b->memory.device_writes;
+           a->memory.device_writes == b->memory.device_writes &&
+           a->memory.frame_reads == b->memory.frame_reads;
 }
 
 #define ROUTINE(entry, run, scratch, flags) {"TOY", entry, run, #run, NULL, scratch, flags, 0}
@@ -856,6 +903,28 @@ static void test_calls(void)
     g_full_shadow = false;
 }
 
+/* Waits for the frame: they end in the comparisons, each read of the register compared. */
+static void test_frame_wait(void)
+{
+    const v2r_routine right = ROUTINE(0x2D00, rw_frame, 0, false);
+    const v2r_routine blank_only = ROUTINE(0x2D00, rw_frame_blank_only, 0, false);
+    const v2r_routine no_wait = ROUTINE(0x2D00, rw_frame_no_wait, 0, false);
+    outcome alone;
+    outcome compared;
+
+    call(&g_toy, toy_frame, 0x2D00, NULL, &alone);
+    CHECK(alone.memory.frame_reads == 3 && alone.cpu.d[6] == 0x40);
+    g_full_shadow = true;
+    expect(toy_frame, 0x2D00, &right, 1, 0, 0);
+    call(&g_toy, toy_frame, 0x2D00, &right, &compared);
+    CHECK(compared.memory.frame_reads == 3 && compared.cpu.d[6] == 0x40);
+    expect(toy_frame, 0x2D00, &blank_only, 0, 1, 0);
+    expect(toy_frame, 0x2D00, &no_wait, 0, 1, 0);
+    g_full_shadow = false;
+    /* Without the frame register: a device register, nothing to compare. */
+    expect(toy_frame, 0x2D00, &right, 0, 0, 1);
+}
+
 /* No routine at the entry, or one already rewritten: not attached; detached at the end. */
 static void test_attachment(void)
 {
@@ -903,6 +972,7 @@ void test_rewrite(void)
     test_skipped();
     test_registers();
     test_calls();
+    test_frame_wait();
     test_attachment();
     test_relocation();
 }

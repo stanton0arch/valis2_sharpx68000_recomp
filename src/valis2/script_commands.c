@@ -5,9 +5,10 @@
  * commands that move to another line set the line pointer and the "jumped"
  * flag, so that the interpreter does not go on to the next line. Many
  * commands only pass their arguments to the display or sound routines that
- * do the work; those routines are not rewritten yet and are called as they
- * are (v2r_call).
+ * do the work: the display ones are rewritten (display.h), the sound ones
+ * not yet and are called as they are (v2r_call).
  */
+#include "valis2/display.h"
 #include "valis2/routines.h"
 #include "valis2/script.h"
 
@@ -269,14 +270,14 @@ static void command_seigyo(v2r_ctx *r)
  */
 
 /* The video registers and memories are reached in supervisor mode (IOCS _B_SUPER). */
-static void enter_supervisor(v2r_ctx *r, const script_engine *s)
+void script_enter_supervisor(v2r_ctx *r, const script_engine *s)
 {
     v2r_set_a(r, 1, 0);
     v2r_iocs(r, 0x81);
     v2r_wr32(r, s->saved_ssp, v2r_d(r, 0));
 }
 
-static void leave_supervisor(v2r_ctx *r, const script_engine *s)
+void script_leave_supervisor(v2r_ctx *r, const script_engine *s)
 {
     v2r_set_a(r, 1, v2r_rd32(r, s->saved_ssp));
     v2r_iocs(r, 0x81);
@@ -284,12 +285,12 @@ static void leave_supervisor(v2r_ctx *r, const script_engine *s)
 
 static void enter_supervisor_routine(v2r_ctx *r)
 {
-    enter_supervisor(r, v2r_data(r));
+    script_enter_supervisor(r, v2r_data(r));
 }
 
 static void leave_supervisor_routine(v2r_ctx *r)
 {
-    leave_supervisor(r, v2r_data(r));
+    script_leave_supervisor(r, v2r_data(r));
 }
 
 /* CURON, CUROFF: the text cursor (IOCS _B_CURON, _B_CUROFF). */
@@ -316,14 +317,14 @@ static void clear_page(v2r_ctx *r, const script_engine *s)
     const uint16_t page = rd16(r, s->clear_page);
     const uint32_t base = 0xB80000u + 0x80000u * ((uint32_t)page + 1u);
 
-    enter_supervisor(r, s);
+    script_enter_supervisor(r, s);
     for (uint32_t i = 0; i < 0x40000u; ++i) {
         wr16(r, base + 2u * i, 0);
     }
     v2r_set_d16(r, 0, 0xFFFF);
     v2r_set_a(r, 0, base + 0x80000u);
     v2r_set_d(r, 0, 0);
-    leave_supervisor(r, s);
+    script_leave_supervisor(r, s);
 }
 
 static void clear_page_routine(v2r_ctx *r)
@@ -346,12 +347,12 @@ static void command_gpaset(v2r_ctx *r)
     const script_engine *s = v2r_data(r);
     const uint32_t address = 0xE82000u + (uint16_t)(arg(r, s, SCRIPT_ARG7) << 1);
 
-    enter_supervisor(r, s);
+    script_enter_supervisor(r, s);
     v2r_set_d(r, 0, (uint16_t)(arg(r, s, SCRIPT_ARG7) << 1));
     v2r_set_a(r, 0, address);
     v2r_set_d16(r, 1, arg(r, s, SCRIPT_ARG5));
     wr16(r, address, arg(r, s, SCRIPT_ARG5));
-    leave_supervisor(r, s);
+    script_leave_supervisor(r, s);
 }
 
 /* WAIT(n): a delay loop of n times 16 turns. Leaves D0.w = 0 and, when n is not 0, D1.b = 0. */
@@ -452,7 +453,7 @@ static void command_scroll(v2r_ctx *r)
     wr16(r, s->scroll_args + 4, arg(r, s, SCRIPT_ARG2));
     wr16(r, s->scroll_args + 0, arg(r, s, SCRIPT_ARG5));
     wr16(r, s->scroll_args + 6, arg(r, s, SCRIPT_ARG7));
-    v2r_call(r, s->code.scroll_routine);
+    display_scroll(r, s->display);
 }
 
 /* HOME(page): a graphic page back to its origin. */
@@ -461,7 +462,7 @@ static void command_home(v2r_ctx *r)
     const script_engine *s = v2r_data(r);
 
     wr16(r, s->scroll_args + 0, arg(r, s, SCRIPT_ARG5));
-    v2r_call(r, s->code.home_routine);
+    display_home(r, s->display);
 }
 
 /* TFILL(x1,y1,x2,y2,colour): a rectangle of the text screen filled. */
@@ -476,7 +477,7 @@ static void command_tfill(v2r_ctx *r)
     v2r_set_d16(r, 0, arg(r, s, SCRIPT_ARG4));
     wr16(r, s->fill_args + 6, arg(r, s, SCRIPT_ARG4));
     wr16(r, s->fill_args + 8, arg(r, s, SCRIPT_ARG7));
-    v2r_call(r, s->code.fill_routine);
+    display_fill(r, s->display);
 }
 
 /* MSTART(music,loop): a music started, looped when the second argument is not 0. */
@@ -554,12 +555,12 @@ static void command_fmkouka(v2r_ctx *r)
 /* GHENCLS, GPACLS: graphic effects done by their routines. */
 static void command_ghencls(v2r_ctx *r)
 {
-    v2r_call(r, ((const script_engine *)v2r_data(r))->code.ghencls_routine);
+    display_clear_palette(r, ((const script_engine *)v2r_data(r))->display);
 }
 
 static void command_gpacls(v2r_ctx *r)
 {
-    v2r_call(r, ((const script_engine *)v2r_data(r))->code.gpacls_routine);
+    display_clear_graphic_palette(r, ((const script_engine *)v2r_data(r))->display);
 }
 
 /* GJIWA(steps,mode): an effect routine run once per step. */
@@ -571,7 +572,7 @@ static void command_gjiwa(v2r_ctx *r)
     wr16(r, s->gjiwa_mode, arg(r, s, SCRIPT_ARG5));
     wr16(r, s->gjiwa_steps, steps);
     while (steps != 0) {
-        v2r_call(r, s->code.gjiwa_routine);
+        display_fade_step(r, s->display);
         steps = (uint16_t)(rd16(r, s->gjiwa_steps) - 1u);
         wr16(r, s->gjiwa_steps, steps);
     }
@@ -587,8 +588,8 @@ static void command_window(v2r_ctx *r)
     }
     wr16(r, s->window_flag, 0);
     wr16(r, s->window_mode, 1);
-    v2r_call(r, s->code.window_open);
-    v2r_call(r, s->code.window_draw);
+    display_window_open(r, s->display);
+    display_window_define(r, s->display);
 }
 
 /* BGMASK(x1,y1,x2,y2,on): a mask of the background screen. */

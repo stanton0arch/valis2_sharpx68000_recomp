@@ -100,11 +100,18 @@ target_link_libraries(v2_native PUBLIC v2_m68k v2_base PRIVATE v2_options)
 
 # The game's code rewritten in C, routine by routine (checked against the translated code).
 add_library(v2_valis2 STATIC
+    valis2/display_libraries.c
     valis2/files.c
     valis2/lzss.c
+    valis2/pages.c
+    valis2/palettes.c
+    valis2/pcg.c
+    valis2/rectangles.c
     valis2/script.c
     valis2/script_commands.c
     valis2/script_engines.c
+    valis2/text.c
+    valis2/windows.c
     valis2/valis2.c)
 target_link_libraries(v2_valis2 PUBLIC v2_native PRIVATE v2_options)
 

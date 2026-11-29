@@ -5,6 +5,7 @@
  */
 #include <string.h>
 
+#include "valis2/display.h"
 #include "valis2/routines.h"
 #include "valis2/script.h"
 
@@ -74,9 +75,6 @@ const script_engine v2_script_glang = {
             .command_window = 0x041528,
             .command_bgmask = 0x04198C,
             .command_scrollm = 0x041904,
-            .scroll_routine = 0x044E18,
-            .home_routine = 0x044CF2,
-            .fill_routine = 0x045360,
             .music_start = 0x042C80,
             .music_stop = 0x042CD2,
             .music_wait_routine = 0x042CF0,
@@ -84,13 +82,9 @@ const script_engine v2_script_glang = {
             .effects_load = 0x042CC0,
             .fade_out = 0x0493D8,
             .fm_effect = 0x0493D6,
-            .ghencls_routine = 0x0448E0,
-            .gpacls_routine = 0x044946,
-            .gjiwa_routine = 0x044A14,
-            .window_open = 0x045E02,
-            .window_draw = 0x045E58,
             .bgmask_routine = 0x045B42,
         },
+    .display = &v2_display_glang,
     .start = 0x042C1A,
     .line = 0x042C1E,
     .output = 0x04A2D0,
@@ -227,9 +221,6 @@ const script_engine v2_script_val1 = {
             .command_window = 0x08A938,
             .command_bgmask = 0x08AD9C,
             .command_scrollm = 0x08AD14,
-            .scroll_routine = 0x08E2B8,
-            .home_routine = 0x08E192,
-            .fill_routine = 0x08E800,
             .music_start = 0x08C0A2,
             .music_stop = 0x08C124,
             .music_wait_routine = 0x08C140,
@@ -237,13 +228,9 @@ const script_engine v2_script_val1 = {
             .effects_load = 0x08C112,
             .fade_out = 0x08C0CA,
             .fm_effect = 0x08C0E2,
-            .ghencls_routine = 0x08DD80,
-            .gpacls_routine = 0x08DDE6,
-            .gjiwa_routine = 0x08DEB4,
-            .window_open = 0x08F9FE,
-            .window_draw = 0x08FA54,
             .bgmask_routine = 0x08F73E,
         },
+    .display = &v2_display_val1,
     .start = 0x08C02A,
     .line = 0x08C02E,
     .output = 0x09B7A2,

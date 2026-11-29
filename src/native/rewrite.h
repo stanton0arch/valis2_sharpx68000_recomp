@@ -19,8 +19,9 @@
  *  - every byte of main memory and every word of video memory either of them
  *    wrote, except what lies below the stack pointers the routine started
  *    with (its pushes: saved registers, return addresses, exception frames);
- *  - in order, the device register writes and the system calls of each, a
- *    system call with the registers it takes.
+ *  - in order, the device register writes, the reads of the frame register
+ *    (below) and the system calls of each, a system call with the registers
+ *    it takes.
  * Then the routine runs as usual. The game is thus exactly the same with or
  * without rewrites: the comparisons only tell, call after call, whether each
  * rewrite is faithful.
@@ -34,6 +35,11 @@
  *    (where reads reach another register, a status, they read that one);
  *  - read device registers: the value the register holds, without the side
  *    effects of a read;
+ *  - wait for the frame: nothing runs between two reads, so the bit that
+ *    tells the display from the blank (MFP input port, bit 4) changes at
+ *    each read of it, the first read giving it as it is; a wait for the
+ *    display then for the blank thus ends after a read or two, and the
+ *    rewrite must read it as the routine does (each read is compared);
  *  - TRAP into translated code (the sound driver, say), back with RTE;
  *  - call the system software for what it can do without effect (switching
  *    to supervisor mode, reading the keys, the font address...): the call is

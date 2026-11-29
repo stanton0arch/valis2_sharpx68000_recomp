@@ -24,7 +24,7 @@ const v2r_routine *v2_valis2_routines(size_t *count)
     static size_t total;
 
     if (all == NULL) {
-        size_t n = v2_valis2_script_routines(NULL);
+        size_t n = v2_valis2_script_routines(NULL) + v2_valis2_display_routines(NULL);
 
         for (size_t t = 0; t < sizeof k_tables / sizeof k_tables[0]; ++t) {
             n += *k_tables[t].count;
@@ -39,6 +39,7 @@ const v2r_routine *v2_valis2_routines(size_t *count)
             total += *k_tables[t].count;
         }
         total += v2_valis2_script_routines(all + total);
+        total += v2_valis2_display_routines(all + total);
     }
     *count = total;
     return all;

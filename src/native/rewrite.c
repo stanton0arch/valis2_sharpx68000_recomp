@@ -7,7 +7,8 @@
  * changes; the video memories the memory map allows are written through the
  * real bus, the word before the first write saved; a device register write is
  * noted in the run's events and not made, a device register read gets the
- * register's value without the read's side effects. Undoing a run writes the
+ * register's value without the read's side effects (the frame register's
+ * frame bits change at each read, each read noted). Undoing a run writes the
  * saved values back.
  *
  * The translated code runs from a small loop of its own: native code returns
@@ -92,12 +93,16 @@ typedef struct change {
     bool device;
 } change;
 
-/* A device register write (size 1 or 2) or a system call (size 0) of a run, in its order. */
+/*
+ * A device register write (size 1 or 2), a read of the frame register (size
+ * 1, read set) or a system call (size 0) of a run, in its order.
+ */
 typedef struct event {
-    uint32_t address; /* write: the register; call: the service */
-    uint32_t value;   /* write: the value written */
+    uint32_t address; /* write, read: the register; call: the service */
+    uint32_t value;   /* write: the value written; read: the frame bits read */
     uint16_t inputs;  /* call: the registers it takes */
     uint8_t size;
+    bool read;
     uint32_t registers[15]; /* call: their values, the others 0 */
 } event;
 
@@ -110,6 +115,8 @@ typedef struct change_log {
     event *events;
     size_t event_count;
     size_t event_capacity;
+    bool frame_read;    /* the frame register was read in the run */
+    uint8_t frame_bits; /* its frame bits as the last read gave them */
 } change_log;
 
 struct v2r_ctx {
@@ -205,6 +212,7 @@ static void log_clear(change_log *l)
     }
     l->count = 0;
     l->event_count = 0;
+    l->frame_read = false;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -309,6 +317,34 @@ static bool written_byte(const change_log *l, uint32_t address, uint8_t *value)
     return false;
 }
 
+/*
+ * A read of the register polled to wait for the frame (its byte is the low
+ * byte of the value): the frame bits as they are at the first read of the
+ * run, inverted at each read after it. Noted with the bits it gives.
+ */
+static uint16_t frame_read(v2_native_rewrites *rs, uint32_t a, unsigned size)
+{
+    const v2_native_shadow *s = &rs->n->shadow;
+    change_log *l = rs->current;
+    const uint16_t now = s->read_register(s->context, a, size);
+    event *e;
+
+    if (!l->frame_read) {
+        l->frame_read = true;
+        l->frame_bits = (uint8_t)(now & s->frame_bits);
+    } else {
+        l->frame_bits ^= s->frame_bits;
+    }
+    e = add_event(rs);
+    if (e != NULL) {
+        e->address = s->frame_register;
+        e->value = l->frame_bits;
+        e->size = 1;
+        e->read = true;
+    }
+    return (uint16_t)((now & ~(uint16_t)s->frame_bits) | l->frame_bits);
+}
+
 /* A device register read: its value now, or what the run wrote there. */
 static uint16_t device_read(v2_native_rewrites *rs, uint32_t a, unsigned size)
 {
@@ -318,6 +354,10 @@ static uint16_t device_read(v2_native_rewrites *rs, uint32_t a, unsigned size)
     if (s->read_register == NULL) {
         shadow_abort(rs, SKIP_DEVICE, a);
         return 0xFFFF;
+    }
+    if (s->frame_bits != 0 &&
+        (a == s->frame_register || (size == 2 && a + 1u == s->frame_register))) {
+        return frame_read(rs, a, size);
     }
     value = s->read_register(s->context, a, size);
     if (register_kind(rs, a) == V2_NATIVE_REGISTER_SEPARATE) {
@@ -695,6 +735,10 @@ static size_t describe_event(const event *e, char *out, size_t capacity)
     if (e == NULL) {
         return (size_t)snprintf(out, capacity, "nothing");
     }
+    if (e->read) {
+        return (size_t)snprintf(out, capacity, "frame wait read $%06X (bits $%02X)",
+                                (unsigned)e->address, (unsigned)e->value);
+    }
     if (e->size != 0) {
         return (size_t)snprintf(out, capacity, "write $%06X.%c = $%0*X", (unsigned)e->address,
                                 e->size == 1 ? 'b' : 'w', e->size * 2, (unsigned)e->value);
@@ -711,7 +755,7 @@ static size_t describe_event(const event *e, char *out, size_t capacity)
 
 static bool same_event(const event *x, const event *y)
 {
-    if (x->size != y->size || x->address != y->address) {
+    if (x->size != y->size || x->address != y->address || x->read != y->read) {
         return false;
     }
     if (x->size != 0) {
@@ -852,7 +896,8 @@ static void report(v2_native_rewrites *rs, v2_native_rewrite *rw, const differen
                 d->device ? 4 : 2, (unsigned)d->expected, d->device ? 4 : 2, (unsigned)d->found);
     }
     if (d->events[0] != '\0') {
-        V2_LOGW(LOG_TAG, "  device writes and system calls (translated/rewritten): %s", d->events);
+        V2_LOGW(LOG_TAG, "  device accesses and system calls (translated/rewritten): %s",
+                d->events);
     }
 }
 
@@ -1225,7 +1270,7 @@ void v2_native_rewrites_log(const v2_native *n)
     if (rs->differed == 0) {
         V2_LOGI(LOG_TAG,
                 "rewritten routines: %llu calls, %llu compared, all identical to the translated "
-                "code, %llu skipped; %llu device writes and system calls compared",
+                "code, %llu skipped; %llu device accesses and system calls compared",
                 (unsigned long long)total, (unsigned long long)rs->identical,
                 (unsigned long long)rs->skipped, (unsigned long long)rs->events);
     } else {
@@ -1245,7 +1290,7 @@ void v2_native_rewrites_log(const v2_native *n)
         }
         extra[0] = '\0';
         if (rw->events != 0) {
-            length += (size_t)snprintf(extra, sizeof extra, ", %llu device writes and calls",
+            length += (size_t)snprintf(extra, sizeof extra, ", %llu device accesses and calls",
                                        (unsigned long long)rw->events);
         }
         for (unsigned k = 0; k < SKIP_COUNT; ++k) {

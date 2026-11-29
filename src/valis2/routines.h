@@ -24,4 +24,7 @@ extern const size_t v2_valis2_lzss_count;
  */
 size_t v2_valis2_script_routines(v2r_routine *out);
 
+/* display_libraries.c: the display services of the cutscenes (both copies), likewise. */
+size_t v2_valis2_display_routines(v2r_routine *out);
+
 #endif

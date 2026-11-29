@@ -138,7 +138,13 @@ typedef struct v2_native_call {
  *  - system_call: the CPU reached pc in the system software's code (the hook
  *    range of the CPU); completes the call on cpu (registers, stack, pc) as
  *    the system would, with none of its other effects, and describes it in
- *    call. False when the call cannot be completed so.
+ *    call. False when the call cannot be completed so;
+ *  - frame_register, frame_bits: the byte register a program polls to wait
+ *    for the frame (the MFP's input port) and its bits that follow the frame
+ *    (vertical display). Nothing runs between two reads in a comparison:
+ *    there, these bits change at each read (the first read gives them as
+ *    they are), so that a wait for the display then for the blank ends; each
+ *    read is compared, in order, with the device writes. 0: none.
  */
 typedef struct v2_native_shadow {
     void *context;
@@ -146,6 +152,8 @@ typedef struct v2_native_shadow {
     uint16_t (*read_register)(void *context, uint32_t address, unsigned size);
     unsigned (*register_kind)(void *context, uint32_t address);
     bool (*system_call)(void *context, v2_m68k_cpu *cpu, uint32_t pc, v2_native_call *call);
+    uint32_t frame_register;
+    uint8_t frame_bits;
 } v2_native_shadow;
 void v2_native_set_shadow(v2_native *n, const v2_native_shadow *shadow);
 
