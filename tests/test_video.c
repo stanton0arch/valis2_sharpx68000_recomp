@@ -340,6 +340,15 @@ static void test_bg(void)
     v2_bus_write16(m, 0xEBC000 + 2 * 1, 0x0305);
     draw();
     CHECK(pixel(16 + 9, 9) == rgb(BLUE));
+
+    /* BG1 shows with 8x8 tiles only: a 512-dot sprite screen has BG0 alone. */
+    v2_bus_write16(m, 0xEB0808, 0x208); /* display, BG1 on area 0 */
+    draw();
+    CHECK(pixel(16 + 9, 9) == 0);
+    v2_bus_write16(m, 0xEB0810, 0x10);
+    v2_bus_write16(m, 0xEBC000 + 2 * 1, 0x0302);
+    draw();
+    CHECK(pixel(8, 0) == rgb(BLUE));
 }
 
 static void test_priorities(void)

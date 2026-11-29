@@ -497,6 +497,15 @@ static void paint_bg(v2_video *v, const v2_machine *m, const geometry *g, unsign
     if ((control & (1u << shift)) == 0) {
         return;
     }
+    /*
+     * With the sprite screen 512 dots wide (16x16 tiles), the hardware shows
+     * BG0 only: BG1 stays hidden whatever its enable bit (a game may leave it
+     * on from a 256-dot screen, as VAL1 does from an act to the cutscene that
+     * follows).
+     */
+    if (bg != 0 && tiles16) {
+        return;
+    }
     for (int x = 0; x < width; ++x) {
         const unsigned bx = (unsigned)(x - g->sprite_dx + (int)scroll_x) & mask;
         const uint16_t entry = v2_read_be16(map_row + (bx / size) * 2u);
