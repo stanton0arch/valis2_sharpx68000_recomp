@@ -1053,10 +1053,42 @@ static void native_program_loaded(void *context, const char *name, uint32_t text
     v2_native_program_loaded(context, name, text, size, file_crc);
 }
 
-/* What the comparisons of rewritten routines may touch outside main memory. */
-static bool machine_is_memory(void *context, uint32_t address, bool write)
+/* What the comparisons of rewritten routines may do outside main memory (context: the session). */
+static bool shadow_is_memory(void *context, uint32_t address, bool write)
 {
-    return v2_machine_is_memory(context, address, write);
+    const session *s = context;
+
+    return v2_machine_is_memory(&s->machine, address, write);
+}
+
+static uint16_t shadow_read_register(void *context, uint32_t address, unsigned size)
+{
+    session *s = context;
+
+    return v2_machine_peek_register(&s->machine, address, size);
+}
+
+static unsigned shadow_register_kind(void *context, uint32_t address)
+{
+    const session *s = context;
+
+    switch (v2_machine_register_kind(&s->machine, address)) {
+    case V2_REGISTER_STORED:
+        return V2_NATIVE_REGISTER_STORED;
+    case V2_REGISTER_MAPPING:
+        return V2_NATIVE_REGISTER_MAPPING;
+    case V2_REGISTER_SEPARATE:
+        return V2_NATIVE_REGISTER_SEPARATE;
+    default:
+        return V2_NATIVE_REGISTER;
+    }
+}
+
+static bool shadow_system_call(void *context, v2_m68k_cpu *cpu, uint32_t pc, v2_native_call *call)
+{
+    session *s = context;
+
+    return v2_hle_shadow_call(s->hle, cpu, pc, &call->service, &call->inputs);
 }
 
 /*
@@ -1094,8 +1126,14 @@ static bool start_native(session *s, char *message, size_t capacity)
     if (opt->rewrites && !opt->native_check) {
         size_t count = 0;
         const v2r_routine *routines = v2_valis2_routines(&count);
+        v2_native_shadow shadow;
 
-        v2_native_set_memory_map(s->native, machine_is_memory, &s->machine);
+        shadow.context = s;
+        shadow.is_memory = shadow_is_memory;
+        shadow.read_register = shadow_read_register;
+        shadow.register_kind = shadow_register_kind;
+        shadow.system_call = shadow_system_call;
+        v2_native_set_shadow(s->native, &shadow);
         v2_native_attach_rewrites(s->native, routines, count);
     } else {
         V2_LOGI(LOG_TAG, "rewritten routines: not compared (%s)",

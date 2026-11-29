@@ -105,4 +105,22 @@ typedef void (*v2_hle_program_observer)(void *context, const char *name, uint32_
 /* To be set before v2_hle_boot(). */
 void v2_hle_set_program_observer(v2_hle *h, v2_hle_program_observer observer, void *context);
 
+/*
+ * For runs of the game's code that are undone afterwards (comparisons of
+ * rewritten routines): the CPU reached pc in the system's entry points.
+ * When the call there needs nothing but the CPU's registers to complete
+ * (switching between user and supervisor mode, reading the keys, the font
+ * address, IOCS routines installed by the program...), or only has effects
+ * on the devices (the scroll registers, the cursor...), the call is
+ * completed on cpu as it would be (registers and results, stack, PC), its
+ * effects not made, and true is returned with service = $100 + the IOCS
+ * call number ($200 + the number when the call goes to a routine of the
+ * program, 0 for the return from such a routine) and inputs = the registers
+ * the call takes (bit n for Dn, 8 + n for An). Nothing else changes: no
+ * statistics, no log. False for any other call, which must not run in such
+ * a run.
+ */
+bool v2_hle_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, uint32_t pc, uint32_t *service,
+                        uint16_t *inputs);
+
 #endif

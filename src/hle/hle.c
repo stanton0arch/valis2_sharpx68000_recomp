@@ -454,7 +454,11 @@ unsigned hle_wanted_disk(v2_hle *h, unsigned drive, uint32_t caller_pc)
 
 void hle_super(v2_hle *h, uint32_t stack, uint32_t return_pc)
 {
-    v2_m68k_cpu *cpu = &h->m->cpu;
+    hle_super_on(h, &h->m->cpu, stack, return_pc, true);
+}
+
+void hle_super_on(v2_hle *h, v2_m68k_cpu *cpu, uint32_t stack, uint32_t return_pc, bool count)
+{
     const uint32_t frame = cpu->a[7];
     const uint16_t caller_sr = hle_read16(h, frame);
     const bool caller_super = (caller_sr & V2_SR_S) != 0;
@@ -463,7 +467,7 @@ void hle_super(v2_hle *h, uint32_t stack, uint32_t return_pc)
     if (stack == 0) {
         if (caller_super) {
             /* Already in supervisor mode: nothing changes. */
-            ++h->b_super_nested;
+            h->b_super_nested += count ? 1u : 0u;
             cpu->d[0] = 0xFFFFFFFFu;
             cpu->a[7] = caller_ssp;
             cpu->sr = caller_sr;
@@ -479,7 +483,7 @@ void hle_super(v2_hle *h, uint32_t stack, uint32_t return_pc)
     }
     if (!caller_super || stack == 0xFFFFFFFFu) {
         /* Already in user mode, or the value of a nested call: nothing changes. */
-        if (stack == 0xFFFFFFFFu) {
+        if (stack == 0xFFFFFFFFu && count) {
             ++h->b_super_nested;
         }
         cpu->d[0] = 0;
@@ -752,6 +756,56 @@ static bool hle_hook(void *context, v2_m68k_cpu *cpu, uint32_t pc)
     }
     hle_fatal(h, "execution reached the IPL ROM area at $%06X", pc);
     return true;
+}
+
+bool v2_hle_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, uint32_t pc, uint32_t *service,
+                        uint16_t *inputs)
+{
+    const uint32_t offset = (pc & V2_M68K_ADDRESS_MASK) - V2_ROM_BASE;
+
+    *service = 0;
+    *inputs = 0;
+    if (offset < 0x200) {
+        /* IOCS routine called through the table: ends with RTS. */
+        const unsigned number = offset / 2;
+
+        if (!iocs_shadow_call(h, cpu, number, inputs)) {
+            return false;
+        }
+        cpu->pc = v2_m68k_pop32(cpu);
+        cpu->cycles += 40;
+        *service = 0x100u + number;
+        return true;
+    }
+    if (offset == HLE_VECTOR_ENTRY(V2_VEC_TRAP + 15) - V2_ROM_BASE) {
+        const unsigned number = cpu->d[0] & 0xFFu;
+        const uint32_t routine = hle_read32(h, HLE_IOCS_TABLE + 4u * number);
+        const uint32_t return_pc = hle_read32(h, cpu->a[7] + 2u);
+
+        if (routine != HLE_IOCS_ENTRY(number)) {
+            /* A routine installed by the program, called as dispatch_trap15 calls it. */
+            v2_m68k_push32(cpu, HLE_IOCS_RETURN);
+            cpu->pc = routine;
+            *service = 0x200u + number;
+            return true;
+        }
+        if (number == 0x81) {
+            hle_super_on(h, cpu, cpu->a[1], return_pc, false);
+            *inputs = 1u << 9; /* A1 */
+        } else if (iocs_shadow_call(h, cpu, number, inputs)) {
+            v2_m68k_return_from_exception(cpu);
+        } else {
+            return false;
+        }
+        cpu->cycles += 40;
+        *service = 0x100u + number;
+        return true;
+    }
+    if ((pc & V2_M68K_ADDRESS_MASK) == HLE_IOCS_RETURN) {
+        v2_m68k_return_from_exception(cpu);
+        return true;
+    }
+    return false;
 }
 
 /* ---------------------------------------------------------------------------------------------

@@ -13,23 +13,41 @@
  * translated routine up to its return and then the rewrite, each one alone
  * (no interrupt) and undone afterwards, and compares what they did:
  *  - the data and address registers, except those the rewrite declares
- *    scratch (changed by the routine, read by no caller), and the condition
- *    codes when the rewrite declares them a result;
+ *    scratch (changed by the routine, read by no caller), the condition
+ *    codes when the rewrite declares them a result, the stack pointers and
+ *    the status register's system byte;
  *  - every byte of main memory and every word of video memory either of them
- *    wrote, except the routine's own pushes below its return address (saved
- *    registers, return addresses of the routines it calls).
+ *    wrote, except what lies below the stack pointers the routine started
+ *    with (its pushes: saved registers, return addresses, exception frames);
+ *  - in order, the device register writes and the system calls of each, a
+ *    system call with the registers it takes.
  * Then the routine runs as usual. The game is thus exactly the same with or
  * without rewrites: the comparisons only tell, call after call, whether each
  * rewrite is faithful.
  *
- * A comparison is skipped (and counted) when the translated routine does
- * something that cannot be run alone or undone: an exception or a system
- * call, an access to a device register (anything but main memory and the
- * memories v2_native_set_memory_map allows), a change of the status
- * register's system byte, a jump to code that is not translated or that the
- * system software watches, or more cycles than its budget. A rewrite that
- * reaches what it cannot do (a device register, a word at an odd address)
- * is skipped the same way.
+ * What the runs may do (v2_native_set_shadow tells the runtime about the
+ * machine and the system software):
+ *  - read and write main memory, and the memories outside it that behave as
+ *    memory (video memory, palettes, sprites);
+ *  - write device registers: each write is noted, not made; a later read of
+ *    a register whose reads give back what was written gets the value noted
+ *    (where reads reach another register, a status, they read that one);
+ *  - read device registers: the value the register holds, without the side
+ *    effects of a read;
+ *  - TRAP into translated code (the sound driver, say), back with RTE;
+ *  - call the system software for what it can do without effect (switching
+ *    to supervisor mode, reading the keys, the font address...): the call is
+ *    completed as the system would, its effects (if any) not made.
+ * A comparison is skipped (and counted) when the translated routine goes
+ * further: another exception or system call, a register that changes how
+ * video memory behaves, a register read back after a write when its reads
+ * do not give back what was written, a jump to code that is not translated
+ * or that the system software watches, a stop, or more cycles than its
+ * budget. A rewrite that reaches what it cannot do is skipped the same way.
+ *
+ * A rewrite may itself call translated code (v2r_call, v2r_trap): routines
+ * not rewritten yet, the sound driver, the system software; what that code
+ * does is the rewrite's doing and is compared as such.
  *
  * Addresses: a routine is named by its program and its entry as numbered in
  * the listings; v2r_address() turns the listing addresses of a relocatable
@@ -101,5 +119,19 @@ uint32_t v2r_rd32(v2r_ctx *r, uint32_t address);
 void v2r_wr8(v2r_ctx *r, uint32_t address, uint8_t value);
 void v2r_wr16(v2r_ctx *r, uint32_t address, uint16_t value);
 void v2r_wr32(v2r_ctx *r, uint32_t address, uint32_t value);
+
+/*
+ * Translated code called from a rewrite, with the registers as the rewrite
+ * left them (and leaving them as that code does):
+ *  - v2r_call: the routine at a listing address of the rewrite's program (or
+ *    an absolute address), as JSR calls it, up to its RTS;
+ *  - v2r_trap: TRAP #n, up to the RTE of its handler (the sound driver's
+ *    TRAP #0, the system's TRAP #15...);
+ *  - v2r_iocs: an IOCS call, D0 set to d0 first (all 32 bits, as the game
+ *    sets them), then TRAP #15.
+ */
+void v2r_call(v2r_ctx *r, uint32_t listing);
+void v2r_trap(v2r_ctx *r, unsigned n);
+void v2r_iocs(v2r_ctx *r, uint32_t d0);
 
 #endif

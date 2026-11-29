@@ -170,6 +170,7 @@ struct v2_machine {
     v2_machine_sound_hooks sound;
 
     v2_io_log *io_log;
+    bool peeking; /* inside v2_machine_peek_register */
 };
 
 /* Allocates the machine; ram_size is rounded up to a multiple of 1 MiB. */
@@ -228,6 +229,23 @@ bool v2_machine_peek(const v2_machine *m, uint32_t address, uint8_t *value);
  * and the BG/PCG area, and for reads the IPL ROM area. Registers never are.
  */
 bool v2_machine_is_memory(const v2_machine *m, uint32_t address, bool write);
+
+/*
+ * What a CPU read of size bytes (1 or 2, a word at an even address) at an
+ * address outside main memory would give now, with none of the read's side
+ * effects: the I/O statistics do not count it and the MFP's inputs are not
+ * updated. Reads of the registers have no other effect in this machine.
+ */
+uint16_t v2_machine_peek_register(v2_machine *m, uint32_t address, unsigned size);
+
+/* How a register behaves when written, for the comparisons of rewritten routines. */
+enum {
+    V2_REGISTER_OTHER,   /* a read does not give back what was written */
+    V2_REGISTER_STORED,  /* a read gives back what was written last */
+    V2_REGISTER_MAPPING, /* it changes how video memory accesses behave (CRTC R20, R21, R23) */
+    V2_REGISTER_SEPARATE /* a read reaches another register than a write (OPM, ADPCM status) */
+};
+unsigned v2_machine_register_kind(const v2_machine *m, uint32_t address);
 
 /* Bus accesses as the CPU makes them (I/O side effects included), for the system services. */
 uint8_t v2_bus_read8(v2_machine *m, uint32_t address);

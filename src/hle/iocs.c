@@ -1141,6 +1141,80 @@ bool iocs_call(v2_hle *h, unsigned number)
     return true;
 }
 
+/* Input registers of iocs_shadow_call (bit n for Dn, 8 + n for An). */
+enum { IN_D1 = 1u << 1, IN_D2 = 1u << 2, IN_D3 = 1u << 3, IN_D4 = 1u << 4, IN_D5 = 1u << 5 };
+
+bool iocs_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, unsigned number, uint16_t *inputs)
+{
+    const v2_machine *m = h->m;
+
+    switch (number) {
+    case 0x04: /* _BITSNS */
+        cpu->d[0] = hle_key_group(h, cpu->d[1]);
+        *inputs = IN_D1;
+        return true;
+    case 0x16: { /* _FNTADR, as iocs_call (the glyph not logged) */
+        const v2_font_location where = v2_cgrom_locate16(cpu->d[1]);
+
+        cpu->d[1] = where.bytes_per_row - 1u;
+        cpu->d[2] = where.rows - 1u;
+        cpu->d[0] = V2_CGROM_BASE + where.offset;
+        *inputs = IN_D1 | IN_D2;
+        return true;
+    }
+    case 0x1D: /* _SCROLL: the scroll registers, not written */
+        cpu->d[0] = 0;
+        *inputs = IN_D1 | IN_D2 | IN_D3;
+        return true;
+    case 0x1E: /* _B_CURON */
+    case 0x1F: /* _B_CUROFF */
+    case 0xC1: /* _SP_ON */
+    case 0xC2: /* _SP_OFF */
+        cpu->d[0] = 0;
+        *inputs = 0;
+        return true;
+    case 0x22: /* _B_COLOR */
+        cpu->d[0] = h->text_color;
+        *inputs = IN_D1;
+        return true;
+    case 0x23: /* _B_LOCATE */
+        cpu->d[0] = (uint32_t)h->text_x << 16 | h->text_y;
+        *inputs = IN_D1 | IN_D2;
+        return true;
+    case 0x3B: /* _JOYGET */
+        cpu->d[0] = m->joystick[cpu->d[1] & 1u];
+        *inputs = IN_D1;
+        return true;
+    case 0x68: /* _OPMSET */
+        cpu->d[0] = 0;
+        *inputs = IN_D1 | IN_D2;
+        return true;
+    case 0xB1: /* _APAGE */
+        cpu->d[0] = h->apage;
+        *inputs = IN_D1;
+        return true;
+    case 0xB2: /* _VPAGE */
+        cpu->d[0] = 0;
+        *inputs = IN_D1;
+        return true;
+    case 0xB3: /* _HOME */
+    case 0xC8: /* _BGSCRLST */
+        cpu->d[0] = 0;
+        *inputs = IN_D1 | IN_D2 | IN_D3;
+        return true;
+    case 0xC6: /* _SP_REGST */
+        cpu->d[0] = 0;
+        *inputs = IN_D1 | IN_D2 | IN_D3 | IN_D4 | IN_D5;
+        return true;
+    case 0xCD: /* _BGTEXTST */
+        cpu->d[0] = 0;
+        *inputs = IN_D1 | IN_D2 | IN_D3 | IN_D4;
+        return true;
+    default:
+        return false;
+    }
+}
+
 void iocs_init(v2_hle *h)
 {
     h->text_x = 0;

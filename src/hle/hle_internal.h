@@ -209,6 +209,14 @@ unsigned hle_wanted_disk(v2_hle *h, unsigned drive, uint32_t caller_pc);
 
 /* IOCS call n with the registers of the caller; returns false to retry later (waiting). */
 bool iocs_call(v2_hle *h, unsigned number);
+/*
+ * IOCS call n completed on cpu without its effects, for v2_hle_shadow_call:
+ * the results it would return (from the state as it is), the registers it
+ * takes in inputs. False for the calls that cannot be completed so.
+ */
+bool iocs_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, unsigned number, uint16_t *inputs);
+/* _B_SUPER on cpu, the frame of its TRAP #15 on the stack; count: a call of the program. */
+void hle_super_on(v2_hle *h, v2_m68k_cpu *cpu, uint32_t stack, uint32_t return_pc, bool count);
 void iocs_init(v2_hle *h);
 /* Logs the text being drawn with _FNTADR glyphs, if any. */
 void iocs_flush_glyph_text(v2_hle *h);

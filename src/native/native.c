@@ -704,6 +704,12 @@ void v2_native_log_summary(const v2_native *n)
 
 void v2_native_set_memory_map(v2_native *n, v2_native_memory_fn is_memory, void *context)
 {
-    n->is_memory = is_memory;
-    n->memory_context = context;
+    memset(&n->shadow, 0, sizeof n->shadow);
+    n->shadow.is_memory = is_memory;
+    n->shadow.context = context;
+}
+
+void v2_native_set_shadow(v2_native *n, const v2_native_shadow *shadow)
+{
+    n->shadow = *shadow;
 }

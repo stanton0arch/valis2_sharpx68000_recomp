@@ -102,6 +102,9 @@ target_link_libraries(v2_native PUBLIC v2_m68k v2_base PRIVATE v2_options)
 add_library(v2_valis2 STATIC
     valis2/files.c
     valis2/lzss.c
+    valis2/script.c
+    valis2/script_commands.c
+    valis2/script_engines.c
     valis2/valis2.c)
 target_link_libraries(v2_valis2 PUBLIC v2_native PRIVATE v2_options)
 

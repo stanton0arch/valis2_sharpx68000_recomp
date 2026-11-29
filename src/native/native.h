@@ -114,6 +114,41 @@ size_t v2_native_active_count(const v2_native *n);
 typedef bool (*v2_native_memory_fn)(void *context, uint32_t address, bool write);
 void v2_native_set_memory_map(v2_native *n, v2_native_memory_fn is_memory, void *context);
 
+/* How a device register behaves when written (v2_native_shadow.register_kind). */
+enum {
+    V2_NATIVE_REGISTER,         /* a read does not give back what was written */
+    V2_NATIVE_REGISTER_STORED,  /* a read gives back what was written last */
+    V2_NATIVE_REGISTER_MAPPING, /* it changes how the memories outside main memory behave */
+    V2_NATIVE_REGISTER_SEPARATE /* reads and writes reach different registers (status, data) */
+};
+
+/* A system call made in a comparison: what it was and the registers it takes. */
+typedef struct v2_native_call {
+    uint32_t service; /* names the call (the system software's numbering); 0: not a call */
+    uint16_t inputs;  /* registers it takes: bit n for Dn, bit 8 + n for An (n < 7) */
+} v2_native_call;
+
+/*
+ * What the comparisons of rewritten routines may do with the devices and the
+ * system software, beyond plain memory (every member but context optional):
+ *  - read_register: what a read of the register at address (size 1 or 2)
+ *    would give now, without side effects;
+ *  - register_kind: V2_NATIVE_REGISTER... for a register written (the write
+ *    itself is noted, not made);
+ *  - system_call: the CPU reached pc in the system software's code (the hook
+ *    range of the CPU); completes the call on cpu (registers, stack, pc) as
+ *    the system would, with none of its other effects, and describes it in
+ *    call. False when the call cannot be completed so.
+ */
+typedef struct v2_native_shadow {
+    void *context;
+    v2_native_memory_fn is_memory;
+    uint16_t (*read_register)(void *context, uint32_t address, unsigned size);
+    unsigned (*register_kind)(void *context, uint32_t address);
+    bool (*system_call)(void *context, v2_m68k_cpu *cpu, uint32_t pc, v2_native_call *call);
+} v2_native_shadow;
+void v2_native_set_shadow(v2_native *n, const v2_native_shadow *shadow);
+
 /*
  * Attaches the rewritten routines to the translated functions of the same
  * entries, in the modules built in (process-wide: one runtime at a time).

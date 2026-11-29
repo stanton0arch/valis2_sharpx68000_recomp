@@ -205,16 +205,29 @@ the runtime runs, from that very state, the translated routine up to its return
 and then the rewrite, each alone (no interrupt) and undone afterwards, and
 compares what they did: the data and address registers (except those the
 rewrite declares scratch: changed, but read by no caller), the condition codes
-when they are a result, every byte of main memory and every word of video
-memory either one wrote (the routine's own pushes below its return address
-aside). Then the routine runs as usual. The game is thus exactly the same with
-or without rewrites (a recording replays with the same state hashes either
-way), and the end-of-session log tells, routine by routine, how many calls were
-compared and whether they all agreed; the first differences are detailed. A
-comparison is skipped when the translated routine does what cannot be run alone
-or undone (an exception or system call, a device register, a change of the
-interrupt mask or mode, code that is not translated, more cycles than its
-budget), or when the rewrite reaches a device register.
+when they are a result, the stack pointers and the mode, every byte of main
+memory and every word of video memory either one wrote (what lies below the
+stack pointers the routine started with aside: its own pushes), and, in order,
+the device register writes and the system calls of each. Then the routine runs
+as usual. The game is thus exactly the same with or without rewrites (a
+recording replays with the same state hashes either way), and the
+end-of-session log tells, routine by routine, how many calls were compared and
+whether they all agreed; the first differences are detailed.
+
+In these runs, a device register write is noted and not made; a read gets the
+register's value without the read's side effects (or, for the registers whose
+reads give back what was written, the value the run wrote). A TRAP goes on to
+its handler when that is translated code (the sound driver's TRAP #0), and the
+system software completes, without making their effects, the IOCS calls that
+need nothing but the registers (supervisor mode, keys, font address, cursor,
+scroll registers...). A rewrite may call translated code itself (`v2r_call`,
+`v2r_trap`, `v2r_iocs`): routines not rewritten yet, the sound driver, the
+system. A comparison is skipped when the translated routine goes further:
+another exception or system call (a disk access, a drawing call), a register
+that changes how video memory behaves, a register read back after a write when
+its reads do not give the write back, code that is not translated, a stop, or
+more cycles than its budget (a wait for the display does not end in a run with
+no interrupt).
 
 Rewritten so far:
 
@@ -222,6 +235,9 @@ Rewritten so far:
 |---|---|
 | `files.c` | The file reader of VAL1, the act overlays, MMODE and ENDING: finding a file in the directory copy, following its FAT12 chain, the `_B_READ` parameters of a sector (18 copies) |
 | `lzss.c` | The LZSS decoder of the `.A68` files and of the data packed the same way, with its window and its template (25 copies in 9 programs) |
+| `script.c` | The script engine of the cutscenes (the opening in GLANG, its copy in VAL1): words, keyword and variable tables, numbers, expressions, conditions and assignments, argument lists, the compilation of a script (20 routines per copy) |
+| `script_commands.c` | Its flow (WHILE, IF, GOSUB, RETURN, SEIGYO, END) and the commands that set palettes, clear a graphic page, scroll the text, or hand their arguments to the display and sound routines (49 routines in GLANG, 48 in VAL1) |
+| `script_engines.c` | Where each copy of the engine keeps its things |
 
 ## Running
 

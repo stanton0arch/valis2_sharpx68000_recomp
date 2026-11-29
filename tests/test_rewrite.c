@@ -19,33 +19,49 @@ enum {
     RAM = 0x10000,
     VIDEO = 0xC00000, /* plain memory for the comparisons */
     VIDEO_SIZE = 0x100,
-    DEVICE = 0xE88001, /* a register */
+    DEVICE = 0xE88001,  /* a register whose reads do not give back what was written */
+    STORED = 0xE80018,  /* registers whose reads do (8 bytes) */
+    MAPPING = 0xE8002A, /* a register that changes how memory behaves */
+    STATUS = 0xE90003,  /* written: data; read: a status */
     STACK = 0x8000,
-    RETURN = 0x3000
+    RETURN = 0x3000,
+    SPAN = 0x1000,                         /* the toy module: $2000-$2FFF */
+    SYSTEM = 0xFE0000,                     /* the system software's entry points */
+    TRAP15_ENTRY = SYSTEM + 0x200 + 2 * 47 /* where TRAP #15 goes */
 };
 
 typedef struct toy_memory {
     uint8_t ram[RAM];
     uint8_t video[VIDEO_SIZE];
+    uint8_t stored[8];
     unsigned device_reads;
+    unsigned device_writes;
 } toy_memory;
 
 static toy_memory g_mem;
 
-static uint8_t t_read8(void *context, uint32_t a)
+static uint8_t t_value8(const toy_memory *m, uint32_t a)
 {
-    toy_memory *m = context;
-
     if (a < RAM) {
         return m->ram[a];
     }
     if (a >= VIDEO && a < VIDEO + VIDEO_SIZE) {
         return m->video[a - VIDEO];
     }
+    if (a >= STORED && a < STORED + 8) {
+        return m->stored[a - STORED];
+    }
+    return 0xFF;
+}
+
+static uint8_t t_read8(void *context, uint32_t a)
+{
+    toy_memory *m = context;
+
     if (a == DEVICE) {
         ++m->device_reads;
     }
-    return 0xFF;
+    return t_value8(m, a);
 }
 
 static uint16_t t_read16(void *context, uint32_t a)
@@ -61,6 +77,10 @@ static void t_write8(void *context, uint32_t a, uint8_t v)
         m->ram[a] = v;
     } else if (a >= VIDEO && a < VIDEO + VIDEO_SIZE) {
         m->video[a - VIDEO] = v;
+    } else if (a >= STORED && a < STORED + 8) {
+        m->stored[a - STORED] = v;
+    } else if (a == DEVICE) {
+        ++m->device_writes;
     }
 }
 
@@ -85,14 +105,78 @@ static bool t_is_memory(void *context, uint32_t a, bool write)
     return a >= VIDEO && a < VIDEO + VIDEO_SIZE;
 }
 
+/* The machine and system services of the comparisons (v2_native_set_shadow). */
+static uint16_t t_peek(void *context, uint32_t a, unsigned size)
+{
+    (void)context;
+    return size == 1 ? t_value8(&g_mem, a)
+                     : (uint16_t)(t_value8(&g_mem, a) << 8 | t_value8(&g_mem, a + 1));
+}
+
+static unsigned t_kind(void *context, uint32_t a)
+{
+    (void)context;
+    if (a >= STORED && a < STORED + 8) {
+        return V2_NATIVE_REGISTER_STORED;
+    }
+    if (a == STATUS) {
+        return V2_NATIVE_REGISTER_SEPARATE;
+    }
+    return (a & ~1u) == MAPPING ? V2_NATIVE_REGISTER_MAPPING : V2_NATIVE_REGISTER;
+}
+
+/* The system's one call made in comparisons: TRAP #15 with D0.b = $81, D0 = $1234 + A1 back. */
+static bool t_system_call(void *context, v2_m68k_cpu *cpu, uint32_t pc, v2_native_call *call)
+{
+    (void)context;
+    if (pc != TRAP15_ENTRY || (cpu->d[0] & 0xFFu) != 0x81) {
+        return false;
+    }
+    cpu->d[0] = 0x1234u + cpu->a[1];
+    v2_m68k_return_from_exception(cpu);
+    call->service = 0x181;
+    call->inputs = V2R_A1;
+    return true;
+}
+
+static bool t_hook(void *context, v2_m68k_cpu *cpu, uint32_t pc)
+{
+    (void)context;
+    (void)pc;
+    cpu->halted = true;
+    return true;
+}
+
 /* ---------------------------------------------------------------------------------------------
  * The toy module, written as the generated code is
  */
 
-enum { TOY_STORE, TOY_VIDEO, TOY_DEVICE, TOY_TRAP, TOY_LOOP, TOY_COUNT };
+enum {
+    TOY_STORE,
+    TOY_VIDEO,
+    TOY_DEVICE,
+    TOY_TRAP,
+    TOY_LOOP,
+    TOY_REGISTERS,
+    TOY_READBACK,
+    TOY_MAPPING,
+    TOY_TRAP0,
+    TOY_TRAP0_AFTER,
+    TOY_HANDLER,
+    TOY_CALLER,
+    TOY_CALLER_AFTER,
+    TOY_IOCS,
+    TOY_IOCS_AFTER,
+    TOY_STATUS,
+    TOY_COUNT
+};
 
 static v2_native_rewrite *g_toy_rewrites[TOY_COUNT];
-static const uint32_t g_toy_entries[TOY_COUNT] = {0x2000, 0x2100, 0x2200, 0x2300, 0x2400};
+static const uint32_t g_toy_entries[TOY_COUNT] = {0x2000, 0x2100, 0x2200, 0x2300, 0x2400, 0x2500,
+                                                  0x2600, 0x2700, 0x2800, 0x2802, 0x2900, 0x2A00,
+                                                  0x2A06, 0x2B00, 0x2B02, 0x2C00};
+/* One per word of the module, filled by make_toy_entries(). */
+static v2_native_entry g_toy_entry_table[SPAN / 2];
 
 #define TOY_HOOK(index, self)                                                                      \
     do {                                                                                           \
@@ -155,13 +239,141 @@ static void toy_loop(v2_m68k_cpu *c)
     }
 }
 
-static const v2_native_fn g_toy_functions[TOY_COUNT] = {toy_store, toy_video, toy_device, toy_trap,
-                                                        toy_loop};
+/* A device write, a word to a register whose reads give it back, read back plus one into D2. */
+static void toy_registers(v2_m68k_cpu *c)
+{
+    TOY_HOOK(TOY_REGISTERS, toy_registers);
+    v2n_wr8(c, DEVICE, c->d[0]);
+    v2n_wr16(c, STORED, c->d[1]);
+    c->d[2] = (c->d[2] & 0xFFFF0000u) | ((v2n_rd16(c, STORED) + 1u) & 0xFFFFu);
+    c->pc = v2n_pop32(c);
+}
 
-static const v2_native_module g_toy = {
-    "TOY",     0,    0,      false,         0x2000,          0,
-    0x500,     0,    0x500,  NULL,          g_toy_functions, TOY_COUNT,
-    TOY_COUNT, NULL, 0x2000, g_toy_entries, g_toy_rewrites};
+/* Reads back a register whose reads do not give back what was written. */
+static void toy_readback(v2_m68k_cpu *c)
+{
+    TOY_HOOK(TOY_READBACK, toy_readback);
+    v2n_wr8(c, DEVICE, 1);
+    c->d[0] = v2n_rd8(c, DEVICE);
+    c->pc = v2n_pop32(c);
+}
+
+/* Writes a register that changes how memory behaves. */
+static void toy_mapping(v2_m68k_cpu *c)
+{
+    TOY_HOOK(TOY_MAPPING, toy_mapping);
+    v2n_wr16(c, MAPPING, 0x100);
+    c->pc = v2n_pop32(c);
+}
+
+/* TRAP #0 (to toy_handler, translated), then D1 = 7. */
+static void toy_trap0(v2_m68k_cpu *c)
+{
+    TOY_HOOK(TOY_TRAP0, toy_trap0);
+    c->cycles += 4;
+    v2_m68k_exception(c, V2_VEC_TRAP + 0, 0x2802);
+}
+
+static void toy_trap0_after(v2_m68k_cpu *c)
+{
+    c->d[1] = 7;
+    c->pc = v2n_pop32(c);
+}
+
+/* The TRAP #0 handler: D0.b to memory, a device write, RTE. */
+static void toy_handler(v2_m68k_cpu *c)
+{
+    v2n_wr8(c, 0x5200, c->d[0]);
+    v2n_wr8(c, DEVICE, 0x42);
+    v2_m68k_return_from_exception(c);
+}
+
+/* Calls toy_store, then D3 = D1 + 1. */
+static void toy_caller_after(v2_m68k_cpu *c)
+{
+    c->d[3] = c->d[1] + 1u;
+    c->pc = v2n_pop32(c);
+}
+
+static void toy_caller(v2_m68k_cpu *c)
+{
+    TOY_HOOK(TOY_CALLER, toy_caller);
+    v2n_push32(c, 0x2A06);
+    c->pc = 0x2000;
+    toy_store(c);
+    if (c->pc != 0x2A06) {
+        return;
+    }
+    toy_caller_after(c);
+}
+
+/* IOCS call D4 with A1 = $10, then D2 = D0. */
+static void toy_iocs(v2_m68k_cpu *c)
+{
+    TOY_HOOK(TOY_IOCS, toy_iocs);
+    c->d[0] = c->d[4];
+    c->a[1] = 0x10;
+    v2_m68k_exception(c, V2_VEC_TRAP + 15, 0x2B02);
+}
+
+static void toy_iocs_after(v2_m68k_cpu *c)
+{
+    c->d[2] = c->d[0];
+    c->pc = v2n_pop32(c);
+}
+
+/* Writes data where a status is read, then reads the status. */
+static void toy_status(v2_m68k_cpu *c)
+{
+    TOY_HOOK(TOY_STATUS, toy_status);
+    v2n_wr8(c, STATUS, 0x12);
+    c->d[3] = v2n_rd8(c, STATUS);
+    c->pc = v2n_pop32(c);
+}
+
+static const v2_native_fn g_toy_functions[TOY_COUNT] = {
+    toy_store,        toy_video,   toy_device,     toy_trap,        toy_loop,    toy_registers,
+    toy_readback,     toy_mapping, toy_trap0,      toy_trap0_after, toy_handler, toy_caller,
+    toy_caller_after, toy_iocs,    toy_iocs_after, toy_status};
+
+static const v2_native_module g_toy = {"TOY",
+                                       0,
+                                       0,
+                                       false,
+                                       0x2000,
+                                       0,
+                                       SPAN,
+                                       0,
+                                       SPAN,
+                                       g_toy_entry_table,
+                                       g_toy_functions,
+                                       TOY_COUNT,
+                                       TOY_COUNT,
+                                       NULL,
+                                       0x2000,
+                                       g_toy_entries,
+                                       g_toy_rewrites};
+
+/* The memory pattern of reset_memory() at a. */
+static uint8_t pattern(uint32_t a)
+{
+    return (uint8_t)(a * 13u + 5u);
+}
+
+/* Each word of the module belongs to the toy function entered at or before it. */
+static void make_toy_entries(void)
+{
+    for (uint32_t i = 0; i < SPAN / 2; ++i) {
+        const uint32_t pc = 0x2000 + 2 * i;
+        unsigned f = 0;
+
+        while (f + 1 < TOY_COUNT && g_toy_entries[f + 1] <= pc) {
+            ++f;
+        }
+        g_toy_entry_table[i].function = (uint16_t)(f + 1);
+        g_toy_entry_table[i].opcode = (uint16_t)(pattern(pc) << 8 | pattern(pc + 1));
+    }
+}
 
 /* A relocatable program linked at $800000 (as VBOOT and SND_XDRV are in the listings). */
 static uint32_t g_reloc_base;
@@ -272,6 +484,79 @@ static void rw_nothing(v2r_ctx *r)
     (void)r;
 }
 
+static void rw_device(v2r_ctx *r)
+{
+    v2r_set_d(r, 0, v2r_rd8(r, DEVICE));
+}
+
+static void rw_registers(v2r_ctx *r)
+{
+    v2r_wr8(r, DEVICE, (uint8_t)v2r_d(r, 0));
+    v2r_wr16(r, STORED, (uint16_t)v2r_d(r, 1));
+    v2r_set_d16(r, 2, (uint16_t)(v2r_rd16(r, STORED) + 1u));
+}
+
+static void rw_registers_swapped(v2r_ctx *r)
+{
+    v2r_wr16(r, STORED, (uint16_t)v2r_d(r, 1));
+    v2r_wr8(r, DEVICE, (uint8_t)v2r_d(r, 0));
+    v2r_set_d16(r, 2, (uint16_t)(v2r_rd16(r, STORED) + 1u));
+}
+
+static void rw_registers_value(v2r_ctx *r)
+{
+    v2r_wr8(r, DEVICE, (uint8_t)(v2r_d(r, 0) ^ 1u));
+    v2r_wr16(r, STORED, (uint16_t)v2r_d(r, 1));
+    v2r_set_d16(r, 2, (uint16_t)(v2r_rd16(r, STORED) + 1u));
+}
+
+static void rw_registers_missing(v2r_ctx *r)
+{
+    v2r_wr16(r, STORED, (uint16_t)v2r_d(r, 1));
+    v2r_set_d16(r, 2, (uint16_t)(v2r_rd16(r, STORED) + 1u));
+}
+
+static void rw_status(v2r_ctx *r)
+{
+    v2r_wr8(r, STATUS, 0x12);
+    v2r_set_d(r, 3, v2r_rd8(r, STATUS));
+}
+
+static void rw_trap0(v2r_ctx *r)
+{
+    v2r_trap(r, 0);
+    v2r_set_d(r, 1, 7);
+}
+
+/* What the handler does to memory, but not its device write. */
+static void rw_trap0_inline(v2r_ctx *r)
+{
+    v2r_wr8(r, 0x5200, (uint8_t)v2r_d(r, 0));
+    v2r_set_d(r, 1, 7);
+}
+
+static void rw_caller(v2r_ctx *r)
+{
+    v2r_call(r, 0x2000);
+    v2r_set_d(r, 3, v2r_d(r, 1) + 1u);
+}
+
+static void rw_iocs(v2r_ctx *r)
+{
+    v2r_set_a(r, 1, 0x10);
+    v2r_iocs(r, v2r_d(r, 4));
+    v2r_set_d(r, 2, v2r_d(r, 0));
+}
+
+static void rw_iocs_other_a1(v2r_ctx *r)
+{
+    v2r_set_a(r, 1, 0x20);
+    v2r_iocs(r, v2r_d(r, 4));
+    v2r_set_a(r, 1, 0x10);
+    v2r_set_d(r, 0, 0x1244);
+    v2r_set_d(r, 2, 0x1244);
+}
+
 static uint32_t g_relocated[2];
 
 static void rw_reloc(v2r_ctx *r)
@@ -314,14 +599,24 @@ static void reset_memory(void)
 {
     memset(&g_mem, 0, sizeof g_mem);
     for (uint32_t a = 0; a < RAM; ++a) {
-        g_mem.ram[a] = (uint8_t)(a * 13u + 5u);
+        g_mem.ram[a] = pattern(a);
     }
     for (uint32_t a = 0; a < VIDEO_SIZE; ++a) {
         g_mem.video[a] = (uint8_t)(a ^ 0x5Au);
     }
+    for (uint32_t a = 0; a < 8; ++a) {
+        g_mem.stored[a] = (uint8_t)(0x80u + a);
+    }
     /* The stack below the return address: what the comparisons must not disturb either. */
     v2_write_be32(g_mem.ram + STACK, RETURN);
+    /* TRAP #0 to the toy handler, TRAP #15 to the system software. */
+    v2_write_be32(g_mem.ram + 4 * (V2_VEC_TRAP + 0), 0x2900);
+    v2_write_be32(g_mem.ram + 4 * (V2_VEC_TRAP + 15), TRAP15_ENTRY);
 }
+
+/* With the services of v2_native_set_shadow (else the memory map only), and D4 for the call. */
+static bool g_full_shadow;
+static uint32_t g_d4;
 
 /* Calls a toy routine as generated code calls it, with routine (if any) attached to it. */
 static void call(const v2_native_module *module, v2_native_fn f, uint32_t entry,
@@ -338,7 +633,19 @@ static void call(const v2_native_module *module, v2_native_fn f, uint32_t entry,
     if (n == NULL) {
         return;
     }
-    v2_native_set_memory_map(n, t_is_memory, NULL);
+    if (module->entries != NULL) {
+        v2_native_program_loaded(n, module->name, module->text, module->text_size, 0);
+    }
+    if (g_full_shadow) {
+        const v2_native_shadow shadow = {NULL, t_is_memory, t_peek, t_kind, t_system_call};
+
+        v2_native_set_shadow(n, &shadow);
+        cpu.hook = t_hook;
+        cpu.hook_start = SYSTEM;
+        cpu.hook_end = SYSTEM + 0x400;
+    } else {
+        v2_native_set_memory_map(n, t_is_memory, NULL);
+    }
     if (routine != NULL) {
         CHECK(v2_native_attach_rewrites(n, routine, 1) == 1);
     }
@@ -346,7 +653,9 @@ static void call(const v2_native_module *module, v2_native_fn f, uint32_t entry,
     cpu.a[7] = STACK;
     cpu.a[0] = 0x4000;
     cpu.d[0] = 0x11223344u;
+    cpu.d[1] = 0x0000BEEFu;
     cpu.d[2] = 0xAAAA0000u;
+    cpu.d[4] = g_d4;
     cpu.cycles = 1000;
     cpu.stop_cycle = UINT64_MAX;
     cpu.pc = entry;
@@ -364,7 +673,10 @@ static bool same_machine(const outcome *a, const outcome *b)
            memcmp(a->cpu.a, b->cpu.a, sizeof a->cpu.a) == 0 && a->cpu.pc == b->cpu.pc &&
            a->cpu.sr == b->cpu.sr && a->cpu.cycles == b->cpu.cycles &&
            memcmp(a->memory.ram, b->memory.ram, sizeof a->memory.ram) == 0 &&
-           memcmp(a->memory.video, b->memory.video, sizeof a->memory.video) == 0;
+           memcmp(a->memory.video, b->memory.video, sizeof a->memory.video) == 0 &&
+           memcmp(a->memory.stored, b->memory.stored, sizeof a->memory.stored) == 0 &&
+           a->memory.device_reads == b->memory.device_reads &&
+           a->memory.device_writes == b->memory.device_writes;
 }
 
 #define ROUTINE(entry, run, scratch, flags) {"TOY", entry, run, #run, NULL, scratch, flags, 0}
@@ -472,6 +784,78 @@ static void test_skipped(void)
     }
 }
 
+/* Device registers: reads without side effect, writes noted (not made) and compared in order. */
+static void test_registers(void)
+{
+    const v2r_routine device = ROUTINE(0x2200, rw_device, 0, false);
+    const v2r_routine right = ROUTINE(0x2500, rw_registers, 0, false);
+    const v2r_routine swapped = ROUTINE(0x2500, rw_registers_swapped, 0, false);
+    const v2r_routine value = ROUTINE(0x2500, rw_registers_value, 0, false);
+    const v2r_routine missing = ROUTINE(0x2500, rw_registers_missing, 0, false);
+    const v2r_routine nothing_readback = ROUTINE(0x2600, rw_nothing, 0, false);
+    const v2r_routine nothing_mapping = ROUTINE(0x2700, rw_nothing, 0, false);
+    const v2r_routine status = ROUTINE(0x2C00, rw_status, 0, false);
+    outcome alone;
+    outcome compared;
+
+    g_full_shadow = true;
+    /* The register read compared: the device sees the real run's read only. */
+    expect(toy_device, 0x2200, &device, 1, 0, 0);
+    call(&g_toy, toy_device, 0x2200, &device, &compared);
+    CHECK(compared.memory.device_reads == 1 && compared.cpu.d[0] == 0xFF);
+
+    call(&g_toy, toy_registers, 0x2500, NULL, &alone);
+    CHECK(alone.memory.device_writes == 1 && alone.memory.stored[0] == 0xBE &&
+          alone.memory.stored[1] == 0xEF && alone.cpu.d[2] == 0xAAAABEF0u);
+    /* The word read back is the one written (not made) in each run. */
+    expect(toy_registers, 0x2500, &right, 1, 0, 0);
+    call(&g_toy, toy_registers, 0x2500, &right, &compared);
+    CHECK(compared.memory.device_writes == 1 && compared.cpu.d[2] == 0xAAAABEF0u);
+    expect(toy_registers, 0x2500, &swapped, 0, 1, 0);
+    expect(toy_registers, 0x2500, &value, 0, 1, 0);
+    expect(toy_registers, 0x2500, &missing, 0, 1, 0);
+    /* Read back where reads do not give the write back, or a register that maps memory. */
+    expect(toy_readback, 0x2600, &nothing_readback, 0, 0, 1);
+    expect(toy_mapping, 0x2700, &nothing_mapping, 0, 0, 1);
+    /* Where reads reach a status, a read after a write reads the status as it is. */
+    expect(toy_status, 0x2C00, &status, 1, 0, 0);
+    call(&g_toy, toy_status, 0x2C00, &status, &compared);
+    CHECK(compared.cpu.d[3] == 0xFF);
+    g_full_shadow = false;
+}
+
+/* TRAP into translated code, translated code called from a rewrite, system calls. */
+static void test_calls(void)
+{
+    const v2r_routine trap0 = ROUTINE(0x2800, rw_trap0, 0, false);
+    const v2r_routine trap0_inline = ROUTINE(0x2800, rw_trap0_inline, 0, false);
+    const v2r_routine caller = ROUTINE(0x2A00, rw_caller, 0, false);
+    const v2r_routine caller_inline = ROUTINE(0x2A00, rw_store, 0, false);
+    const v2r_routine iocs = ROUTINE(0x2B00, rw_iocs, 0, false);
+    const v2r_routine iocs_other_a1 = ROUTINE(0x2B00, rw_iocs_other_a1, 0, false);
+    const v2r_routine nothing_iocs = ROUTINE(0x2B00, rw_nothing, 0, false);
+    outcome compared;
+
+    g_full_shadow = true;
+    /* The handler's memory write and device write are the rewrite's when it traps too. */
+    expect(toy_trap0, 0x2800, &trap0, 1, 0, 0);
+    expect(toy_trap0, 0x2800, &trap0_inline, 0, 1, 0);
+    /* toy_store run from the rewrite: its pushes are not compared, its results are. */
+    expect(toy_caller, 0x2A00, &caller, 1, 0, 0);
+    expect(toy_caller, 0x2A00, &caller_inline, 0, 1, 0);
+    /* A system call the system completes without effect, compared with its input A1. */
+    g_d4 = 0x81;
+    expect(toy_iocs, 0x2B00, &iocs, 1, 0, 0);
+    call(&g_toy, toy_iocs, 0x2B00, &iocs, &compared);
+    CHECK(compared.identical == 1);
+    expect(toy_iocs, 0x2B00, &iocs_other_a1, 0, 1, 0);
+    /* One it cannot complete so. */
+    g_d4 = 0x46;
+    expect(toy_iocs, 0x2B00, &nothing_iocs, 0, 0, 1);
+    g_d4 = 0;
+    g_full_shadow = false;
+}
+
 /* No routine at the entry, or one already rewritten: not attached; detached at the end. */
 static void test_attachment(void)
 {
@@ -513,9 +897,12 @@ static void test_relocation(void)
 
 void test_rewrite(void)
 {
+    make_toy_entries();
     test_store();
     test_video_memory();
     test_skipped();
+    test_registers();
+    test_calls();
     test_attachment();
     test_relocation();
 }

@@ -63,6 +63,9 @@ static void io_note(v2_machine *m, uint32_t address, bool write, unsigned size, 
     uint32_t slot = (address * 2654435761u) >> 19;
     io_entry *e = NULL;
 
+    if (m->peeking) {
+        return; /* v2_machine_peek_register: not an access of the program */
+    }
     for (unsigned probe = 0; probe < IO_LOG_SLOTS; ++probe) {
         io_entry *candidate = &log->entry[(slot + probe) & (IO_LOG_SLOTS - 1)];
 
@@ -976,6 +979,12 @@ static uint8_t io_read_byte(v2_machine *m, uint32_t a)
         if ((offset & 1u) && offset / 2 < V2_MFP_REGISTER_COUNT) {
             const unsigned reg = offset / 2;
 
+            if (reg == V2_MFP_GPIP && m->peeking) {
+                /* The inputs as a read would see them, the MFP left as it is. */
+                const uint8_t inputs = gpip_inputs(m, hsync_display_now(m));
+
+                return (uint8_t)((inputs & ~m->mfp.ddr) | (m->mfp.gpip_out & m->mfp.ddr));
+            }
             if (reg == V2_MFP_GPIP) {
                 refresh_gpip(m);
             }
@@ -1551,6 +1560,81 @@ bool v2_machine_is_memory(const v2_machine *m, uint32_t address, bool write)
         return offset < 0x400u || offset >= 0x8000u;
     }
     return !write && address >= V2_ROM_BASE;
+}
+
+uint16_t v2_machine_peek_register(v2_machine *m, uint32_t address, unsigned size)
+{
+    uint16_t value;
+
+    address &= V2_M68K_ADDRESS_MASK;
+    m->peeking = true;
+    if (address < m->ram_size) {
+        value = size == 1 ? m->ram[address] : v2_read_be16(m->ram + (address & ~1u));
+    } else if (size == 1) {
+        value = io_read8(m, address);
+    } else {
+        value = io_read16(m, address & ~1u);
+    }
+    m->peeking = false;
+    return value;
+}
+
+unsigned v2_machine_register_kind(const v2_machine *m, uint32_t address)
+{
+    address &= V2_M68K_ADDRESS_MASK;
+    (void)m;
+    if (address >= 0xE80028u && address < 0xE8002Cu) {
+        return V2_REGISTER_MAPPING; /* R20 (memory mode), R21 (text VRAM planes and mask) */
+    }
+    if (address >= 0xE8002Eu && address < 0xE80030u) {
+        return V2_REGISTER_MAPPING; /* R23 (text VRAM bit mask) */
+    }
+    if (address < 0xE80030u && address >= 0xE80000u) {
+        return V2_REGISTER_STORED; /* the other CRTC registers */
+    }
+    if ((address & ~1u) == 0xE80480u) {
+        return V2_REGISTER_STORED; /* CRTC operation port */
+    }
+    if ((address & ~1u) == 0xE82400u || (address & ~1u) == 0xE82500u ||
+        (address & ~1u) == 0xE82600u) {
+        return V2_REGISTER_STORED; /* video controller R0-R2 */
+    }
+    if (address >= V2_SPRITE_BASE + 0x800u && address < V2_SPRITE_BASE + 0x812u) {
+        return V2_REGISTER_STORED; /* sprite and BG control */
+    }
+    if (address >= 0xE88000u && address < 0xE88040u && (address & 1u) != 0) {
+        switch ((address - 0xE88000u) / 2u) {
+        case V2_MFP_AER:
+        case V2_MFP_DDR:
+        case V2_MFP_IERA:
+        case V2_MFP_IERB:
+        case V2_MFP_IMRA:
+        case V2_MFP_IMRB:
+        case V2_MFP_VR:
+        case V2_MFP_TACR:
+        case V2_MFP_TBCR:
+        case V2_MFP_TCDCR:
+            return V2_REGISTER_STORED;
+        default:
+            return V2_REGISTER_OTHER;
+        }
+    }
+    if (address == 0xE9A005u) {
+        return V2_REGISTER_STORED; /* PPI port C */
+    }
+    if (address == 0xE90001u || address == 0xE90003u || address == 0xE92001u ||
+        address == 0xE92003u) {
+        return V2_REGISTER_SEPARATE; /* OPM address/data and status, ADPCM command/data and status
+                                      */
+    }
+    if (address >= 0xE8E000u && address < 0xE8E010u && (address & 1u) != 0 &&
+        address != 0xE8E00Bu) {
+        return V2_REGISTER_STORED; /* system port */
+    }
+    if (address >= 0xE9C000u && address < 0xE9C004u) {
+        return V2_REGISTER_STORED; /* I/O controller */
+    }
+    return V2_REGISTER_OTHER;
 }
 
 bool v2_machine_peek(const v2_machine *m, uint32_t address, uint8_t *value)

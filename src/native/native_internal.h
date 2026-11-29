@@ -65,8 +65,7 @@ struct v2_native {
     uint64_t abandoned;
 
     /* Rewritten routines (rewrite.c), NULL until attached. */
-    v2_native_memory_fn is_memory;
-    void *memory_context;
+    v2_native_shadow shadow;
     v2_native_rewrites *rewrites;
 };
 

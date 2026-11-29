@@ -5,8 +5,16 @@
  * A run alone ("shadow run") goes through a bus of its own: main memory is
  * written as usual, the previous value of every byte saved the first time it
  * changes; the video memories the memory map allows are written through the
- * real bus, the word before the first write saved; anything else stops the
- * run. Undoing a run writes the saved values back.
+ * real bus, the word before the first write saved; a device register write is
+ * noted in the run's events and not made, a device register read gets the
+ * register's value without the read's side effects. Undoing a run writes the
+ * saved values back.
+ *
+ * The translated code runs from a small loop of its own: native code returns
+ * to it after an exception, a change of the interrupt mask or a jump it does
+ * not resolve, and the loop goes on with the code at the new address; there
+ * is no interrupt. When the code reaches the system software, the system
+ * completes the call without effect or the run stops.
  */
 #include "native/rewrite.h"
 
@@ -23,21 +31,28 @@
 #define LOG_TAG "rewrite"
 
 enum {
-    STACK_ZONE = 4096,       /* bytes below the return address: the routine's own pushes */
+    STACK_ZONE = 4096,       /* bytes below a stack pointer: the routine's own pushes */
     DIFFERENCES_LOGGED = 20, /* comparisons that differ, logged in detail (the first of each
                                 routine besides) */
     DEVICE_BASE = 0xC00000,  /* the video memories lie above */
     DEVICE_WORDS = (0x1000000 - DEVICE_BASE) / 2,
-    LOG_INITIAL = 1024
+    LOG_INITIAL = 1024,
+    EVENTS_INITIAL = 64
 };
 
 #define ADDRESS_MASK UINT32_C(0x00FFFFFF)
 
+/* Return address of the calls a rewrite makes: no code lies there. */
+#define SENTINEL UINT32_C(0x00FFFFFC)
+
 typedef enum skip_reason {
     SKIP_STACK,     /* the return address is not in main memory */
-    SKIP_EXCEPTION, /* an exception, a system call or a halt */
-    SKIP_DEVICE,    /* an access to a device register */
-    SKIP_LEFT,      /* the routine left the translated code or changed the status register */
+    SKIP_EXCEPTION, /* an exception that is no TRAP, a stop or a halt */
+    SKIP_DEVICE,    /* a device register, with no way to reach it */
+    SKIP_MAPPING,   /* a register that changes how video memory behaves */
+    SKIP_READBACK,  /* a register read back after a write, whose reads do not give it back */
+    SKIP_SYSTEM,    /* a system call that cannot be completed without its effects */
+    SKIP_LEFT,      /* the routine left the translated code or did not return as called */
     SKIP_BUDGET,    /* more cycles than its budget */
     SKIP_REWRITE,   /* the rewrite reached what it cannot do */
     SKIP_FULL,      /* too many changes to keep */
@@ -46,11 +61,14 @@ typedef enum skip_reason {
 
 static const char *const k_skip_text[SKIP_COUNT] = {
     "return address outside main memory",
-    "exception or system call",
+    "exception, stop or halt",
     "device register",
-    "left the translated code or changed the status register",
+    "register that changes how video memory behaves",
+    "device register read back after a write",
+    "system call that cannot be made without its effects",
+    "left the translated code or did not return as called",
     "over its cycle budget",
-    "the rewrite reached a device register or an odd address",
+    "the rewrite reached what it cannot do",
     "too many changes"};
 
 struct v2_native_rewrite {
@@ -61,6 +79,7 @@ struct v2_native_rewrite {
     uint64_t calls;
     uint64_t identical;
     uint64_t differed;
+    uint64_t events; /* device writes and system calls in the identical comparisons */
     uint64_t skipped[SKIP_COUNT];
     uint32_t skip_address[SKIP_COUNT]; /* the address involved, last time */
 };
@@ -73,12 +92,24 @@ typedef struct change {
     bool device;
 } change;
 
+/* A device register write (size 1 or 2) or a system call (size 0) of a run, in its order. */
+typedef struct event {
+    uint32_t address; /* write: the register; call: the service */
+    uint32_t value;   /* write: the value written */
+    uint16_t inputs;  /* call: the registers it takes */
+    uint8_t size;
+    uint32_t registers[15]; /* call: their values, the others 0 */
+} event;
+
 typedef struct change_log {
     change *e;
     size_t count;
     size_t capacity;
     uint8_t *ram_marks;    /* one bit per byte of main memory: changed */
     uint8_t *device_marks; /* one bit per word from DEVICE_BASE */
+    event *events;
+    size_t event_count;
+    size_t event_capacity;
 } change_log;
 
 struct v2r_ctx {
@@ -86,6 +117,12 @@ struct v2r_ctx {
     v2_native_rewrite *rw;
     v2_m68k_cpu *cpu;
 };
+
+/* Memory below the stack pointers a routine started with: its own pushes, never compared. */
+typedef struct stack_zones {
+    uint32_t low[2];
+    uint32_t high[2];
+} stack_zones;
 
 struct v2_native_rewrites {
     v2_native *n;
@@ -109,10 +146,14 @@ struct v2_native_rewrites {
     skip_reason abort_reason;
     uint32_t abort_address;
     v2r_ctx *ctx;
+    v2_native_fn self;       /* the translated routine compared */
+    uint32_t return_address; /* where it returns */
+    uint64_t stop;           /* cycle at which the run is cut short */
 
     uint64_t identical;
     uint64_t differed;
     uint64_t skipped;
+    uint64_t events;
     unsigned logged;
 };
 
@@ -133,6 +174,7 @@ static void log_free(change_log *l)
     free(l->e);
     free(l->ram_marks);
     free(l->device_marks);
+    free(l->events);
     memset(l, 0, sizeof *l);
 }
 
@@ -151,7 +193,7 @@ static bool device_changed(const change_log *l, uint32_t address)
     return marked(l->device_marks, (address - DEVICE_BASE) >> 1);
 }
 
-/* Forgets the changes (the bits set, then the entries). */
+/* Forgets the changes (the bits set, then the entries) and the events. */
 static void log_clear(change_log *l)
 {
     for (size_t i = 0; i < l->count; ++i) {
@@ -162,6 +204,7 @@ static void log_clear(change_log *l)
         marks[index >> 3] &= (uint8_t)~(1u << (index & 7u));
     }
     l->count = 0;
+    l->event_count = 0;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -208,12 +251,116 @@ static void note(v2_native_rewrites *rs, uint32_t address, bool device)
     e->old = device ? rs->real_bus.read16(rs->real_bus.context, address) : rs->ram[address];
 }
 
+static event *add_event(v2_native_rewrites *rs)
+{
+    change_log *l = rs->current;
+    event *e;
+
+    if (l->event_count == l->event_capacity) {
+        const size_t capacity = l->event_capacity != 0 ? l->event_capacity * 2 : EVENTS_INITIAL;
+        event *grown = realloc(l->events, capacity * sizeof *grown);
+
+        if (grown == NULL) {
+            shadow_abort(rs, SKIP_FULL, 0);
+            return NULL;
+        }
+        l->events = grown;
+        l->event_capacity = capacity;
+    }
+    e = &l->events[l->event_count++];
+    memset(e, 0, sizeof *e);
+    return e;
+}
+
 static bool memory_like(const v2_native_rewrites *rs, uint32_t address, bool write)
 {
-    const v2_native *n = rs->n;
+    const v2_native_shadow *s = &rs->n->shadow;
 
-    return address >= DEVICE_BASE && n->is_memory != NULL &&
-           n->is_memory(n->memory_context, address, write);
+    return address >= DEVICE_BASE && s->is_memory != NULL &&
+           s->is_memory(s->context, address, write);
+}
+
+static unsigned register_kind(const v2_native_rewrites *rs, uint32_t address)
+{
+    const v2_native_shadow *s = &rs->n->shadow;
+
+    return s->register_kind != NULL ? s->register_kind(s->context, address) : V2_NATIVE_REGISTER;
+}
+
+/* The byte the run last wrote at a register address, if it wrote one. */
+static bool written_byte(const change_log *l, uint32_t address, uint8_t *value)
+{
+    for (size_t i = l->event_count; i-- > 0;) {
+        const event *e = &l->events[i];
+
+        if (e->size == 1 && e->address == address) {
+            *value = (uint8_t)e->value;
+            return true;
+        }
+        if (e->size == 2 && e->address == address) {
+            *value = (uint8_t)(e->value >> 8);
+            return true;
+        }
+        if (e->size == 2 && e->address + 1u == address) {
+            *value = (uint8_t)e->value;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A device register read: its value now, or what the run wrote there. */
+static uint16_t device_read(v2_native_rewrites *rs, uint32_t a, unsigned size)
+{
+    const v2_native_shadow *s = &rs->n->shadow;
+    uint16_t value;
+
+    if (s->read_register == NULL) {
+        shadow_abort(rs, SKIP_DEVICE, a);
+        return 0xFFFF;
+    }
+    value = s->read_register(s->context, a, size);
+    if (register_kind(rs, a) == V2_NATIVE_REGISTER_SEPARATE) {
+        return value; /* what is read there is not what is written there */
+    }
+    for (unsigned i = 0; i < size; ++i) {
+        const uint32_t byte = a + i;
+        const unsigned shift = size == 2 && i == 0 ? 8u : 0u;
+        uint8_t written;
+
+        if (!written_byte(rs->current, byte, &written)) {
+            continue;
+        }
+        if (register_kind(rs, byte) != V2_NATIVE_REGISTER_STORED) {
+            shadow_abort(rs, SKIP_READBACK, byte);
+            return 0xFFFF;
+        }
+        value = (uint16_t)((value & ~(0xFFu << shift)) | (unsigned)written << shift);
+    }
+    return value;
+}
+
+/* A device register write: noted, not made. */
+static void device_write(v2_native_rewrites *rs, uint32_t a, unsigned size, uint16_t value)
+{
+    const v2_native_shadow *s = &rs->n->shadow;
+    event *e;
+
+    if (s->read_register == NULL && s->register_kind == NULL) {
+        shadow_abort(rs, SKIP_DEVICE, a);
+        return;
+    }
+    if (register_kind(rs, a) == V2_NATIVE_REGISTER_MAPPING ||
+        (size == 2 && register_kind(rs, a + 1u) == V2_NATIVE_REGISTER_MAPPING)) {
+        shadow_abort(rs, SKIP_MAPPING, a);
+        return;
+    }
+    e = add_event(rs);
+    if (e != NULL) {
+        e->address = a;
+        e->value = value;
+        e->size = (uint8_t)size;
+    }
 }
 
 static uint8_t shadow_read8(void *context, uint32_t a)
@@ -223,10 +370,10 @@ static uint8_t shadow_read8(void *context, uint32_t a)
     if (a < rs->ram_size) {
         return rs->ram[a];
     }
-    if (!memory_like(rs, a, false)) {
-        shadow_abort(rs, SKIP_DEVICE, a);
+    if (memory_like(rs, a, false)) {
+        return rs->real_bus.read8(rs->real_bus.context, a);
     }
-    return rs->real_bus.read8(rs->real_bus.context, a);
+    return (uint8_t)device_read(rs, a, 1);
 }
 
 static uint16_t shadow_read16(void *context, uint32_t a)
@@ -236,10 +383,10 @@ static uint16_t shadow_read16(void *context, uint32_t a)
     if (a < rs->ram_size) {
         return v2_read_be16(rs->ram + a);
     }
-    if (!memory_like(rs, a, false)) {
-        shadow_abort(rs, SKIP_DEVICE, a);
+    if (memory_like(rs, a, false)) {
+        return rs->real_bus.read16(rs->real_bus.context, a);
     }
-    return rs->real_bus.read16(rs->real_bus.context, a);
+    return device_read(rs, a, 2);
 }
 
 static void shadow_write8(void *context, uint32_t a, uint8_t v)
@@ -252,7 +399,8 @@ static void shadow_write8(void *context, uint32_t a, uint8_t v)
         return;
     }
     if (!memory_like(rs, a, true)) {
-        shadow_abort(rs, SKIP_DEVICE, a);
+        device_write(rs, a, 1, v);
+        return;
     }
     note(rs, a & ~1u, true);
     rs->real_bus.write8(rs->real_bus.context, a, v);
@@ -269,7 +417,8 @@ static void shadow_write16(void *context, uint32_t a, uint16_t v)
         return;
     }
     if (!memory_like(rs, a, true)) {
-        shadow_abort(rs, SKIP_DEVICE, a);
+        device_write(rs, a, 2, v);
+        return;
     }
     note(rs, a, true);
     rs->real_bus.write16(rs->real_bus.context, a, v);
@@ -297,13 +446,20 @@ static void shadow_reset(void *context)
     shadow_abort(rs, SKIP_DEVICE, 0);
 }
 
-/* Any exception (system call, fault...) ends the run: the routine does not run alone. */
+/*
+ * A TRAP goes on to its handler (translated code or the system software, see
+ * shadow_execute); the DOS calls (line F) reach the system software the same
+ * way. Any other exception ends the run.
+ */
 static void shadow_exception(void *context, v2_m68k_cpu *cpu, unsigned vector, uint32_t pc)
 {
     v2_native_rewrites *rs = context;
 
     (void)cpu;
     (void)pc;
+    if ((vector >= V2_VEC_TRAP && vector < V2_VEC_TRAP + 16) || vector == V2_VEC_LINE_F) {
+        return;
+    }
     shadow_abort(rs, SKIP_EXCEPTION, vector);
 }
 
@@ -329,6 +485,7 @@ static void shadow_enter(v2_native_rewrites *rs, change_log *log)
     c->on_exception = shadow_exception;
     c->exception_context = rs;
     c->watch_outside_native = true; /* a watched address ends the run */
+    c->stop_cycle = rs->stop;
     rs->current = log;
     rs->aborted = false;
     ++rs->depth;
@@ -378,6 +535,102 @@ static void log_undo(v2_native_rewrites *rs, const change_log *l)
 }
 
 /* ---------------------------------------------------------------------------------------------
+ * Running translated code alone
+ */
+
+/* The system software reached at pc: the call completed without effect, or the run ends. */
+static void system_call(v2_native_rewrites *rs, uint32_t pc)
+{
+    const v2_native_shadow *s = &rs->n->shadow;
+    v2_m68k_cpu *c = rs->cpu;
+    uint32_t registers[15];
+    v2_native_call call = {0, 0};
+    event *e;
+
+    memcpy(registers, c->d, sizeof c->d);
+    memcpy(registers + 8, c->a, 7 * sizeof c->a[0]);
+    if (s->system_call == NULL || !s->system_call(s->context, c, pc, &call)) {
+        shadow_abort(rs, SKIP_SYSTEM, pc);
+        return;
+    }
+    if (call.service == 0) {
+        return;
+    }
+    e = add_event(rs);
+    if (e == NULL) {
+        return;
+    }
+    e->address = call.service;
+    e->inputs = (uint16_t)(call.inputs & 0x7FFFu);
+    for (unsigned i = 0; i < 15; ++i) {
+        if (e->inputs & (1u << i)) {
+            e->registers[i] = registers[i];
+        }
+    }
+}
+
+/*
+ * Runs translated code from the PC until it reaches target (a return
+ * address), going on after the exceptions, the changes of the interrupt
+ * mask and the jumps after which native code returns. Ends the run (does
+ * not return) on whatever cannot be run alone.
+ */
+static void shadow_execute(v2_native_rewrites *rs, uint32_t target)
+{
+    v2_m68k_cpu *c = rs->cpu;
+
+    for (;;) {
+        const uint32_t pc = c->pc & ADDRESS_MASK;
+        const uint64_t cycles = c->cycles;
+        v2_native_fn f;
+
+        if (pc == target) {
+            return;
+        }
+        if (c->halted || c->stopped) {
+            shadow_abort(rs, SKIP_EXCEPTION, pc);
+            return;
+        }
+        if (c->cycles >= rs->stop) {
+            shadow_abort(rs, SKIP_BUDGET, pc);
+            return;
+        }
+        if (c->hook != NULL && pc >= c->hook_start && pc < c->hook_end) {
+            system_call(rs, pc);
+            continue;
+        }
+        f = v2_native_find(c, pc); /* none at a watched address */
+        if (f == NULL) {
+            shadow_abort(rs, SKIP_LEFT, pc);
+            return;
+        }
+        c->stop_cycle = rs->stop;
+        f(c);
+        if ((c->pc & ADDRESS_MASK) == pc && c->cycles == cycles && !c->halted) {
+            shadow_abort(rs, SKIP_LEFT, pc); /* no progress */
+            return;
+        }
+    }
+}
+
+static void run_translated(v2_m68k_cpu *c)
+{
+    const v2_native *n = c->native_context;
+    v2_native_rewrites *rs = n->rewrites;
+
+    rs->self(c);
+    shadow_execute(rs, rs->return_address & ADDRESS_MASK);
+}
+
+static void run_rewrite(v2_m68k_cpu *cpu)
+{
+    const v2_native *n = cpu->native_context;
+    v2r_ctx *ctx = n->rewrites->ctx;
+
+    ctx->rw->routine->run(ctx);
+}
+
+/* ---------------------------------------------------------------------------------------------
  * Comparison
  */
 
@@ -386,6 +639,7 @@ static const char *const k_register_names[15] = {"D0", "D1", "D2", "D3", "D4", "
 
 typedef struct difference {
     char registers[320];
+    char events[256];
     size_t memory;     /* places that differ */
     uint32_t address;  /* the first of them */
     uint16_t expected; /* what the translated routine left there */
@@ -403,37 +657,132 @@ static void note_memory(difference *d, const change *e, uint16_t expected, uint1
     }
 }
 
+static uint32_t inactive_stack(const v2_m68k_cpu *c)
+{
+    return (c->sr & V2_SR_S) ? c->usp : c->ssp;
+}
+
+static stack_zones zones_of(const v2_m68k_cpu *before)
+{
+    const uint32_t tops[2] = {(before->a[7] + 4u) & ADDRESS_MASK,
+                              inactive_stack(before) & ADDRESS_MASK};
+    stack_zones z;
+
+    for (unsigned i = 0; i < 2; ++i) {
+        z.high[i] = tops[i];
+        z.low[i] = tops[i] > STACK_ZONE ? tops[i] - STACK_ZONE : 0;
+    }
+    return z;
+}
+
+static bool in_zones(const stack_zones *z, const change *e)
+{
+    if (e->device) {
+        return false;
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        if (e->address >= z->low[i] && e->address < z->high[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static size_t describe_event(const event *e, char *out, size_t capacity)
+{
+    size_t length;
+
+    if (e == NULL) {
+        return (size_t)snprintf(out, capacity, "nothing");
+    }
+    if (e->size != 0) {
+        return (size_t)snprintf(out, capacity, "write $%06X.%c = $%0*X", (unsigned)e->address,
+                                e->size == 1 ? 'b' : 'w', e->size * 2, (unsigned)e->value);
+    }
+    length = (size_t)snprintf(out, capacity, "call $%X", (unsigned)e->address);
+    for (unsigned i = 0; i < 15 && length + 16 < capacity; ++i) {
+        if (e->inputs & (1u << i)) {
+            length += (size_t)snprintf(out + length, capacity - length, " %s=$%X",
+                                       k_register_names[i], (unsigned)e->registers[i]);
+        }
+    }
+    return length;
+}
+
+static bool same_event(const event *x, const event *y)
+{
+    if (x->size != y->size || x->address != y->address) {
+        return false;
+    }
+    if (x->size != 0) {
+        return x->value == y->value;
+    }
+    return x->inputs == y->inputs && memcmp(x->registers, y->registers, sizeof x->registers) == 0;
+}
+
+/* The device writes and system calls of both runs, in order; describes the first difference. */
+static bool same_events(const change_log *x, const change_log *y, char *out, size_t capacity)
+{
+    const size_t n = x->event_count > y->event_count ? x->event_count : y->event_count;
+
+    for (size_t i = 0; i < n; ++i) {
+        const event *a = i < x->event_count ? &x->events[i] : NULL;
+        const event *b = i < y->event_count ? &y->events[i] : NULL;
+        size_t length;
+
+        if (a != NULL && b != NULL && same_event(a, b)) {
+            continue;
+        }
+        length = (size_t)snprintf(out, capacity, "event %zu of %zu/%zu: ", i + 1, x->event_count,
+                                  y->event_count);
+        length += describe_event(a, out + length, capacity - length);
+        if (length + 4 < capacity) {
+            length += (size_t)snprintf(out + length, capacity - length, " / ");
+            describe_event(b, out + length, capacity - length);
+        }
+        return false;
+    }
+    return true;
+}
+
+static void note_register(difference *d, size_t *length, const char *name, uint32_t x, uint32_t y)
+{
+    if (x != y && *length + 32 < sizeof d->registers) {
+        *length += (size_t)snprintf(d->registers + *length, sizeof d->registers - *length,
+                                    " %s $%08X/$%08X", name, (unsigned)x, (unsigned)y);
+    }
+}
+
 /* Compares the runs, main memory and video memory holding what the rewrite left. */
 static bool same_results(const v2_native_rewrites *rs, const v2r_routine *routine,
-                         const v2_m68k_cpu *translated, const v2_m68k_cpu *rewritten, uint32_t sp,
-                         difference *d)
+                         const v2_m68k_cpu *before, const v2_m68k_cpu *translated,
+                         const v2_m68k_cpu *rewritten, difference *d)
 {
-    const uint32_t frame = (sp + 4u) & ADDRESS_MASK;
-    const uint32_t zone = frame > STACK_ZONE ? frame - STACK_ZONE : 0;
+    const stack_zones zones = zones_of(before);
     size_t length = 0;
 
     memset(d, 0, sizeof *d);
     for (unsigned i = 0; i < 15; ++i) {
-        const uint32_t x = i < 8 ? translated->d[i] : translated->a[i - 8];
-        const uint32_t y = i < 8 ? rewritten->d[i] : rewritten->a[i - 8];
-
-        if ((routine->scratch & (1u << i)) == 0 && x != y && length + 32 < sizeof d->registers) {
-            length +=
-                (size_t)snprintf(d->registers + length, sizeof d->registers - length,
-                                 " %s $%08X/$%08X", k_register_names[i], (unsigned)x, (unsigned)y);
+        if ((routine->scratch & (1u << i)) == 0) {
+            note_register(d, &length, k_register_names[i],
+                          i < 8 ? translated->d[i] : translated->a[i - 8],
+                          i < 8 ? rewritten->d[i] : rewritten->a[i - 8]);
         }
     }
-    if (routine->flags && ((translated->sr ^ rewritten->sr) & 0x1Fu) != 0 &&
-        length + 32 < sizeof d->registers) {
-        snprintf(d->registers + length, sizeof d->registers - length, " CCR $%02X/$%02X",
-                 translated->sr & 0x1Fu, rewritten->sr & 0x1Fu);
+    /* The translated routine has popped its return address; the rewrite never pushed it. */
+    note_register(d, &length, "A7", translated->a[7] - 4u, rewritten->a[7]);
+    note_register(d, &length, (translated->sr & V2_SR_S) ? "USP" : "SSP",
+                  inactive_stack(translated), inactive_stack(rewritten));
+    note_register(d, &length, "SR", translated->sr & 0xFF00u, rewritten->sr & 0xFF00u);
+    if (routine->flags) {
+        note_register(d, &length, "CCR", translated->sr & 0x1Fu, rewritten->sr & 0x1Fu);
     }
     /* What the translated routine changed must be there (but its own pushes). */
     for (size_t i = 0; i < rs->translated.count; ++i) {
         const change *e = &rs->translated.e[i];
         uint16_t now;
 
-        if (!e->device && e->address >= zone && e->address < frame) {
+        if (in_zones(&zones, e)) {
             continue;
         }
         now = current_value(rs, e);
@@ -444,16 +793,11 @@ static bool same_results(const v2_native_rewrites *rs, const v2r_routine *routin
     /* What the rewrite changed alone must have kept its value. */
     for (size_t i = 0; i < rs->rewritten.count; ++i) {
         const change *e = &rs->rewritten.e[i];
-        bool checked;
+        const bool compared = e->device ? device_changed(&rs->translated, e->address)
+                                        : ram_changed(&rs->translated, e->address);
         uint16_t now;
 
-        if (e->device) {
-            checked = device_changed(&rs->translated, e->address);
-        } else {
-            checked = ram_changed(&rs->translated, e->address) &&
-                      !(e->address >= zone && e->address < frame);
-        }
-        if (checked) {
+        if (compared || in_zones(&zones, e)) {
             continue;
         }
         now = current_value(rs, e);
@@ -461,7 +805,8 @@ static bool same_results(const v2_native_rewrites *rs, const v2r_routine *routin
             note_memory(d, e, e->old, now);
         }
     }
-    return d->registers[0] == '\0' && d->memory == 0;
+    same_events(&rs->translated, &rs->rewritten, d->events, sizeof d->events);
+    return d->registers[0] == '\0' && d->memory == 0 && d->events[0] == '\0';
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -469,14 +814,20 @@ static bool same_results(const v2_native_rewrites *rs, const v2r_routine *routin
  */
 
 static void skip(v2_native_rewrites *rs, v2_native_rewrite *rw, skip_reason reason,
-                 uint32_t address)
+                 skip_reason detail, uint32_t address)
 {
     const v2r_routine *routine = rw->routine;
 
     if (rw->skipped[reason]++ == 0) {
-        V2_LOGI(LOG_TAG, "%s $%06X %s: comparison skipped (%s, $%06X), call %llu", routine->module,
-                (unsigned)routine->entry, routine->name, k_skip_text[reason], (unsigned)address,
-                (unsigned long long)rw->calls);
+        if (reason == SKIP_REWRITE && detail != SKIP_REWRITE) {
+            V2_LOGI(LOG_TAG, "%s $%06X %s: comparison skipped (%s: %s, $%06X), call %llu",
+                    routine->module, (unsigned)routine->entry, routine->name, k_skip_text[reason],
+                    k_skip_text[detail], (unsigned)address, (unsigned long long)rw->calls);
+        } else {
+            V2_LOGI(LOG_TAG, "%s $%06X %s: comparison skipped (%s, $%06X), call %llu",
+                    routine->module, (unsigned)routine->entry, routine->name, k_skip_text[reason],
+                    (unsigned)address, (unsigned long long)rw->calls);
+        }
     }
     rw->skip_address[reason] = address;
     ++rs->skipped;
@@ -500,34 +851,20 @@ static void report(v2_native_rewrites *rs, v2_native_rewrite *rw, const differen
                 d->memory, d->memory == 1 ? "place" : "places", (unsigned)d->address,
                 d->device ? 4 : 2, (unsigned)d->expected, d->device ? 4 : 2, (unsigned)d->found);
     }
+    if (d->events[0] != '\0') {
+        V2_LOGW(LOG_TAG, "  device writes and system calls (translated/rewritten): %s", d->events);
+    }
 }
 
-static void run_rewrite(v2_m68k_cpu *cpu)
+/*
+ * Whether the translated run ended as a return from the routine. A routine
+ * may leave the CPU in another mode (switching to supervisor mode is one's
+ * purpose): the rewrite must then leave it the same way (same_results).
+ */
+static bool returned(const v2_m68k_cpu *before, const v2_m68k_cpu *after, uint32_t return_address)
 {
-    const v2_native *n = cpu->native_context;
-    v2r_ctx *ctx = n->rewrites->ctx;
-
-    ctx->rw->routine->run(ctx);
-}
-
-static skip_reason translated_outcome(const v2_native_rewrites *rs, bool completed,
-                                      const v2_m68k_cpu *before, const v2_m68k_cpu *after,
-                                      uint32_t return_address, uint64_t stop, bool *ok)
-{
-    *ok = false;
-    if (rs->aborted) {
-        return rs->abort_reason;
-    }
-    if (!completed || after->halted) {
-        return SKIP_EXCEPTION;
-    }
-    if ((after->pc & ADDRESS_MASK) == (return_address & ADDRESS_MASK) &&
-        after->a[7] == before->a[7] + 4u && !after->stopped &&
-        (after->sr & 0xFF00u) == (before->sr & 0xFF00u)) {
-        *ok = true;
-        return SKIP_COUNT;
-    }
-    return after->cycles >= stop ? SKIP_BUDGET : SKIP_LEFT;
+    return (after->pc & ADDRESS_MASK) == (return_address & ADDRESS_MASK) &&
+           after->a[7] == before->a[7] + 4u && !after->stopped && !after->halted;
 }
 
 static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn self)
@@ -541,33 +878,33 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     v2r_ctx ctx;
     difference d;
     uint32_t return_address;
-    uint64_t stop;
-    skip_reason reason;
     bool completed;
-    bool ok;
 
     ++rw->calls;
     if ((sp & 1u) != 0 || (sp & ADDRESS_MASK) + 4u > rs->ram_size) {
-        skip(rs, rw, SKIP_STACK, sp);
+        skip(rs, rw, SKIP_STACK, SKIP_STACK, sp);
         return;
     }
     return_address = v2_read_be32(rs->ram + (sp & ADDRESS_MASK));
     memcpy(&before, c, sizeof before);
 
     /* The translated routine alone, up to its return. */
-    stop = c->cycles + (routine->budget != 0 ? routine->budget : (uint32_t)V2R_BUDGET);
+    rs->self = self;
+    rs->return_address = return_address;
+    rs->stop = c->cycles + (routine->budget != 0 ? routine->budget : (uint32_t)V2R_BUDGET);
     shadow_enter(rs, &rs->translated);
-    c->stop_cycle = stop;
-    completed = v2_m68k_call_guarded(c, self);
+    completed = v2_m68k_call_guarded(c, run_translated);
     shadow_leave(rs);
     memcpy(&translated, c, sizeof translated);
     log_finals(rs, &rs->translated);
     log_undo(rs, &rs->translated);
     memcpy(c, &before, sizeof *c);
-    reason = translated_outcome(rs, completed, &before, &translated, return_address, stop, &ok);
-    if (!ok) {
-        skip(rs, rw, reason,
-             reason == SKIP_DEVICE || reason == SKIP_FULL ? rs->abort_address : translated.pc);
+    if (rs->aborted || !completed || !returned(&before, &translated, return_address)) {
+        const skip_reason reason =
+            rs->aborted ? rs->abort_reason
+                        : (!completed || translated.halted ? SKIP_EXCEPTION : SKIP_LEFT);
+
+        skip(rs, rw, reason, reason, rs->aborted ? rs->abort_address : translated.pc);
         log_clear(&rs->translated);
         return;
     }
@@ -586,15 +923,17 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
         log_undo(rs, &rs->rewritten);
         memcpy(c, &before, sizeof *c);
         skip(rs, rw, rs->aborted && rs->abort_reason == SKIP_FULL ? SKIP_FULL : SKIP_REWRITE,
-             rs->abort_address);
+             rs->aborted ? rs->abort_reason : SKIP_EXCEPTION, rs->abort_address);
         log_clear(&rs->translated);
         log_clear(&rs->rewritten);
         return;
     }
     rs->real_bus = c->bus;
-    if (same_results(rs, routine, &translated, &rewritten, sp, &d)) {
+    if (same_results(rs, routine, &before, &translated, &rewritten, &d)) {
         ++rw->identical;
         ++rs->identical;
+        rw->events += rs->translated.event_count;
+        rs->events += rs->translated.event_count;
     } else {
         ++rw->differed;
         ++rs->differed;
@@ -715,6 +1054,38 @@ void v2r_wr32(v2r_ctx *r, uint32_t address, uint32_t value)
 {
     v2r_wr16(r, address, (uint16_t)(value >> 16));
     v2r_wr16(r, address + 2u, (uint16_t)value);
+}
+
+void v2r_call(v2r_ctx *r, uint32_t listing)
+{
+    v2_native_rewrites *rs = r->rs;
+    v2_m68k_cpu *c = r->cpu;
+    const uint32_t sp = c->a[7];
+
+    if ((sp & 1u) != 0) {
+        shadow_abort(rs, SKIP_REWRITE, sp);
+        return;
+    }
+    c->a[7] = sp - 4u;
+    shadow_write16(rs, c->a[7] & ADDRESS_MASK, (uint16_t)(SENTINEL >> 16));
+    shadow_write16(rs, (c->a[7] + 2u) & ADDRESS_MASK, (uint16_t)SENTINEL);
+    c->pc = v2r_address(r, listing);
+    shadow_execute(rs, SENTINEL);
+    if (c->a[7] != sp) {
+        shadow_abort(rs, SKIP_LEFT, c->pc); /* did not return as called */
+    }
+}
+
+void v2r_trap(v2r_ctx *r, unsigned n)
+{
+    v2_m68k_exception(r->cpu, V2_VEC_TRAP + (n & 15u), SENTINEL);
+    shadow_execute(r->rs, SENTINEL);
+}
+
+void v2r_iocs(v2r_ctx *r, uint32_t d0)
+{
+    v2r_set_d(r, 0, d0);
+    v2r_trap(r, 15);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -854,9 +1225,9 @@ void v2_native_rewrites_log(const v2_native *n)
     if (rs->differed == 0) {
         V2_LOGI(LOG_TAG,
                 "rewritten routines: %llu calls, %llu compared, all identical to the translated "
-                "code, %llu skipped",
+                "code, %llu skipped; %llu device writes and system calls compared",
                 (unsigned long long)total, (unsigned long long)rs->identical,
-                (unsigned long long)rs->skipped);
+                (unsigned long long)rs->skipped, (unsigned long long)rs->events);
     } else {
         V2_LOGW(LOG_TAG,
                 "rewritten routines: %llu calls, %llu differ from the translated code, %llu "
@@ -866,16 +1237,20 @@ void v2_native_rewrites_log(const v2_native *n)
     }
     for (size_t i = 0; i < rs->count; ++i) {
         const v2_native_rewrite *rw = &rs->records[i];
-        char skips[256];
+        char extra[384];
         size_t length = 0;
 
         if (rw->calls == 0) {
             continue;
         }
-        skips[0] = '\0';
+        extra[0] = '\0';
+        if (rw->events != 0) {
+            length += (size_t)snprintf(extra, sizeof extra, ", %llu device writes and calls",
+                                       (unsigned long long)rw->events);
+        }
         for (unsigned k = 0; k < SKIP_COUNT; ++k) {
-            if (rw->skipped[k] != 0 && length + 80 < sizeof skips) {
-                length += (size_t)snprintf(skips + length, sizeof skips - length,
+            if (rw->skipped[k] != 0 && length + 100 < sizeof extra) {
+                length += (size_t)snprintf(extra + length, sizeof extra - length,
                                            ", %llu skipped (%s, $%06X)",
                                            (unsigned long long)rw->skipped[k], k_skip_text[k],
                                            (unsigned)rw->skip_address[k]);
@@ -885,11 +1260,11 @@ void v2_native_rewrites_log(const v2_native *n)
             V2_LOGW(LOG_TAG, "  %-8s $%06X %-24s %8llu calls: %llu differ, %llu identical%s",
                     rw->routine->module, (unsigned)rw->routine->entry, rw->routine->name,
                     (unsigned long long)rw->calls, (unsigned long long)rw->differed,
-                    (unsigned long long)rw->identical, skips);
+                    (unsigned long long)rw->identical, extra);
         } else {
             V2_LOGI(LOG_TAG, "  %-8s $%06X %-24s %8llu calls: %llu identical%s",
                     rw->routine->module, (unsigned)rw->routine->entry, rw->routine->name,
-                    (unsigned long long)rw->calls, (unsigned long long)rw->identical, skips);
+                    (unsigned long long)rw->calls, (unsigned long long)rw->identical, extra);
         }
     }
 }
