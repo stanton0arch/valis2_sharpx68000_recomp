@@ -13,9 +13,13 @@
  *
  * The translated code runs from a small loop of its own: native code returns
  * to it after an exception, a change of the interrupt mask or a jump it does
- * not resolve, and the loop goes on with the code at the new address; there
- * is no interrupt. When the code reaches the system software, the system
- * completes the call without effect or the run stops.
+ * not resolve, and the loop goes on with the code at the new address. When
+ * the code reaches the system software, the system completes the call
+ * without effect or the run stops. There is no interrupt, but for one case:
+ * when a frame interrupt handler is installed and the code waits doing
+ * nothing (it comes back to the very same state, registers included, without
+ * writing or touching a device), that handler is run as the interrupt would
+ * run it; a rewrite gets it the same way when it says it waits for it.
  */
 #include "native/rewrite.h"
 
@@ -38,7 +42,12 @@ enum {
     DEVICE_BASE = 0xC00000,  /* the video memories lie above */
     DEVICE_WORDS = (0x1000000 - DEVICE_BASE) / 2,
     LOG_INITIAL = 1024,
-    EVENTS_INITIAL = 64
+    EVENTS_INITIAL = 64,
+    SPIN_SLICE = 4096,            /* cycles of translated code between two looks for a wait */
+    SPIN_JUMPS = 64,              /* jumps a wait may take to come back to the same state */
+    FRAME_LEVEL = 6,              /* the frame interrupt's level (the MFP's) */
+    FRAME_INTERRUPT_CYCLES = 44,  /* what taking it costs the CPU */
+    FRAME_INTERRUPTS_MAX = 100000 /* frame interrupts a run may get */
 };
 
 #define ADDRESS_MASK UINT32_C(0x00FFFFFF)
@@ -82,7 +91,8 @@ struct v2_native_rewrite {
     uint64_t calls;
     uint64_t identical;
     uint64_t differed;
-    uint64_t events; /* device writes and system calls in the identical comparisons */
+    uint64_t events;           /* device writes and system calls in the identical comparisons */
+    uint64_t frame_interrupts; /* those the translated routine waited for, likewise */
     uint64_t skipped[SKIP_COUNT];
     uint32_t skip_address[SKIP_COUNT]; /* the address involved, last time */
 };
@@ -155,14 +165,18 @@ struct v2_native_rewrites {
     skip_reason abort_reason;
     uint32_t abort_address;
     v2r_ctx *ctx;
-    v2_native_fn self;       /* the translated routine compared */
-    uint32_t return_address; /* where it returns */
-    uint64_t stop;           /* cycle at which the run is cut short */
+    v2_native_fn self;             /* the translated routine compared */
+    uint32_t return_address;       /* where it returns */
+    uint64_t stop;                 /* cycle at which the run is cut short */
+    uint64_t activity;             /* writes and device reads of the run, all of them */
+    uint32_t frame_handler;        /* the run's frame interrupt handler, 0: none */
+    uint32_t frame_interrupts_run; /* frame interrupts the run took */
 
     uint64_t identical;
     uint64_t differed;
     uint64_t skipped;
     uint64_t events;
+    uint64_t frame_interrupts;
     unsigned logged;
 };
 
@@ -353,6 +367,7 @@ static uint16_t device_read(v2_native_rewrites *rs, uint32_t a, unsigned size)
     const v2_native_shadow *s = &rs->n->shadow;
     uint16_t value;
 
+    ++rs->activity;
     if (s->read_register == NULL) {
         shadow_abort(rs, SKIP_DEVICE, a);
         return 0xFFFF;
@@ -435,6 +450,7 @@ static void shadow_write8(void *context, uint32_t a, uint8_t v)
 {
     v2_native_rewrites *rs = context;
 
+    ++rs->activity;
     if (a < rs->ram_size) {
         note(rs, a, false);
         rs->ram[a] = v;
@@ -452,6 +468,7 @@ static void shadow_write16(void *context, uint32_t a, uint16_t v)
 {
     v2_native_rewrites *rs = context;
 
+    ++rs->activity;
     if (a < rs->ram_size) {
         note(rs, a, false);
         note(rs, a + 1, false);
@@ -508,8 +525,11 @@ static void shadow_exception(void *context, v2_m68k_cpu *cpu, unsigned vector, u
 /* From now on the CPU works on the shadow bus, changes going to log. */
 static void shadow_enter(v2_native_rewrites *rs, change_log *log)
 {
+    const v2_native_shadow *s = &rs->n->shadow;
     v2_m68k_cpu *c = rs->cpu;
 
+    rs->frame_handler = s->frame_handler != NULL ? s->frame_handler(s->context) : 0;
+    rs->frame_interrupts_run = 0;
     rs->real_bus = c->bus;
     rs->real_write_size = c->fast_write_size;
     rs->real_observer = c->on_exception;
@@ -598,6 +618,9 @@ static void system_call(v2_native_rewrites *rs, uint32_t pc)
     if (call.service == 0) {
         return;
     }
+    if (s->frame_service != 0 && call.service == s->frame_service) {
+        rs->frame_handler = registers[9]; /* A1: installed for the rest of the run, or removed */
+    }
     e = add_event(rs);
     if (e == NULL) {
         return;
@@ -612,10 +635,117 @@ static void system_call(v2_native_rewrites *rs, uint32_t pc)
 }
 
 /*
+ * The frame interrupt taken as the CPU takes an interrupt of its level, its
+ * handler entered: back at return_pc with its RTE. False (nothing done) when
+ * the run has no handler, when the mask holds the interrupt back, or after
+ * too many.
+ */
+static bool frame_interrupt(v2_native_rewrites *rs, uint32_t return_pc)
+{
+    v2_m68k_cpu *c = rs->cpu;
+    const uint16_t old = c->sr;
+
+    if (rs->frame_handler == 0 || ((old >> 8) & 7u) >= FRAME_LEVEL ||
+        rs->frame_interrupts_run >= FRAME_INTERRUPTS_MAX) {
+        return false;
+    }
+    ++rs->frame_interrupts_run;
+    v2_m68k_set_sr(
+        c, (uint16_t)(((old | V2_SR_S) & ~(V2_SR_T | V2_SR_IPL)) | (uint16_t)(FRAME_LEVEL << 8)));
+    v2_m68k_push32(c, return_pc);
+    v2_m68k_push16(c, old);
+    c->cycles += FRAME_INTERRUPT_CYCLES;
+    c->pc = rs->frame_handler;
+    return true;
+}
+
+/* What a loop that does nothing comes back to. */
+typedef struct cpu_state {
+    uint32_t pc;
+    uint32_t d[8];
+    uint32_t a[8];
+    uint32_t sr;
+} cpu_state;
+
+static void state_of(const v2_m68k_cpu *c, cpu_state *s)
+{
+    s->pc = c->pc & ADDRESS_MASK;
+    memcpy(s->d, c->d, sizeof s->d);
+    memcpy(s->a, c->a, sizeof s->a);
+    s->sr = c->sr;
+}
+
+/*
+ * Whether the translated code waits doing nothing: from where it is, it
+ * comes back to the very same state (PC, registers, status register) within
+ * a few jumps, without writing or reading a device (system calls read their
+ * device or write their results). Nothing but an interrupt could end such a
+ * loop. What runs meanwhile is the run going on (up to target, where the run
+ * stops).
+ */
+static bool waiting(v2_native_rewrites *rs, uint32_t target)
+{
+    v2_m68k_cpu *c = rs->cpu;
+    const uint64_t activity = rs->activity;
+    const size_t events = rs->current->event_count;
+    cpu_state start;
+
+    state_of(c, &start);
+    for (unsigned i = 0; i < SPIN_JUMPS; ++i) {
+        const uint32_t pc = c->pc & ADDRESS_MASK;
+        const uint64_t cycles = c->cycles;
+        cpu_state now;
+        v2_native_fn f;
+
+        if (pc == target || c->halted || c->stopped || c->cycles >= rs->stop ||
+            (c->hook != NULL && pc >= c->hook_start && pc < c->hook_end)) {
+            return false;
+        }
+        f = v2_native_find(c, pc);
+        if (f == NULL) {
+            return false;
+        }
+        c->stop_cycle = c->cycles; /* back at the next jump */
+        f(c);
+        if (((c->pc & ADDRESS_MASK) == pc && c->cycles == cycles) || rs->activity != activity ||
+            rs->current->event_count != events) {
+            return false;
+        }
+        state_of(c, &now);
+        if (memcmp(&start, &now, sizeof start) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * Native code run from the PC until it returns: in a slice of SPIN_SLICE
+ * cycles when the run has a frame interrupt handler, after which a wait
+ * (waiting, up to target) gets the frame interrupt.
+ */
+static void run_native(v2_native_rewrites *rs, v2_native_fn f, uint32_t target)
+{
+    v2_m68k_cpu *c = rs->cpu;
+    const uint64_t cycles = c->cycles;
+    const uint64_t activity = rs->activity;
+    const size_t events = rs->current->event_count;
+    const bool sliced = rs->frame_handler != 0 && cycles + SPIN_SLICE < rs->stop;
+
+    c->stop_cycle = sliced ? cycles + SPIN_SLICE : rs->stop;
+    f(c);
+    if (sliced && c->cycles >= cycles + SPIN_SLICE && rs->activity == activity &&
+        rs->current->event_count == events && waiting(rs, target)) {
+        frame_interrupt(rs, c->pc);
+    }
+}
+
+/*
  * Runs translated code from the PC until it reaches target (a return
  * address), going on after the exceptions, the changes of the interrupt
- * mask and the jumps after which native code returns. Ends the run (does
- * not return) on whatever cannot be run alone.
+ * mask and the jumps after which native code returns (and after the slices
+ * of run_native). Ends the run (does not return) on whatever cannot be run
+ * alone.
  */
 static void shadow_execute(v2_native_rewrites *rs, uint32_t target)
 {
@@ -646,8 +776,7 @@ static void shadow_execute(v2_native_rewrites *rs, uint32_t target)
             shadow_abort(rs, SKIP_LEFT, pc);
             return;
         }
-        c->stop_cycle = rs->stop;
-        f(c);
+        run_native(rs, f, target);
         if ((c->pc & ADDRESS_MASK) == pc && c->cycles == cycles && !c->halted) {
             shadow_abort(rs, SKIP_LEFT, pc); /* no progress */
             return;
@@ -659,9 +788,10 @@ static void run_translated(v2_m68k_cpu *c)
 {
     const v2_native *n = c->native_context;
     v2_native_rewrites *rs = n->rewrites;
+    const uint32_t target = rs->return_address & ADDRESS_MASK;
 
-    rs->self(c);
-    shadow_execute(rs, rs->return_address & ADDRESS_MASK);
+    run_native(rs, rs->self, target);
+    shadow_execute(rs, target);
 }
 
 /* The rewrite; for an exception handler, then the return from it (RTE). */
@@ -949,6 +1079,7 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     v2r_ctx ctx;
     difference d;
     uint32_t return_address;
+    uint32_t waited; /* frame interrupts the translated routine waited for */
     bool completed;
 
     ++rw->calls;
@@ -967,6 +1098,7 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     shadow_enter(rs, &rs->translated);
     completed = v2_m68k_call_guarded(c, run_translated);
     shadow_leave(rs);
+    waited = rs->frame_interrupts_run;
     memcpy(&translated, c, sizeof translated);
     log_finals(rs, &rs->translated);
     log_undo(rs, &rs->translated);
@@ -1007,6 +1139,8 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
         ++rs->identical;
         rw->events += rs->translated.event_count;
         rs->events += rs->translated.event_count;
+        rw->frame_interrupts += waited;
+        rs->frame_interrupts += waited;
     } else {
         ++rw->differed;
         ++rs->differed;
@@ -1103,6 +1237,17 @@ void v2r_set_sr(v2r_ctx *r, uint16_t sr)
 void v2r_wait_for_interrupt(v2r_ctx *r)
 {
     shadow_abort(r->rs, SKIP_WAIT, r->cpu->pc);
+}
+
+void v2r_wait_for_frame_interrupt(v2r_ctx *r)
+{
+    v2_native_rewrites *rs = r->rs;
+
+    if (!frame_interrupt(rs, SENTINEL)) {
+        shadow_abort(rs, SKIP_WAIT, r->cpu->pc);
+        return;
+    }
+    shadow_execute(rs, SENTINEL);
 }
 
 uint8_t v2r_rd8(v2r_ctx *r, uint32_t address)
@@ -1323,6 +1468,10 @@ void v2_native_rewrites_log(const v2_native *n)
                 (unsigned long long)total, (unsigned long long)rs->differed,
                 (unsigned long long)rs->identical, (unsigned long long)rs->skipped);
     }
+    if (rs->frame_interrupts != 0) {
+        V2_LOGI(LOG_TAG, "frame interrupts waited for in the identical comparisons: %llu",
+                (unsigned long long)rs->frame_interrupts);
+    }
     for (size_t i = 0; i < rs->count; ++i) {
         const v2_native_rewrite *rw = &rs->records[i];
         char extra[384];
@@ -1335,6 +1484,11 @@ void v2_native_rewrites_log(const v2_native *n)
         if (rw->events != 0) {
             length += (size_t)snprintf(extra, sizeof extra, ", %llu device accesses and calls",
                                        (unsigned long long)rw->events);
+        }
+        if (rw->frame_interrupts != 0) {
+            length += (size_t)snprintf(extra + length, sizeof extra - length,
+                                       ", %llu frame interrupts waited for",
+                                       (unsigned long long)rw->frame_interrupts);
         }
         for (unsigned k = 0; k < SKIP_COUNT; ++k) {
             if (rw->skipped[k] != 0 && length + 100 < sizeof extra) {

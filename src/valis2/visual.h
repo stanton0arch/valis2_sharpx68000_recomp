@@ -98,10 +98,12 @@ typedef struct visual_scene {
     uint32_t frames;  /* the frames of the animations, 16 bytes each */
 
     /* The script. */
-    uint32_t delay;     /* word: frames to the next step */
-    uint32_t character; /* word: the character being written */
-    uint32_t voice;     /* word: the voice of the dialogue (sound $200 + it) */
-    uint32_t speaking;  /* word: set ('A'): each character is voiced and starts animation A */
+    uint32_t delay;          /* word: frames to the next step */
+    uint32_t character;      /* word: the character being written */
+    uint32_t voice;          /* word: the voice of the dialogue (sound $200 + it) */
+    uint32_t speaking;       /* word: set ('A'): each character is voiced and starts animation A */
+    uint32_t character_wait; /* word: frames after a character (0: the player waits 8) */
+    uint32_t pause_wait;     /* word: frames more after a punctuation mark (0: 21) */
 
     /* The three animations A, B and C (words, longs for the lists). */
     uint32_t running; /* $FFFF while it runs */
@@ -141,6 +143,8 @@ void visual_bg_off(v2r_ctx *r);                               /* BG and sprites 
 void visual_bg_on(v2r_ctx *r);                                /* BG1 and sprites shown */
 void visual_animations(v2r_ctx *r, const visual_scene *s, const uint32_t lists[3],
                        const uint16_t periods[3], uint16_t voice);
+void visual_animations_set(v2r_ctx *r, const visual_scene *s, const uint32_t lists[3],
+                           const uint16_t periods[3]); /* the voice left as it is */
 void visual_load(v2r_ctx *r, const visual_scene *s, uint32_t name, uint32_t base, uint32_t set);
 void visual_vdisp(v2r_ctx *r, uint32_t handler, uint8_t frames); /* the frame interrupt set,
                                                                     0: taken away */
@@ -181,12 +185,14 @@ void visual_text_window(v2r_ctx *r, const visual_player *p, uint16_t left, uint1
 void visual_character(v2r_ctx *r, const visual_player *p); /* D0: the character, D3, D4 colours */
 void visual_exit(v2r_ctx *r, const visual_player *p);      /* the video and vectors of VAL1 */
 
-/* The routines rewritten in visual_player.c (all copies), visual_act3.c and visual_act4.c. */
+/* The routines rewritten in visual_player.c (all copies) and in each overlay's own file. */
 extern const v2r_routine v2_visual_player_table[];
 extern const size_t v2_visual_player_table_count;
 extern const v2r_routine v2_visual_act3_table[];
 extern const size_t v2_visual_act3_table_count;
 extern const v2r_routine v2_visual_act4_table[];
 extern const size_t v2_visual_act4_table_count;
+extern const v2r_routine v2_visual_act5_table[];
+extern const size_t v2_visual_act5_table_count;
 
 #endif

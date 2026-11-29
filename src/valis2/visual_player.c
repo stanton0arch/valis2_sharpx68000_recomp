@@ -878,8 +878,8 @@ void visual_bg_on(v2r_ctx *r)
     or16(r, VISUAL_BG_CONTROL, 0x209);
 }
 
-void visual_animations(v2r_ctx *r, const visual_scene *s, const uint32_t lists[3],
-                       const uint16_t periods[3], uint16_t voice)
+void visual_animations_set(v2r_ctx *r, const visual_scene *s, const uint32_t lists[3],
+                           const uint16_t periods[3])
 {
     for (unsigned k = 0; k < 3; ++k) {
         v2r_wr32(r, s->list + 4u * k, lists[k]);
@@ -888,6 +888,12 @@ void visual_animations(v2r_ctx *r, const visual_scene *s, const uint32_t lists[3
         v2r_wr16(r, s->index + 2u * k, 0);
         v2r_wr16(r, s->running + 2u * k, 0);
     }
+}
+
+void visual_animations(v2r_ctx *r, const visual_scene *s, const uint32_t lists[3],
+                       const uint16_t periods[3], uint16_t voice)
+{
+    visual_animations_set(r, s, lists, periods);
     v2r_wr16(r, s->voice, voice);
 }
 
@@ -1039,12 +1045,18 @@ bool visual_common_letter(v2r_ctx *r, const visual_scene *s, uint8_t letter)
     }
 }
 
+/* A wait of the script: the word at `variable`, or `fixed` when the player has none. */
+static uint16_t script_wait(v2r_ctx *r, uint32_t variable, uint16_t fixed)
+{
+    return variable != 0 ? v2r_rd16(r, variable) : fixed;
+}
+
 /*
  * A character of the dialogue (its first byte read, the second next): it
  * makes the next step wait 8 frames, 11 more after a middle dot, 21 more
- * after a punctuation mark or a space. With the voice on, any other
- * character is voiced (unless trigger B is held) and starts animation A,
- * the mouth; trigger A leaves the scene (false).
+ * after a punctuation mark or a space (ACT5: waits the script sets). With
+ * the voice on, any other character is voiced (unless trigger B is held)
+ * and starts animation A, the mouth; trigger A leaves the scene (false).
  */
 bool visual_write_character(v2r_ctx *r, const visual_scene *s, uint8_t first)
 {
@@ -1055,7 +1067,7 @@ bool visual_write_character(v2r_ctx *r, const visual_scene *s, uint8_t first)
     if (c == 0x8145) {
         v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + 0x0B));
     } else if (c == 0x8148 || c == 0x8149 || c == 0x8142 || c == 0x8141 || c == 0x8140) {
-        v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + 0x15));
+        v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + script_wait(r, s->pause_wait, 0x15)));
     } else if ((int16_t)v2r_rd16(r, s->speaking) < 0) {
         visual_read_input(r);
         if ((int32_t)v2r_d(r, 0) < 0) {
@@ -1072,7 +1084,7 @@ bool visual_write_character(v2r_ctx *r, const visual_scene *s, uint8_t first)
     v2r_set_d16(r, 3, 1);
     v2r_set_d16(r, 4, 2);
     character(r, s->player);
-    v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + 8));
+    v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + script_wait(r, s->character_wait, 8)));
     v2r_set_d(r, 0, 0);
     return true;
 }

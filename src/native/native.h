@@ -144,7 +144,14 @@ typedef struct v2_native_call {
  *    (vertical display). Nothing runs between two reads in a comparison:
  *    there, these bits change at each read (the first read gives them as
  *    they are), so that a wait for the display then for the blank ends; each
- *    read is compared, in order, with the device writes. 0: none.
+ *    read is compared, in order, with the device writes. 0: none;
+ *  - frame_handler: the handler the frame interrupt calls now (the system's
+ *    call numbered frame_service installs another, A1, or takes it away, A1
+ *    = 0), 0 for none. Nothing interrupts a comparison; but when the code
+ *    waits doing nothing (a loop that comes back to the very same state
+ *    without writing, reading a device or calling the system), the handler
+ *    is run once, as the interrupt would run it, and so on each time; a
+ *    rewrite that waits does the same (v2r_wait_for_frame_interrupt).
  */
 typedef struct v2_native_shadow {
     void *context;
@@ -154,6 +161,8 @@ typedef struct v2_native_shadow {
     bool (*system_call)(void *context, v2_m68k_cpu *cpu, uint32_t pc, v2_native_call *call);
     uint32_t frame_register;
     uint8_t frame_bits;
+    uint32_t (*frame_handler)(void *context);
+    uint32_t frame_service;
 } v2_native_shadow;
 void v2_native_set_shadow(v2_native *n, const v2_native_shadow *shadow);
 

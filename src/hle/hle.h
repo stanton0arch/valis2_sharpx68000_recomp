@@ -123,4 +123,10 @@ void v2_hle_set_program_observer(v2_hle *h, v2_hle_program_observer observer, vo
 bool v2_hle_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, uint32_t pc, uint32_t *service,
                         uint16_t *inputs);
 
+/*
+ * The handler of the frame interrupt (IOCS _VDISPST: MFP timer A counting the
+ * frames) as the system has it installed now, 0 for none.
+ */
+uint32_t v2_hle_frame_handler(const v2_hle *h);
+
 #endif

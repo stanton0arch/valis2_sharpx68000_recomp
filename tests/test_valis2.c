@@ -79,14 +79,17 @@ void test_valis2(void)
     CHECK(holds(all, count, v2_yuko_command_table, v2_yuko_command_table_count));
     CHECK(holds(all, count, v2_yuko_magic_table, v2_yuko_magic_table_count));
     CHECK(holds(all, count, v2_yuko_state_table, v2_yuko_state_table_count));
-    /* The visual scenes: the player in the three overlays, the scenes of ACT3 and ACT4. */
+    /* The visual scenes: the player in the three overlays, the scenes of ACT3, ACT4 and ACT5. */
     CHECK(v2_visual_player_table_count == 16 + 18 + 20);
     CHECK(v2_visual_act3_table_count + v2_visual_act4_table_count == 32);
+    CHECK(v2_visual_act5_table_count == 78);
     CHECK(holds(all, count, v2_visual_player_table, v2_visual_player_table_count));
     CHECK(holds(all, count, v2_visual_act3_table, v2_visual_act3_table_count));
     CHECK(holds(all, count, v2_visual_act4_table, v2_visual_act4_table_count));
+    CHECK(holds(all, count, v2_visual_act5_table, v2_visual_act5_table_count));
     {
         unsigned handlers = 0;
+        unsigned handlers_act5 = 0;
 
         for (size_t i = 0; i < v2_visual_act3_table_count; ++i) {
             handlers += v2_visual_act3_table[i].handler ? 1u : 0u;
@@ -94,7 +97,11 @@ void test_valis2(void)
         for (size_t i = 0; i < v2_visual_act4_table_count; ++i) {
             handlers += v2_visual_act4_table[i].handler ? 1u : 0u;
         }
-        CHECK(handlers == 10); /* the frame interrupts, left by RTE */
+        for (size_t i = 0; i < v2_visual_act5_table_count; ++i) {
+            handlers_act5 += v2_visual_act5_table[i].handler ? 1u : 0u;
+        }
+        CHECK(handlers == 10);      /* the frame interrupts, left by RTE */
+        CHECK(handlers_act5 == 15); /* those of ACT5 */
     }
     /* The same table comes back on a second call. */
     {

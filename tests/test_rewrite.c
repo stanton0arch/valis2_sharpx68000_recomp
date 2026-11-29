@@ -148,6 +148,15 @@ static bool t_system_call(void *context, v2_m68k_cpu *cpu, uint32_t pc, v2_nativ
     return true;
 }
 
+/* The frame interrupt's handler as the system has it, 0 for none. */
+static uint32_t g_frame_handler;
+
+static uint32_t t_frame_handler(void *context)
+{
+    (void)context;
+    return g_frame_handler;
+}
+
 static bool t_hook(void *context, v2_m68k_cpu *cpu, uint32_t pc)
 {
     (void)context;
@@ -179,13 +188,15 @@ enum {
     TOY_STATUS,
     TOY_FRAME,
     TOY_MASK,
+    TOY_WAIT,
+    TOY_TICK,
     TOY_COUNT
 };
 
 static v2_native_rewrite *g_toy_rewrites[TOY_COUNT];
-static const uint32_t g_toy_entries[TOY_COUNT] = {0x2000, 0x2100, 0x2200, 0x2300, 0x2400, 0x2500,
-                                                  0x2600, 0x2700, 0x2800, 0x2802, 0x2900, 0x2A00,
-                                                  0x2A06, 0x2B00, 0x2B02, 0x2C00, 0x2D00, 0x2E00};
+static const uint32_t g_toy_entries[TOY_COUNT] = {
+    0x2000, 0x2100, 0x2200, 0x2300, 0x2400, 0x2500, 0x2600, 0x2700, 0x2800, 0x2802,
+    0x2900, 0x2A00, 0x2A06, 0x2B00, 0x2B02, 0x2C00, 0x2D00, 0x2E00, 0x2F00, 0x2F80};
 /* One per word of the module, filled by make_toy_entries(). */
 static v2_native_entry g_toy_entry_table[SPAN / 2];
 
@@ -365,10 +376,37 @@ static void toy_mask(v2_m68k_cpu *c)
     c->pc = v2n_pop32(c);
 }
 
+enum { COUNT = 0x5300, AFTER_COUNT = 0x5302 }; /* the words of toy_wait and toy_tick */
+
+/* Waits for the frame interrupt to bring the word COUNT to 3, then D0.w to AFTER_COUNT. */
+static void toy_wait(v2_m68k_cpu *c)
+{
+    TOY_HOOK(TOY_WAIT, toy_wait);
+    while (v2n_rd16(c, COUNT) != 3) {
+        c->cycles += 24;
+        if (V2N_STOP(c)) {
+            c->pc = 0x2F00;
+            return;
+        }
+    }
+    v2n_wr16(c, AFTER_COUNT, c->d[0]);
+    c->cycles += 16;
+    c->pc = v2n_pop32(c);
+}
+
+/* The frame interrupt's handler: COUNT one up, RTE. */
+static void toy_tick(v2_m68k_cpu *c)
+{
+    v2n_wr16(c, COUNT, (uint16_t)(v2n_rd16(c, COUNT) + 1u));
+    c->cycles += 20;
+    v2_m68k_return_from_exception(c);
+}
+
 static const v2_native_fn g_toy_functions[TOY_COUNT] = {
-    toy_store,        toy_video,   toy_device,     toy_trap,        toy_loop,    toy_registers,
-    toy_readback,     toy_mapping, toy_trap0,      toy_trap0_after, toy_handler, toy_caller,
-    toy_caller_after, toy_iocs,    toy_iocs_after, toy_status,      toy_frame,   toy_mask};
+    toy_store,     toy_video,    toy_device,       toy_trap,  toy_loop,
+    toy_registers, toy_readback, toy_mapping,      toy_trap0, toy_trap0_after,
+    toy_handler,   toy_caller,   toy_caller_after, toy_iocs,  toy_iocs_after,
+    toy_status,    toy_frame,    toy_mask,         toy_wait,  toy_tick};
 
 static const v2_native_module g_toy = {"TOY",
                                        0,
@@ -644,6 +682,32 @@ static void rw_waits(v2r_ctx *r)
     rw_store(r);
 }
 
+static void rw_wait(v2r_ctx *r)
+{
+    while (v2r_rd16(r, COUNT) != 3) {
+        v2r_wait_for_frame_interrupt(r);
+    }
+    v2r_wr16(r, AFTER_COUNT, (uint16_t)v2r_d(r, 0));
+}
+
+/* Waits for one frame interrupt more than the routine. */
+static void rw_wait_longer(v2r_ctx *r)
+{
+    while (v2r_rd16(r, COUNT) != 4) {
+        v2r_wait_for_frame_interrupt(r);
+    }
+    v2r_wr16(r, AFTER_COUNT, (uint16_t)v2r_d(r, 0));
+}
+
+/* Says it waits for an interrupt, not for the frame interrupt. */
+static void rw_wait_any(v2r_ctx *r)
+{
+    while (v2r_rd16(r, COUNT) != 3) {
+        v2r_wait_for_interrupt(r);
+    }
+    v2r_wr16(r, AFTER_COUNT, (uint16_t)v2r_d(r, 0));
+}
+
 static uint32_t g_relocated[2];
 
 static void rw_reloc(v2r_ctx *r)
@@ -709,6 +773,8 @@ static uint16_t g_sr = V2_SR_S | 0x0700;
 static bool g_exception;
 static uint16_t g_stacked_sr;
 enum { USER_STACK = 0x6000 };
+/* Where the call stops (for code that waits for ever, there being no interrupt). */
+static uint64_t g_stop_cycle = UINT64_MAX;
 
 /* Calls a toy routine as generated code calls it, with routine (if any) attached to it. */
 static void call(const v2_native_module *module, v2_native_fn f, uint32_t entry,
@@ -729,8 +795,8 @@ static void call(const v2_native_module *module, v2_native_fn f, uint32_t entry,
         v2_native_program_loaded(n, module->name, module->text, module->text_size, 0);
     }
     if (g_full_shadow) {
-        const v2_native_shadow shadow = {NULL,          t_is_memory, t_peek, t_kind,
-                                         t_system_call, FRAME,       0x10};
+        const v2_native_shadow shadow = {NULL,  t_is_memory, t_peek,          t_kind, t_system_call,
+                                         FRAME, 0x10,        t_frame_handler, 0};
 
         v2_native_set_shadow(n, &shadow);
         cpu.hook = t_hook;
@@ -756,7 +822,8 @@ static void call(const v2_native_module *module, v2_native_fn f, uint32_t entry,
     cpu.d[2] = 0xAAAA0000u;
     cpu.d[4] = g_d4;
     cpu.cycles = 1000;
-    cpu.stop_cycle = UINT64_MAX;
+    cpu.stop_cycle = g_stop_cycle;
+    v2_write_be16(g_mem.ram + COUNT, 1); /* toy_wait has two frame interrupts to wait for */
     cpu.pc = entry;
     f(&cpu);
     v2_native_rewrite_counts(n, &out->identical, &out->differed, &out->skipped);
@@ -1027,6 +1094,41 @@ static void test_handlers(void)
     g_full_shadow = false;
 }
 
+/*
+ * A wait for the frame interrupt (a word its handler counts up): the
+ * handler run in the comparisons each time the translated routine waits
+ * doing nothing, and each time the rewrite says it waits for it. The real
+ * run gets no interrupt and waits up to its stop.
+ */
+static void test_frame_interrupt(void)
+{
+    v2r_routine right = ROUTINE(0x2F00, rw_wait, 0, false);
+    const v2r_routine longer = ROUTINE(0x2F00, rw_wait_longer, 0, false);
+    const v2r_routine any = ROUTINE(0x2F00, rw_wait_any, 0, false);
+    outcome alone;
+
+    g_full_shadow = true;
+    g_stop_cycle = 60000;
+    g_sr = V2_SR_S;
+    call(&g_toy, toy_wait, 0x2F00, NULL, &alone);
+    CHECK(alone.cpu.pc == 0x2F00 && alone.cpu.cycles >= 60000 &&
+          v2_read_be16(alone.memory.ram + COUNT) == 1);
+    g_frame_handler = 0x2F80;
+    expect(toy_wait, 0x2F00, &right, 1, 0, 0);
+    expect(toy_wait, 0x2F00, &longer, 0, 1, 0);
+    expect(toy_wait, 0x2F00, &any, 0, 0, 1);
+    /* The interrupt held back by the mask, or no handler: the routine waits up to its budget. */
+    right.budget = 50000;
+    g_sr = V2_SR_S | 0x0600;
+    expect(toy_wait, 0x2F00, &right, 0, 0, 1);
+    g_sr = V2_SR_S;
+    g_frame_handler = 0;
+    expect(toy_wait, 0x2F00, &right, 0, 0, 1);
+    g_sr = V2_SR_S | 0x0700;
+    g_stop_cycle = UINT64_MAX;
+    g_full_shadow = false;
+}
+
 /* No routine at the entry, or one already rewritten: not attached; detached at the end. */
 static void test_attachment(void)
 {
@@ -1076,6 +1178,7 @@ void test_rewrite(void)
     test_calls();
     test_frame_wait();
     test_handlers();
+    test_frame_interrupt();
     test_attachment();
     test_relocation();
 }

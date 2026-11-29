@@ -66,7 +66,14 @@
  * Nothing interrupts a run alone: a routine that waits for an interrupt to
  * change memory (a counter, a flag) would wait for ever. The translated one
  * is cut short by its cycle budget; a rewrite says so (v2r_wait_for_interrupt)
- * instead of looping, and the comparison is skipped.
+ * instead of looping, and the comparison is skipped. The frame interrupt
+ * (IOCS _VDISPST) is the exception: when its handler is installed (before
+ * the call, or by the routine itself) and the translated routine waits doing
+ * nothing (a loop that comes back to the very same state, registers included,
+ * without writing or reading a device), the handler is run once, as the
+ * interrupt would run it, each time; a rewrite waiting for it says so
+ * (v2r_wait_for_frame_interrupt) each time its condition is not met, and
+ * gets it the same way. Both thus wait for as many frame interrupts.
  *
  * Addresses: a routine is named by its program and its entry as numbered in
  * the listings; v2r_address() turns the listing addresses of a relocatable
@@ -138,6 +145,8 @@ void v2r_set_sr(v2r_ctx *r, uint16_t sr);
 
 /* Waits for an interrupt (to change a flag, a counter): in a run alone, skips the comparison. */
 void v2r_wait_for_interrupt(v2r_ctx *r);
+/* Waits for the frame interrupt: in a run alone, its handler run once (skipped without one). */
+void v2r_wait_for_frame_interrupt(v2r_ctx *r);
 
 /* Memory, big-endian, addresses on 24 bits; words and longs at even addresses. */
 uint8_t v2r_rd8(v2r_ctx *r, uint32_t address);

@@ -233,9 +233,17 @@ behaves, a register read back after a write when its reads do not give the
 write back, code that is not translated, a stop, or more cycles than its
 budget (a wait for a counter that an interrupt moves never ends in a run with
 no interrupt; a rewrite that would wait so says it, `v2r_wait_for_interrupt`,
-and the comparison is skipped too). A routine whose loop goes back to its own
-first instruction (a two-instruction wait) is not attached: each turn would
-count as a call; it is compared as part of its callers.
+and the comparison is skipped too). The frame interrupt is the exception: when
+a handler of `_VDISPST` is installed (before the call, or by the routine
+itself) and the translated routine waits doing nothing (a loop that comes back
+to the very same state, registers included, without writing or reading a
+device), that handler is run once, as the interrupt would run it, and so on
+each time; a rewrite that waits for it says so each time its condition is not
+met (`v2r_wait_for_frame_interrupt`) and gets it the same way, so that both
+wait for as many interrupts and the rest of the routine is compared. A
+routine whose loop goes back to its own first instruction (a two-instruction
+wait) is not attached: each turn would count as a call; it is compared as part
+of its callers.
 
 An exception handler (an interrupt or a TRAP) is compared the same way, up to
 the `rte` that returns to the code it interrupted: the runtime makes that
@@ -285,6 +293,7 @@ Rewritten so far:
 | `visual_player.c` | The player of the visual scenes of acts 3 to 5 (the overlays ACT3, ACT4 and ACT5): pictures of 256 colours drawn image by image, animation frames copied, the text box in BG1, the dialogue drawn as sprites (a pattern made from each glyph, with its shadow; the lines moved up), palettes and fades, the inputs (RETURN or trigger A leaves, SPACE or trigger B goes on), the size of a file, the screen and vectors of VAL1 given back; the letters of the scripts all players know (16 routines in ACT3, 18 in ACT4, 20 in ACT5) |
 | `visual_act3.c` | The scene of act 3: its script steps, its 14 effects (flip-books, scrolls and flashing by frame interrupt), its 18 set pieces (pictures put up, files loaded, animations chosen), its 5 frame interrupts (17 routines, 7 set pieces compared within the steps) |
 | `visual_act4.c` | The scene of act 4: its script steps (with a palette shown after a delay), its 7 effects, its 23 set pieces (one in a 256-dot wide mode), its 5 frame interrupts (15 routines, 14 set pieces compared within the steps) |
+| `visual_act5.c` | The scene of act 5: its script steps (waits after a character set by the script, animations stopped), its 19 effects (files read and kept packed, scrolls, flashes and pictures in turn by frame interrupt, the waits for them, a fade to white), its 61 set pieces (pictures put up, flip-books, a lightning, a dissolve a point of each 4x4 cell at a time, three in a 256-dot wide mode), its 15 frame interrupts and the 25 routines they call (78 routines, 25 set pieces compared within the steps) |
 
 ## Running
 

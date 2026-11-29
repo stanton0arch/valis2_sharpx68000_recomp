@@ -49,6 +49,7 @@ static const table k_tables[] = {
     {v2_visual_player_table, &v2_visual_player_table_count},
     {v2_visual_act3_table, &v2_visual_act3_table_count},
     {v2_visual_act4_table, &v2_visual_act4_table_count},
+    {v2_visual_act5_table, &v2_visual_act5_table_count},
 };
 
 const v2r_routine *v2_valis2_routines(size_t *count)

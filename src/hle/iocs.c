@@ -555,6 +555,23 @@ static uint8_t mfp_read(v2_hle *h, unsigned reg)
     return v2_bus_read8(h->m, 0xE88001u + 2u * reg);
 }
 
+static uint8_t mfp_peek(const v2_hle *h, unsigned reg)
+{
+    return (uint8_t)v2_machine_peek_register(h->m, 0xE88001u + 2u * reg, 1);
+}
+
+uint32_t v2_hle_frame_handler(const v2_hle *h)
+{
+    uint32_t handler;
+
+    if ((mfp_peek(h, V2_MFP_IERA) & mfp_peek(h, V2_MFP_IMRA) & 0x20u) == 0 ||
+        mfp_peek(h, V2_MFP_TACR) == 0) {
+        return 0;
+    }
+    handler = v2_bus_read32(h->m, 0x4Du * 4u);
+    return handler != HLE_VECTOR_ENTRY(0x4D) ? handler : 0;
+}
+
 /*
  * Installs (handler != 0) or removes an MFP interrupt handler. ier and imr
  * are the IERA/IMRA (high) or IERB/IMRB (low) register pair, bit the channel bit.

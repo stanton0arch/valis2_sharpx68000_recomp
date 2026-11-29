@@ -1091,6 +1091,13 @@ static bool shadow_system_call(void *context, v2_m68k_cpu *cpu, uint32_t pc, v2_
     return v2_hle_shadow_call(s->hle, cpu, pc, &call->service, &call->inputs);
 }
 
+static uint32_t shadow_frame_handler(void *context)
+{
+    const session *s = context;
+
+    return v2_hle_frame_handler(s->hle);
+}
+
 /*
  * The native code of the game's programs, unless the game is to be
  * interpreted: on request, without native code in this build, or for a
@@ -1136,6 +1143,9 @@ static bool start_native(session *s, char *message, size_t capacity)
         /* The game waits for the frame on the MFP's input port, vertical display bit. */
         shadow.frame_register = 0xE88001u + 2u * V2_MFP_GPIP;
         shadow.frame_bits = V2_GPIP_VDISP;
+        /* The frame interrupt of IOCS _VDISPST (service $100 + its number, see the HLE). */
+        shadow.frame_handler = shadow_frame_handler;
+        shadow.frame_service = 0x100u + 0x6Cu;
         v2_native_set_shadow(s->native, &shadow);
         v2_native_attach_rewrites(s->native, routines, count);
     } else {
