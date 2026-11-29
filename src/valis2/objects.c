@@ -255,7 +255,7 @@ static void objects_hide_sprites(v2r_ctx *r)
 }
 
 /* The frame of every object, slot after slot, then the sprites left hidden. */
-static void objects_run(v2r_ctx *r)
+void objects_run(v2r_ctx *r)
 {
     uint32_t slot = OBJECT_SLOTS;
     uint16_t count = OBJECT_SLOT_COUNT - 1;
@@ -395,7 +395,7 @@ static void object_numbers_clear(v2r_ctx *r)
 }
 
 /* The event object of the act removed. */
-static void event_remove(v2r_ctx *r)
+void event_remove(v2r_ctx *r)
 {
     const uint32_t slot = o_rd32(r, V_EVENT_SLOT);
 
@@ -411,7 +411,7 @@ static void event_spawn_object(v2r_ctx *r)
 }
 
 /* The event object of the act (type V_EVENT_TYPE) spawned. */
-static void event_spawn(v2r_ctx *r)
+void event_spawn(v2r_ctx *r)
 {
     o_wr16(r, V_SPAWN_TYPE, o_rd16(r, V_EVENT_TYPE));
     event_spawn_object(r);

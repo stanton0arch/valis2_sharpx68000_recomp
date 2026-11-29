@@ -13,7 +13,7 @@
  *    the status bar if it is there.
  *  - An item follows the scroll, takes its patterns of the frame, is drawn
  *    and tested against Yuko.
- *  - Yuko acts on her own (translated code).
+ *  - Yuko acts on her own (yuko.h).
  */
 #include "valis2/objects.h"
 #include "valis2/scenery.h"
@@ -37,7 +37,6 @@ enum {
     ENEMY_MAP = 0xE15200,   /* text VRAM: a byte per object number of the act */
     SHOT_COUNT = 200,
     HIT_PALETTE = 13,
-    YUKO_ACTION = 0x084E28,   /* translated: Yuko's own action */
     STATUS_HEALTH = 0x088DC8, /* translated: the object's health on the status bar */
     WAIT_DISPLAY = 0x08C2D4,  /* the frame waited for: the display, then the blank */
     WAIT_BLANK = 0x08C2E0
@@ -580,7 +579,7 @@ void object_act(v2r_ctx *r)
     v2r_set_a(r, 0, fields);
     switch (o_rd8(r, fields + F_KIND)) {
     case 0:
-        v2r_call(r, YUKO_ACTION);
+        yuko_act(r);
         break;
     case 1:
         item_act(r);

@@ -12,8 +12,7 @@
 #include "valis2/scenery.h"
 
 enum {
-    V_CARRIED = 0x098F96, /* word: set: the scene's own scroll carries Yuko */
-    STUCK_STAGE = 0x0E,   /* the scene that tests whether Yuko is stuck */
+    STUCK_STAGE = 0x0E, /* the scene that tests whether Yuko is stuck */
     STUCK_FRAMES = 0x0C
 };
 
@@ -265,7 +264,7 @@ static void yuko_undo_move(v2r_ctx *r)
  * Yuko moved by D0, D1 against the map, then the screen pushed and her
  * place kept within her limits.
  */
-static void yuko_move_in_scenery(v2r_ctx *r)
+void yuko_move_in_scenery(v2r_ctx *r)
 {
     const uint16_t dx = (uint16_t)v2r_d(r, 0);
     const uint16_t dy = (uint16_t)v2r_d(r, 1);

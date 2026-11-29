@@ -169,7 +169,7 @@ void object_item_patterns(v2r_ctx *r)
 }
 
 /* Yuko's six patterns of the frame copied from text VRAM to patterns $11-$16. */
-static void object_yuko_patterns(v2r_ctx *r)
+void object_yuko_patterns(v2r_ctx *r)
 {
     o_wr16(r, V_PCG_PATTERN, YUKO_PATTERN);
     o_wr32(r, V_PCG_SOURCE, YUKO_SOURCE);

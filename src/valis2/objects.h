@@ -26,9 +26,9 @@
  * screen as a block of 16x16 sprites, taken in turn from sprite 36 on.
  *
  * The tests of the objects against Yuko, her sword, her shots and as ground
- * under her feet, and the items she picks up, are those of scenery.h. Yuko's
- * own action and the status bar are not rewritten yet: the C calls the
- * translated code for them.
+ * under her feet, and the items she picks up, are those of scenery.h; Yuko's
+ * own action is that of yuko.h. The status bar is not rewritten yet: the C
+ * calls the translated code for it.
  */
 #ifndef V2_VALIS2_OBJECTS_H
 #define V2_VALIS2_OBJECTS_H
@@ -212,6 +212,9 @@ void object_ends(v2r_ctx *r);
 void object_spawn(v2r_ctx *r);
 void object_spawn_after(v2r_ctx *r);
 void object_free_shot(v2r_ctx *r);
+void objects_run(v2r_ctx *r);
+void event_spawn(v2r_ctx *r);
+void event_remove(v2r_ctx *r);
 
 /* object_actions.c */
 void object_act(v2r_ctx *r);
@@ -233,6 +236,10 @@ void object_draw_block(v2r_ctx *r);
 void object_next_frame(v2r_ctx *r);
 void object_item_sprite(v2r_ctx *r);
 void object_item_patterns(v2r_ctx *r);
+void object_yuko_patterns(v2r_ctx *r);
+
+/* yuko.c: Yuko's action of a frame */
+void yuko_act(v2r_ctx *r);
 
 /* The tables of each file. */
 extern const v2r_routine v2_objects_table[];

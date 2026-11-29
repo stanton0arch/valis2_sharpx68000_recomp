@@ -75,7 +75,7 @@ static void add16(v2r_ctx *r, uint32_t address, uint16_t value)
 }
 
 /* The screen flashes for a frame (colour 0 of the text and of sprite palette 14 white). */
-static void screen_flash(v2r_ctx *r)
+void screen_flash(v2r_ctx *r)
 {
     v2r_call(r, WAIT_DISPLAY);
     v2r_call(r, WAIT_BLANK);

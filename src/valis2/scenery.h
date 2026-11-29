@@ -125,6 +125,7 @@ enum {
     V_STEP_DOWN = 0x098F98, /* word: the dots down to the next row of 4 */
     V_STEPPED = 0x098FAC,
     V_GRAVITY = 0x09A0E2, /* word: set: Yuko falls to the floor */
+    V_CARRIED = 0x098F96, /* word: set: the scene's own scroll carries Yuko */
     V_HOLD_X = 0x097D7A,  /* words: Yuko's place and push of the frame before */
     V_HOLD_Y = 0x097D7C,
     V_HOLD_PUSH_X = 0x097D7E,
@@ -169,6 +170,9 @@ void yuko_clamp(v2r_ctx *r);
 void scenery_draw_cells(v2r_ctx *r);
 void scenery_draw_edges(v2r_ctx *r);
 
+/* yuko_scenery.c */
+void yuko_move_in_scenery(v2r_ctx *r);
+
 /* collisions.c */
 void object_under_yuko(v2r_ctx *r);
 void object_touches_yuko(v2r_ctx *r);
@@ -177,6 +181,7 @@ void yuko_overlaps_wide(v2r_ctx *r);
 
 /* items.c */
 void item_picked_up(v2r_ctx *r);
+void screen_flash(v2r_ctx *r);
 
 /* The tables of each file. */
 extern const v2r_routine v2_scroll_table[];

@@ -11,6 +11,7 @@
 #include "test.h"
 #include "valis2/scenery.h"
 #include "valis2/valis2.h"
+#include "valis2/yuko.h"
 
 /* Whether the table holds every routine of a file's table. */
 static bool holds(const v2r_routine *all, size_t count, const v2r_routine *part, size_t n)
@@ -68,6 +69,15 @@ void test_valis2(void)
     CHECK(holds(all, count, v2_yuko_scenery_table, v2_yuko_scenery_table_count));
     CHECK(holds(all, count, v2_collisions_table, v2_collisions_table_count));
     CHECK(holds(all, count, v2_items_table, v2_items_table_count));
+    /* Yuko: the controls, her commands, her magic, her action and her state. */
+    CHECK(v2_controls_table_count + v2_yuko_table_count + v2_yuko_command_table_count +
+              v2_yuko_magic_table_count + v2_yuko_state_table_count ==
+          39);
+    CHECK(holds(all, count, v2_controls_table, v2_controls_table_count));
+    CHECK(holds(all, count, v2_yuko_table, v2_yuko_table_count));
+    CHECK(holds(all, count, v2_yuko_command_table, v2_yuko_command_table_count));
+    CHECK(holds(all, count, v2_yuko_magic_table, v2_yuko_magic_table_count));
+    CHECK(holds(all, count, v2_yuko_state_table, v2_yuko_state_table_count));
     /* The same table comes back on a second call. */
     {
         size_t again = 0;
