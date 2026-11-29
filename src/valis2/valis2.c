@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "valis2/objects.h"
 #include "valis2/routines.h"
 #include "valis2/sound.h"
 
@@ -27,6 +28,11 @@ static const table k_tables[] = {
     {v2_valis2_lzss, &v2_valis2_lzss_count},
     {v2_sound_glang, &v2_sound_glang_count},
     {v2_sound_val1, &v2_sound_val1_count},
+    {v2_objects_table, &v2_objects_table_count},
+    {v2_object_commands, &v2_object_command_count},
+    {v2_object_actions, &v2_object_action_count},
+    {v2_object_motion, &v2_object_motion_count},
+    {v2_object_sprites, &v2_object_sprite_count},
 };
 
 const v2r_routine *v2_valis2_routines(size_t *count)

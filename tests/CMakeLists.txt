@@ -22,10 +22,11 @@ add_executable(valis2_tests
     test_native.c
     test_rewrite.c
     test_sound.c
+    test_valis2.c
     test_video.c
     test_x68k.c
     "${V2_CORPUS}")
 target_link_libraries(valis2_tests PRIVATE v2_hle v2_video v2_sound v2_font v2_input v2_keymap
-    v2_native v2_machine v2_disk v2_formats v2_m68k v2_x68k v2_base v2_options)
+    v2_valis2 v2_native v2_machine v2_disk v2_formats v2_m68k v2_x68k v2_base v2_options)
 
 add_test(NAME unit_tests COMMAND valis2_tests WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")

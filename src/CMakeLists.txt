@@ -103,6 +103,11 @@ add_library(v2_valis2 STATIC
     valis2/display_libraries.c
     valis2/files.c
     valis2/lzss.c
+    valis2/object_actions.c
+    valis2/object_commands.c
+    valis2/object_motion.c
+    valis2/object_sprites.c
+    valis2/objects.c
     valis2/pages.c
     valis2/palettes.c
     valis2/pcg.c

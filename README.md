@@ -263,6 +263,11 @@ Rewritten so far:
 | `sound_drivers.c` | Where each copy of the game's driver keeps its things |
 | `sound_glang.c` | The opening's own driver (GLANG): 9 tracks (FM, ADPCM, FM percussion), voices with LFO, pitch in 32nds of a semitone, fade, ADPCM effects of two banks, supervisor mode around the chips; the routines its script engine calls (44 routines) |
 | `sound_calls.c` | VAL1's calls to the game's driver, used by its script engine and its own code (14 routines) |
+| `objects.c` | VAL1's object engine (the acts): the 63 slots of objects in text VRAM, objects spawned (after a parent, with its fields), the frame of every object, its script found in one of five banks and its steps run (instant commands, then an action that lasts), the sprites left over hidden (18 routines) |
+| `object_commands.c` | The commands of the object scripts: fields set (kind, size, colour, palette, speed, direction, patterns of the frames, flags), loops, sounds, scenery scrolls, objects spawned, a direction aimed at Yuko or at an enemy, the list of the objects met, the actions and their durations (50 routines) |
+| `object_actions.c` | The action of an object for a frame: the step's duration, then Yuko's shots (moved, their table kept, ended when spent or off the screen), the enemies (moved or held, ended off the screen with their remains, tested, hurt and killed), the items; Yuko's own action and the tests against Yuko, her shots and the scenery stay translated code for now (7 routines) |
+| `object_motion.c` | Moves along 32 directions at a speed, the script held between two moves, objects off the screen, positions of the second screen and following the scroll, aiming (7 routines) |
+| `object_sprites.c` | An object drawn as a block of 16x16 sprites, the patterns of the items and Yuko's copied to the pattern memory frame after frame, sprites and patterns cleared (8 routines) |
 
 ## Running
 

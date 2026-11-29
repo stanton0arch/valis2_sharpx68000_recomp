@@ -36,5 +36,6 @@ void test_sound(void);
 void test_hle(void);
 void test_native(void);
 void test_rewrite(void);
+void test_valis2(void);
 
 #endif
