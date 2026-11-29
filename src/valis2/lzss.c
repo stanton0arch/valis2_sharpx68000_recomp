@@ -118,13 +118,12 @@ static uint32_t read_be32(v2r_ctx *r, uint32_t at)
 }
 
 /*
- * Routine: unpacks.
+ * Unpacks.
  * In:  A1 = the packed data (header first), A2 = where the bytes go.
  * Out: D0 = the unpacked size; the other registers are kept.
  */
-static void unpack(v2r_ctx *r)
+void lzss_unpack(v2r_ctx *r, const lzss_copy *copy)
 {
-    const lzss_copy *copy = v2r_data(r);
     const uint32_t window = v2r_address(r, copy->window);
     uint32_t in = v2r_a(r, 1);
     uint32_t out = v2r_a(r, 2);
@@ -174,6 +173,12 @@ static void unpack(v2r_ctx *r)
     v2r_set_d(r, 0, unpacked);
 }
 
+/* Routine: unpacks (lzss_unpack). */
+static void unpack(v2r_ctx *r)
+{
+    lzss_unpack(r, v2r_data(r));
+}
+
 /* ---------------------------------------------------------------------------------------------
  * The copies
  */
@@ -181,37 +186,49 @@ static void unpack(v2r_ctx *r)
 static const lzss_copy k_vboot = {0xE70000, 0xE70000, 0};
 static const lzss_copy k_val1_overlays = {0xE70000, 0xE70000, 0};
 static const lzss_copy k_val1 = {0x0CBA6C, 0x0CAA6C, 0x0975C8};
-static const lzss_copy k_snd_xdrv = {0x935756, 0x934756, 0};
+const lzss_copy v2_lzss_snd_xdrv = {0x935756, 0x934756, 0};
 static const lzss_copy k_act3 = {0x012D8E, 0x011D8E, 0};
 static const lzss_copy k_act4 = {0x0138D2, 0x0128D2, 0};
 static const lzss_copy k_act5 = {0x01D21E, 0x01C21E, 0};
 static const lzss_copy k_mmode = {0x00E734, 0x00D734, 0};
-static const lzss_copy k_ending = {0x019B22, 0x018B22, 0};
+const lzss_copy v2_lzss_ending = {0x019B22, 0x018B22, 0};
 
 #define FILL(module, entry, copy)                                                                  \
-    {module, entry, fill_window, "lzss_fill_window", &copy, 0, false, 0}
+    {module, entry, fill_window, "lzss_fill_window", &copy, 0, false, 0, false}
 #define COPY(module, entry, copy)                                                                  \
-    {module, entry, copy_template, "lzss_copy_template", &copy, 0, false, 0}
+    {module, entry, copy_template, "lzss_copy_template", &copy, 0, false, 0, false}
 /* The biggest files (pictures of the ending) take more than 2 s of emulated time to unpack. */
 enum { UNPACK_BUDGET = 100000000 };
 
 #define UNPACK(module, entry, copy)                                                                \
-    {module, entry, unpack, "lzss_unpack", &copy, 0, false, UNPACK_BUDGET}
+    {module, entry, unpack, "lzss_unpack", &copy, 0, false, UNPACK_BUDGET, false}
 
 const v2r_routine v2_valis2_lzss[] = {
-    FILL("VBOOT", 0x800112, k_vboot),        UNPACK("VBOOT", 0x80014E, k_vboot),
-    FILL("VAL1", 0x08F082, k_val1_overlays), UNPACK("VAL1", 0x08F0BE, k_val1_overlays),
-    FILL("VAL1", 0x09286E, k_val1),          COPY("VAL1", 0x0972DA, k_val1),
-    UNPACK("VAL1", 0x0928B0, k_val1),        FILL("SND_XDRV", 0x90157A, k_snd_xdrv),
-    COPY("SND_XDRV", 0x901852, k_snd_xdrv),  UNPACK("SND_XDRV", 0x9015B6, k_snd_xdrv),
-    FILL("ACT3", 0x00B270, k_act3),          COPY("ACT3", 0x00B548, k_act3),
-    UNPACK("ACT3", 0x00B2AC, k_act3),        FILL("ACT4", 0x00BAB8, k_act4),
-    COPY("ACT4", 0x00BD90, k_act4),          UNPACK("ACT4", 0x00BAF4, k_act4),
-    FILL("ACT5", 0x010BC2, k_act5),          COPY("ACT5", 0x01563A, k_act5),
-    UNPACK("ACT5", 0x010BFE, k_act5),        FILL("MMODE", 0x008936, k_mmode),
-    COPY("MMODE", 0x008C0E, k_mmode),        UNPACK("MMODE", 0x008972, k_mmode),
-    FILL("ENDING", 0x009F6C, k_ending),      COPY("ENDING", 0x00E9E4, k_ending),
-    UNPACK("ENDING", 0x009FA8, k_ending),
+    FILL("VBOOT", 0x800112, k_vboot),
+    UNPACK("VBOOT", 0x80014E, k_vboot),
+    FILL("VAL1", 0x08F082, k_val1_overlays),
+    UNPACK("VAL1", 0x08F0BE, k_val1_overlays),
+    FILL("VAL1", 0x09286E, k_val1),
+    COPY("VAL1", 0x0972DA, k_val1),
+    UNPACK("VAL1", 0x0928B0, k_val1),
+    FILL("SND_XDRV", 0x90157A, v2_lzss_snd_xdrv),
+    COPY("SND_XDRV", 0x901852, v2_lzss_snd_xdrv),
+    UNPACK("SND_XDRV", 0x9015B6, v2_lzss_snd_xdrv),
+    FILL("ACT3", 0x00B270, k_act3),
+    COPY("ACT3", 0x00B548, k_act3),
+    UNPACK("ACT3", 0x00B2AC, k_act3),
+    FILL("ACT4", 0x00BAB8, k_act4),
+    COPY("ACT4", 0x00BD90, k_act4),
+    UNPACK("ACT4", 0x00BAF4, k_act4),
+    FILL("ACT5", 0x010BC2, k_act5),
+    COPY("ACT5", 0x01563A, k_act5),
+    UNPACK("ACT5", 0x010BFE, k_act5),
+    FILL("MMODE", 0x008936, k_mmode),
+    COPY("MMODE", 0x008C0E, k_mmode),
+    UNPACK("MMODE", 0x008972, k_mmode),
+    FILL("ENDING", 0x009F6C, v2_lzss_ending),
+    COPY("ENDING", 0x00E9E4, v2_lzss_ending),
+    UNPACK("ENDING", 0x009FA8, v2_lzss_ending),
 };
 
 const size_t v2_valis2_lzss_count = sizeof v2_valis2_lzss / sizeof v2_valis2_lzss[0];

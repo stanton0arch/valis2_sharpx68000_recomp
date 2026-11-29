@@ -55,6 +55,17 @@
  * not rewritten yet, the sound driver, the system software; what that code
  * does is the rewrite's doing and is compared as such.
  *
+ * A routine is usually a subroutine, left by RTS. An exception handler (an
+ * interrupt or a TRAP: v2r_routine.handler) is left by RTE instead: the
+ * translated handler runs up to the return to the code it interrupted, and
+ * the runtime makes that return after the rewrite (the frame popped, SR and
+ * the stack as they were). Its status register is compared whole.
+ *
+ * Nothing interrupts a run alone: a routine that waits for an interrupt to
+ * change memory (a counter, a flag) would wait for ever. The translated one
+ * is cut short by its cycle budget; a rewrite says so (v2r_wait_for_interrupt)
+ * instead of looping, and the comparison is skipped.
+ *
  * Addresses: a routine is named by its program and its entry as numbered in
  * the listings; v2r_address() turns the listing addresses of a relocatable
  * program (VBOOT, SND_XDRV) into those it runs at.
@@ -102,6 +113,7 @@ typedef struct v2r_routine {
     uint16_t scratch; /* V2R_D0...: registers it changes that no caller reads */
     bool flags;       /* the condition codes are a result */
     uint32_t budget;  /* cycles allowed to the translated routine, 0 for V2R_BUDGET */
+    bool handler;     /* an exception handler (interrupt, TRAP), left by RTE */
 } v2r_routine;
 
 /* The data of the routine's entry in its table. */
@@ -117,6 +129,13 @@ void v2r_set_d16(v2r_ctx *r, unsigned n, uint16_t value); /* low word, as a .w o
 void v2r_set_d8(v2r_ctx *r, unsigned n, uint8_t value);   /* low byte, as a .b operation */
 void v2r_set_a(v2r_ctx *r, unsigned n, uint32_t value);   /* n from 0 to 6 */
 void v2r_set_flags(v2r_ctx *r, unsigned ccr);             /* V2R_C..., X included */
+
+/* The status register; written as MOVE to SR does (the stack pointers switched when S changes). */
+uint16_t v2r_sr(const v2r_ctx *r);
+void v2r_set_sr(v2r_ctx *r, uint16_t sr);
+
+/* Waits for an interrupt (to change a flag, a counter): in a run alone, skips the comparison. */
+void v2r_wait_for_interrupt(v2r_ctx *r);
 
 /* Memory, big-endian, addresses on 24 bits; words and longs at even addresses. */
 uint8_t v2r_rd8(v2r_ctx *r, uint32_t address);

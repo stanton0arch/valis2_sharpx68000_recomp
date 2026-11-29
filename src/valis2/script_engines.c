@@ -8,6 +8,7 @@
 #include "valis2/display.h"
 #include "valis2/routines.h"
 #include "valis2/script.h"
+#include "valis2/sound.h"
 
 const script_engine v2_script_glang = {
     .code =
@@ -85,6 +86,7 @@ const script_engine v2_script_glang = {
             .bgmask_routine = 0x045B42,
         },
     .display = &v2_display_glang,
+    .sound = &v2_sound_calls_glang,
     .start = 0x042C1A,
     .line = 0x042C1E,
     .output = 0x04A2D0,
@@ -231,6 +233,7 @@ const script_engine v2_script_val1 = {
             .bgmask_routine = 0x08F73E,
         },
     .display = &v2_display_val1,
+    .sound = &v2_sound_calls_val1,
     .start = 0x08C02A,
     .line = 0x08C02E,
     .output = 0x09B7A2,
@@ -335,6 +338,7 @@ size_t v2_valis2_script_routines(v2r_routine *out)
                     out[n].scratch = 0;
                     out[n].flags = false;
                     out[n].budget = routine->budget;
+                    out[n].handler = false;
                 }
                 ++n;
             }

@@ -366,6 +366,7 @@ size_t v2_valis2_display_routines(v2r_routine *out)
                     out[n].scratch = 0;
                     out[n].flags = false;
                     out[n].budget = routine->budget;
+                    out[n].handler = false;
                 }
                 ++n;
             }

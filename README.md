@@ -232,9 +232,16 @@ disk access, a drawing call), a register that changes how video memory
 behaves, a register read back after a write when its reads do not give the
 write back, code that is not translated, a stop, or more cycles than its
 budget (a wait for a counter that an interrupt moves never ends in a run with
-no interrupt). A routine whose loop goes back to its own first instruction (a
-two-instruction wait) is not attached: each turn would count as a call; it is
-compared as part of its callers.
+no interrupt; a rewrite that would wait so says it, `v2r_wait_for_interrupt`,
+and the comparison is skipped too). A routine whose loop goes back to its own
+first instruction (a two-instruction wait) is not attached: each turn would
+count as a call; it is compared as part of its callers.
+
+An exception handler (an interrupt or a TRAP) is compared the same way, up to
+the `rte` that returns to the code it interrupted: the runtime makes that
+return after the rewrite, and the status register is compared whole. The
+IOCS calls that install an interrupt handler (`_OPMINTST`, `_TIMERDST`) are
+completed without installing it, and compared with their registers.
 
 Rewritten so far:
 
@@ -243,7 +250,7 @@ Rewritten so far:
 | `files.c` | The file reader of VAL1, the act overlays, MMODE and ENDING: finding a file in the directory copy, following its FAT12 chain, the `_B_READ` parameters of a sector (18 copies) |
 | `lzss.c` | The LZSS decoder of the `.A68` files and of the data packed the same way, with its window and its template (25 copies in 9 programs) |
 | `script.c` | The script engine of the cutscenes (the opening in GLANG, its copy in VAL1): words, keyword and variable tables, numbers, expressions, conditions and assignments, argument lists, the compilation of a script (20 routines per copy) |
-| `script_commands.c` | Its flow (WHILE, IF, GOSUB, RETURN, SEIGYO, END) and the commands that set palettes, clear a graphic page, scroll the text, or hand their arguments to the display routines (rewritten, below) and the sound routines (49 routines in GLANG, 48 in VAL1) |
+| `script_commands.c` | Its flow (WHILE, IF, GOSUB, RETURN, SEIGYO, END) and the commands that set palettes, clear a graphic page, scroll the text, or hand their arguments to the display and sound routines (rewritten, below) (49 routines in GLANG, 48 in VAL1) |
 | `script_engines.c` | Where each copy of the engine keeps its things |
 | `palettes.c` | The display library of the cutscenes (GLANG, its copy in VAL1, also used by VAL1's own screens), palettes: the graphic and text palettes kept in memory, the fades towards them (GJIWA, the text fade), GPACLS, GJALL, waits for the frame; VAL1's WAIT |
 | `pages.c` | Graphic pages shown (APAGE, `_VPAGE`) and scrolled (HOME, SCROLL, `_HOME`), the text screen shown or hidden, rectangles of text VRAM filled (TFILL) |
@@ -252,6 +259,10 @@ Rewritten so far:
 | `windows.c` | The 17 windows: their definition and their frames (corners, edges, background) |
 | `pcg.c` | VAL1's copies to and from the sprite patterns: Yuko's patterns from text VRAM, patterns made from blocks in text form, the pattern memory saved and refilled |
 | `display_libraries.c` | Where each copy of the display library keeps its things (60 routines in GLANG, 70 in VAL1) |
+| `sound_driver.c` | The game's sound driver (SND_XDRV, and the copy of its core in ENDING): its commands (songs, ADPCM samples, FM effects, 32 functions), the music's tick (FM, rhythm and effect tracks: notes, voices, volumes, pan, detune, order lists), timer D (fades, FM effect steps, the OPM's timer watched), ADPCM through DMA channel 3, its installation and release; SND_XDRV's outer TRAP #0 handler (a music by number, unpacked from its archive) and ENDING's (35 routines in SND_XDRV, 36 in ENDING) |
+| `sound_drivers.c` | Where each copy of the game's driver keeps its things |
+| `sound_glang.c` | The opening's own driver (GLANG): 9 tracks (FM, ADPCM, FM percussion), voices with LFO, pitch in 32nds of a semitone, fade, ADPCM effects of two banks, supervisor mode around the chips; the routines its script engine calls (44 routines) |
+| `sound_calls.c` | VAL1's calls to the game's driver, used by its script engine and its own code (14 routines) |
 
 ## Running
 

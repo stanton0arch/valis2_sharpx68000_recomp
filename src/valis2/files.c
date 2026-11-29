@@ -144,10 +144,10 @@ static const file_reader k_act5 = {0x01BE14, 0x017E14, 0x018E14};
 static const file_reader k_mmode = {0x00D322, 0x009322, 0x00A322};
 static const file_reader k_ending = {0x018718, 0x014718, 0x015718};
 
+#define ROUTINE(module, entry, run, copy) {module, entry, run, #run, &copy, 0, false, 0, false}
 #define READER(module, find, next, params, copy)                                                   \
-    {module, find, find_file, "find_file", &copy, 0, false, 0},                                    \
-        {module, next, next_cluster, "next_cluster", &copy, 0, false, 0},                          \
-        {module, params, sector_parameters, "sector_parameters", &copy, 0, false, 0}
+    ROUTINE(module, find, find_file, copy), ROUTINE(module, next, next_cluster, copy),             \
+        ROUTINE(module, params, sector_parameters, copy)
 
 const v2r_routine v2_valis2_files[] = {
     READER("VAL1", 0x08F514, 0x08F552, 0x08F63C, k_val1),

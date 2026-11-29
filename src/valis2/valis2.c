@@ -7,6 +7,15 @@
 #include <string.h>
 
 #include "valis2/routines.h"
+#include "valis2/sound.h"
+
+/* The routines made at run time from the copies' addresses; out NULL counts them. */
+static size_t sound_routines(v2r_routine *out)
+{
+    size_t n = v2_sound_driver_routines(out, "SND_XDRV", &v2_sound_snd_xdrv);
+
+    return n + v2_sound_driver_routines(out != NULL ? out + n : NULL, "ENDING", &v2_sound_ending);
+}
 
 typedef struct table {
     const v2r_routine *routines;
@@ -16,6 +25,8 @@ typedef struct table {
 static const table k_tables[] = {
     {v2_valis2_files, &v2_valis2_file_count},
     {v2_valis2_lzss, &v2_valis2_lzss_count},
+    {v2_sound_glang, &v2_sound_glang_count},
+    {v2_sound_val1, &v2_sound_val1_count},
 };
 
 const v2r_routine *v2_valis2_routines(size_t *count)
@@ -24,7 +35,8 @@ const v2r_routine *v2_valis2_routines(size_t *count)
     static size_t total;
 
     if (all == NULL) {
-        size_t n = v2_valis2_script_routines(NULL) + v2_valis2_display_routines(NULL);
+        size_t n = v2_valis2_script_routines(NULL) + v2_valis2_display_routines(NULL) +
+                   sound_routines(NULL);
 
         for (size_t t = 0; t < sizeof k_tables / sizeof k_tables[0]; ++t) {
             n += *k_tables[t].count;
@@ -40,6 +52,7 @@ const v2r_routine *v2_valis2_routines(size_t *count)
         }
         total += v2_valis2_script_routines(all + total);
         total += v2_valis2_display_routines(all + total);
+        total += sound_routines(all + total);
     }
     *count = total;
     return all;

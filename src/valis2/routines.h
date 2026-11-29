@@ -18,6 +18,12 @@ extern const size_t v2_valis2_file_count;
 extern const v2r_routine v2_valis2_lzss[];
 extern const size_t v2_valis2_lzss_count;
 
+/* lzss.c: one copy's decoder, for the rewrites that unpack (A1 packed data, A2 out; D0 size). */
+typedef struct lzss_copy lzss_copy;
+extern const lzss_copy v2_lzss_snd_xdrv;
+extern const lzss_copy v2_lzss_ending;
+void lzss_unpack(v2r_ctx *r, const lzss_copy *copy);
+
 /*
  * script_engines.c: the script engine of the cutscenes (both copies), made
  * at run time from the copies' addresses; out NULL counts them.

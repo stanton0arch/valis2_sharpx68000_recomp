@@ -5,8 +5,8 @@
  * commands that move to another line set the line pointer and the "jumped"
  * flag, so that the interpreter does not go on to the next line. Many
  * commands only pass their arguments to the display or sound routines that
- * do the work: the display ones are rewritten (display.h), the sound ones
- * not yet and are called as they are (v2r_call).
+ * do the work, rewritten too (display.h, sound.h); BGMASK's is called as
+ * it is (v2r_call).
  */
 #include "valis2/display.h"
 #include "valis2/routines.h"
@@ -487,13 +487,13 @@ static void command_mstart(v2r_ctx *r)
 
     wr16(r, s->music_number, arg(r, s, SCRIPT_ARG5));
     v2r_wr8(r, s->music_loop, arg(r, s, SCRIPT_ARG7) != 0 ? 0xFF : 0);
-    v2r_call(r, s->code.music_start);
+    s->sound->music_start(r, v2r_a(r, 7) - 4);
 }
 
 /* MOFF: the music stopped. */
 static void command_moff(v2r_ctx *r)
 {
-    v2r_call(r, ((const script_engine *)v2r_data(r))->code.music_stop);
+    ((const script_engine *)v2r_data(r))->sound->music_stop(r, v2r_a(r, 7) - 4);
 }
 
 /* MMACHI(n): waits for the music to reach a point. */
@@ -502,7 +502,7 @@ static void command_mmachi(v2r_ctx *r)
     const script_engine *s = v2r_data(r);
 
     wr16(r, s->music_wait, arg(r, s, SCRIPT_ARG5));
-    v2r_call(r, s->code.music_wait_routine);
+    s->sound->music_wait(r, v2r_a(r, 7) - 4);
 }
 
 /* MKOUKA(n): a sound effect. */
@@ -511,7 +511,7 @@ static void command_mkouka(v2r_ctx *r)
     const script_engine *s = v2r_data(r);
 
     wr16(r, s->effect_number, arg(r, s, SCRIPT_ARG5));
-    v2r_call(r, s->code.effect_routine);
+    s->sound->effect(r, v2r_a(r, 7) - 4);
 }
 
 /* MKLOAD(n): sound effects loaded. */
@@ -520,7 +520,7 @@ static void command_mkload(v2r_ctx *r)
     const script_engine *s = v2r_data(r);
 
     wr16(r, s->effects_loaded, arg(r, s, SCRIPT_ARG5));
-    v2r_call(r, s->code.effects_load);
+    s->sound->effects_load(r, v2r_a(r, 7) - 4);
 }
 
 /* MLOOP(on): whether the music loops. */
@@ -537,7 +537,7 @@ static void command_mfout(v2r_ctx *r)
     const script_engine *s = v2r_data(r);
 
     v2r_wr8(r, s->fade_flag, 0xFF);
-    v2r_call(r, s->code.fade_out);
+    s->sound->fade_out(r, v2r_a(r, 7) - 4);
 }
 
 /* FMKOUKA(a,b): an FM sound effect. */
@@ -549,7 +549,7 @@ static void command_fmkouka(v2r_ctx *r)
     v2r_set_d16(r, 1, arg(r, s, SCRIPT_ARG5));
     wr16(r, s->fm_effect_args + 0, arg(r, s, SCRIPT_ARG7));
     wr16(r, s->fm_effect_args + 2, arg(r, s, SCRIPT_ARG5));
-    v2r_call(r, s->code.fm_effect);
+    s->sound->fm_effect(r, v2r_a(r, 7) - 4);
 }
 
 /* GHENCLS, GPACLS: graphic effects done by their routines. */

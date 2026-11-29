@@ -57,6 +57,7 @@ typedef enum skip_reason {
     SKIP_BUDGET,    /* more cycles than its budget */
     SKIP_REWRITE,   /* the rewrite reached what it cannot do */
     SKIP_FULL,      /* too many changes to keep */
+    SKIP_WAIT,      /* the rewrite waits for an interrupt */
     SKIP_COUNT
 } skip_reason;
 
@@ -70,7 +71,8 @@ static const char *const k_skip_text[SKIP_COUNT] = {
     "left the translated code or did not return as called",
     "over its cycle budget",
     "the rewrite reached what it cannot do",
-    "too many changes"};
+    "too many changes",
+    "waits for an interrupt"};
 
 struct v2_native_rewrite {
     const v2r_routine *routine;
@@ -662,12 +664,16 @@ static void run_translated(v2_m68k_cpu *c)
     shadow_execute(rs, rs->return_address & ADDRESS_MASK);
 }
 
+/* The rewrite; for an exception handler, then the return from it (RTE). */
 static void run_rewrite(v2_m68k_cpu *cpu)
 {
     const v2_native *n = cpu->native_context;
     v2r_ctx *ctx = n->rewrites->ctx;
 
     ctx->rw->routine->run(ctx);
+    if (ctx->rw->routine->handler) {
+        v2_m68k_return_from_exception(cpu);
+    }
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -702,9 +708,10 @@ static uint32_t inactive_stack(const v2_m68k_cpu *c)
     return (c->sr & V2_SR_S) ? c->usp : c->ssp;
 }
 
-static stack_zones zones_of(const v2_m68k_cpu *before)
+/* frame: the bytes the call left on the stack (4: a return address; 6: an exception frame). */
+static stack_zones zones_of(const v2_m68k_cpu *before, unsigned frame)
 {
-    const uint32_t tops[2] = {(before->a[7] + 4u) & ADDRESS_MASK,
+    const uint32_t tops[2] = {(before->a[7] + frame) & ADDRESS_MASK,
                               inactive_stack(before) & ADDRESS_MASK};
     stack_zones z;
 
@@ -802,7 +809,7 @@ static bool same_results(const v2_native_rewrites *rs, const v2r_routine *routin
                          const v2_m68k_cpu *before, const v2_m68k_cpu *translated,
                          const v2_m68k_cpu *rewritten, difference *d)
 {
-    const stack_zones zones = zones_of(before);
+    const stack_zones zones = zones_of(before, routine->handler ? 6u : 4u);
     size_t length = 0;
 
     memset(d, 0, sizeof *d);
@@ -813,13 +820,21 @@ static bool same_results(const v2_native_rewrites *rs, const v2r_routine *routin
                           i < 8 ? rewritten->d[i] : rewritten->a[i - 8]);
         }
     }
-    /* The translated routine has popped its return address; the rewrite never pushed it. */
-    note_register(d, &length, "A7", translated->a[7] - 4u, rewritten->a[7]);
-    note_register(d, &length, (translated->sr & V2_SR_S) ? "USP" : "SSP",
-                  inactive_stack(translated), inactive_stack(rewritten));
-    note_register(d, &length, "SR", translated->sr & 0xFF00u, rewritten->sr & 0xFF00u);
-    if (routine->flags) {
-        note_register(d, &length, "CCR", translated->sr & 0x1Fu, rewritten->sr & 0x1Fu);
+    if (routine->handler) {
+        /* Both returned from the exception: the frame popped, SR taken back from it. */
+        note_register(d, &length, "A7", translated->a[7], rewritten->a[7]);
+        note_register(d, &length, (translated->sr & V2_SR_S) ? "USP" : "SSP",
+                      inactive_stack(translated), inactive_stack(rewritten));
+        note_register(d, &length, "SR", translated->sr, rewritten->sr);
+    } else {
+        /* The translated routine has popped its return address; the rewrite never pushed it. */
+        note_register(d, &length, "A7", translated->a[7] - 4u, rewritten->a[7]);
+        note_register(d, &length, (translated->sr & V2_SR_S) ? "USP" : "SSP",
+                      inactive_stack(translated), inactive_stack(rewritten));
+        note_register(d, &length, "SR", translated->sr & 0xFF00u, rewritten->sr & 0xFF00u);
+        if (routine->flags) {
+            note_register(d, &length, "CCR", translated->sr & 0x1Fu, rewritten->sr & 0x1Fu);
+        }
     }
     /* What the translated routine changed must be there (but its own pushes). */
     for (size_t i = 0; i < rs->translated.count; ++i) {
@@ -904,12 +919,21 @@ static void report(v2_native_rewrites *rs, v2_native_rewrite *rw, const differen
 /*
  * Whether the translated run ended as a return from the routine. A routine
  * may leave the CPU in another mode (switching to supervisor mode is one's
- * purpose): the rewrite must then leave it the same way (same_results).
+ * purpose): the rewrite must then leave it the same way (same_results). An
+ * exception handler returns with the system stack above its frame, in the
+ * mode the frame's SR gives.
  */
-static bool returned(const v2_m68k_cpu *before, const v2_m68k_cpu *after, uint32_t return_address)
+static bool returned(const v2_m68k_cpu *before, const v2_m68k_cpu *after, uint32_t return_address,
+                     bool handler)
 {
-    return (after->pc & ADDRESS_MASK) == (return_address & ADDRESS_MASK) &&
-           after->a[7] == before->a[7] + 4u && !after->stopped && !after->halted;
+    if ((after->pc & ADDRESS_MASK) != (return_address & ADDRESS_MASK) || after->stopped ||
+        after->halted) {
+        return false;
+    }
+    if (handler) {
+        return v2_m68k_get_ssp(after) == before->a[7] + 6u;
+    }
+    return after->a[7] == before->a[7] + 4u;
 }
 
 static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn self)
@@ -917,6 +941,8 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     v2_m68k_cpu *c = rs->cpu;
     const v2r_routine *routine = rw->routine;
     const uint32_t sp = c->a[7];
+    /* What the call left on the stack: a return address, or SR and the PC of an exception. */
+    const uint32_t frame = routine->handler ? 6u : 4u;
     v2_m68k_cpu before;
     v2_m68k_cpu translated;
     v2_m68k_cpu rewritten;
@@ -926,11 +952,12 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     bool completed;
 
     ++rw->calls;
-    if ((sp & 1u) != 0 || (sp & ADDRESS_MASK) + 4u > rs->ram_size) {
+    if ((sp & 1u) != 0 || (sp & ADDRESS_MASK) + frame > rs->ram_size ||
+        (routine->handler && (c->sr & V2_SR_S) == 0)) {
         skip(rs, rw, SKIP_STACK, SKIP_STACK, sp);
         return;
     }
-    return_address = v2_read_be32(rs->ram + (sp & ADDRESS_MASK));
+    return_address = v2_read_be32(rs->ram + (sp & ADDRESS_MASK) + frame - 4u);
     memcpy(&before, c, sizeof before);
 
     /* The translated routine alone, up to its return. */
@@ -944,7 +971,8 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     log_finals(rs, &rs->translated);
     log_undo(rs, &rs->translated);
     memcpy(c, &before, sizeof *c);
-    if (rs->aborted || !completed || !returned(&before, &translated, return_address)) {
+    if (rs->aborted || !completed ||
+        !returned(&before, &translated, return_address, routine->handler)) {
         const skip_reason reason =
             rs->aborted ? rs->abort_reason
                         : (!completed || translated.halted ? SKIP_EXCEPTION : SKIP_LEFT);
@@ -1060,6 +1088,21 @@ void v2r_set_a(v2r_ctx *r, unsigned n, uint32_t value)
 void v2r_set_flags(v2r_ctx *r, unsigned ccr)
 {
     r->cpu->sr = (uint16_t)((r->cpu->sr & 0xFFE0u) | (ccr & 0x1Fu));
+}
+
+uint16_t v2r_sr(const v2r_ctx *r)
+{
+    return r->cpu->sr;
+}
+
+void v2r_set_sr(v2r_ctx *r, uint16_t sr)
+{
+    v2_m68k_set_sr(r->cpu, sr);
+}
+
+void v2r_wait_for_interrupt(v2r_ctx *r)
+{
+    shadow_abort(r->rs, SKIP_WAIT, r->cpu->pc);
 }
 
 uint8_t v2r_rd8(v2r_ctx *r, uint32_t address)

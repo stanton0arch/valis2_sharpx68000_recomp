@@ -1142,7 +1142,14 @@ bool iocs_call(v2_hle *h, unsigned number)
 }
 
 /* Input registers of iocs_shadow_call (bit n for Dn, 8 + n for An). */
-enum { IN_D1 = 1u << 1, IN_D2 = 1u << 2, IN_D3 = 1u << 3, IN_D4 = 1u << 4, IN_D5 = 1u << 5 };
+enum {
+    IN_D1 = 1u << 1,
+    IN_D2 = 1u << 2,
+    IN_D3 = 1u << 3,
+    IN_D4 = 1u << 4,
+    IN_D5 = 1u << 5,
+    IN_A1 = 1u << 9
+};
 
 bool iocs_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, unsigned number, uint16_t *inputs)
 {
@@ -1188,6 +1195,14 @@ bool iocs_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, unsigned number, uint16_t *in
     case 0x68: /* _OPMSET */
         cpu->d[0] = 0;
         *inputs = IN_D1 | IN_D2;
+        return true;
+    case 0x6A: /* _OPMINTST: the handler (A1) neither installed nor removed */
+        cpu->d[0] = 0;
+        *inputs = IN_A1;
+        return true;
+    case 0x6B: /* _TIMERDST: likewise, and the timer (D1) not set */
+        cpu->d[0] = 0;
+        *inputs = IN_D1 | IN_A1;
         return true;
     case 0xB1: /* _APAGE */
         cpu->d[0] = h->apage;

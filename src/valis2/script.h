@@ -48,17 +48,33 @@ typedef struct script_code {
         command_mkouka, command_mkload, command_mloop, command_mfout, command_fmkouka,
         command_ghencls, command_gpacls, command_gjiwa, command_window, command_bgmask,
         command_scrollm;
-    /* What the commands hand over to (not rewritten; the display ones are, see display.h). */
+    /* What the commands hand over to (the display ones see display.h, the sound ones sound.h). */
     uint32_t music_start, music_stop, music_wait_routine, effect_routine, effects_load, fade_out,
         fm_effect, bgmask_routine;
 } script_code;
 
 struct display_library;
 
+/*
+ * The sound routines of the program the commands hand over to (rewritten:
+ * sound.h). stack: where their return address would be in the game (the
+ * commands call them by BSR); some keep their stack pointer in memory.
+ */
+typedef struct script_sound {
+    void (*music_start)(v2r_ctx *r, uint32_t stack);  /* MSTART */
+    void (*music_stop)(v2r_ctx *r, uint32_t stack);   /* MOFF */
+    void (*music_wait)(v2r_ctx *r, uint32_t stack);   /* MMACHI */
+    void (*effect)(v2r_ctx *r, uint32_t stack);       /* MKOUKA */
+    void (*effects_load)(v2r_ctx *r, uint32_t stack); /* MKLOAD */
+    void (*fade_out)(v2r_ctx *r, uint32_t stack);     /* MFOUT */
+    void (*fm_effect)(v2r_ctx *r, uint32_t stack);    /* FMKOUKA */
+} script_sound;
+
 /* Where one copy of the engine keeps its things (listing addresses). */
 typedef struct script_engine {
     script_code code;
     const struct display_library *display; /* the display library of the same program */
+    const script_sound *sound;             /* the sound routines of the same program */
 
     /* The script and its compiled form. */
     uint32_t start;    /* long: the script's text */

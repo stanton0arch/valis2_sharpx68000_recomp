@@ -178,13 +178,14 @@ enum {
     TOY_IOCS_AFTER,
     TOY_STATUS,
     TOY_FRAME,
+    TOY_MASK,
     TOY_COUNT
 };
 
 static v2_native_rewrite *g_toy_rewrites[TOY_COUNT];
 static const uint32_t g_toy_entries[TOY_COUNT] = {0x2000, 0x2100, 0x2200, 0x2300, 0x2400, 0x2500,
                                                   0x2600, 0x2700, 0x2800, 0x2802, 0x2900, 0x2A00,
-                                                  0x2A06, 0x2B00, 0x2B02, 0x2C00, 0x2D00};
+                                                  0x2A06, 0x2B00, 0x2B02, 0x2C00, 0x2D00, 0x2E00};
 /* One per word of the module, filled by make_toy_entries(). */
 static v2_native_entry g_toy_entry_table[SPAN / 2];
 
@@ -293,6 +294,7 @@ static void toy_trap0_after(v2_m68k_cpu *c)
 /* The TRAP #0 handler: D0.b to memory, a device write, RTE. */
 static void toy_handler(v2_m68k_cpu *c)
 {
+    TOY_HOOK(TOY_HANDLER, toy_handler);
     v2n_wr8(c, 0x5200, c->d[0]);
     v2n_wr8(c, DEVICE, 0x42);
     v2_m68k_return_from_exception(c);
@@ -354,10 +356,19 @@ static void toy_frame(v2_m68k_cpu *c)
     c->pc = v2n_pop32(c);
 }
 
+/* Raises the interrupt mask to 7 and returns with it (ORI #$700,SR then RTS). */
+static void toy_mask(v2_m68k_cpu *c)
+{
+    TOY_HOOK(TOY_MASK, toy_mask);
+    v2_m68k_set_sr(c, (uint16_t)(c->sr | 0x0700u));
+    c->cycles += 20;
+    c->pc = v2n_pop32(c);
+}
+
 static const v2_native_fn g_toy_functions[TOY_COUNT] = {
     toy_store,        toy_video,   toy_device,     toy_trap,        toy_loop,    toy_registers,
     toy_readback,     toy_mapping, toy_trap0,      toy_trap0_after, toy_handler, toy_caller,
-    toy_caller_after, toy_iocs,    toy_iocs_after, toy_status,      toy_frame};
+    toy_caller_after, toy_iocs,    toy_iocs_after, toy_status,      toy_frame,   toy_mask};
 
 static const v2_native_module g_toy = {"TOY",
                                        0,
@@ -602,6 +613,37 @@ static void rw_frame_no_wait(v2r_ctx *r)
     v2r_set_d(r, 6, 0x40);
 }
 
+/* The TRAP #0 handler: the runtime returns from the exception after it. */
+static void rw_handler(v2r_ctx *r)
+{
+    v2r_wr8(r, 0x5200, (uint8_t)v2r_d(r, 0));
+    v2r_wr8(r, DEVICE, 0x42);
+}
+
+static void rw_handler_forgets(v2r_ctx *r)
+{
+    v2r_wr8(r, 0x5200, (uint8_t)v2r_d(r, 0));
+}
+
+/* Raises the mask on the way: the return from the exception takes SR back from the frame. */
+static void rw_handler_masks(v2r_ctx *r)
+{
+    v2r_set_sr(r, (uint16_t)(v2r_sr(r) | 0x0700u));
+    rw_handler(r);
+}
+
+static void rw_mask(v2r_ctx *r)
+{
+    v2r_set_sr(r, (uint16_t)(v2r_sr(r) | 0x0700u));
+}
+
+/* As rw_store, but it would wait for an interrupt first. */
+static void rw_waits(v2r_ctx *r)
+{
+    v2r_wait_for_interrupt(r);
+    rw_store(r);
+}
+
 static uint32_t g_relocated[2];
 
 static void rw_reloc(v2r_ctx *r)
@@ -662,6 +704,11 @@ static void reset_memory(void)
 /* With the services of v2_native_set_shadow (else the memory map only), and D4 for the call. */
 static bool g_full_shadow;
 static uint32_t g_d4;
+/* The status register of the call; entered as an exception, with this SR in the frame. */
+static uint16_t g_sr = V2_SR_S | 0x0700;
+static bool g_exception;
+static uint16_t g_stacked_sr;
+enum { USER_STACK = 0x6000 };
 
 /* Calls a toy routine as generated code calls it, with routine (if any) attached to it. */
 static void call(const v2_native_module *module, v2_native_fn f, uint32_t entry,
@@ -695,8 +742,14 @@ static void call(const v2_native_module *module, v2_native_fn f, uint32_t entry,
     if (routine != NULL) {
         CHECK(v2_native_attach_rewrites(n, routine, 1) == 1);
     }
-    cpu.sr = V2_SR_S | 0x0700;
+    cpu.sr = g_sr;
     cpu.a[7] = STACK;
+    if (g_exception) {
+        /* The frame of an exception: SR, then the PC (RETURN, already there). */
+        v2_write_be16(g_mem.ram + STACK - 2, g_stacked_sr);
+        cpu.a[7] = STACK - 2;
+        cpu.usp = USER_STACK;
+    }
     cpu.a[0] = 0x4000;
     cpu.d[0] = 0x11223344u;
     cpu.d[1] = 0x0000BEEFu;
@@ -726,7 +779,8 @@ static bool same_machine(const outcome *a, const outcome *b)
            a->memory.frame_reads == b->memory.frame_reads;
 }
 
-#define ROUTINE(entry, run, scratch, flags) {"TOY", entry, run, #run, NULL, scratch, flags, 0}
+#define ROUTINE(entry, run, scratch, flags)                                                        \
+    {"TOY", entry, run, #run, NULL, scratch, flags, 0, false}
 
 static void expect(v2_native_fn f, uint32_t entry, const v2r_routine *routine, unsigned identical,
                    unsigned differed, unsigned skipped)
@@ -925,6 +979,54 @@ static void test_frame_wait(void)
     expect(toy_frame, 0x2D00, &right, 0, 0, 1);
 }
 
+#define HANDLER(entry, run) {"TOY", entry, run, #run, NULL, 0, false, 0, true}
+
+/*
+ * Exception handlers, left by RTE; the status register a routine leaves; a
+ * rewrite that would wait for an interrupt.
+ */
+static void test_handlers(void)
+{
+    const v2r_routine right = HANDLER(0x2900, rw_handler);
+    const v2r_routine forgets = HANDLER(0x2900, rw_handler_forgets);
+    const v2r_routine masks = HANDLER(0x2900, rw_handler_masks);
+    const v2r_routine as_subroutine = ROUTINE(0x2900, rw_handler, 0, false);
+    const v2r_routine mask = ROUTINE(0x2E00, rw_mask, 0, false);
+    const v2r_routine no_mask = ROUTINE(0x2E00, rw_nothing, 0, false);
+    const v2r_routine waits = ROUTINE(0x2000, rw_waits, 0, false);
+    outcome alone;
+    outcome compared;
+
+    g_full_shadow = true;
+    g_exception = true;
+    g_stacked_sr = V2_SR_S | 0x0300u | V2_SR_Z;
+    call(&g_toy, toy_handler, 0x2900, NULL, &alone);
+    CHECK(alone.cpu.pc == RETURN && alone.cpu.a[7] == STACK + 4 && alone.cpu.sr == g_stacked_sr &&
+          alone.memory.ram[0x5200] == 0x44 && alone.memory.device_writes == 1);
+    expect(toy_handler, 0x2900, &right, 1, 0, 0);
+    expect(toy_handler, 0x2900, &forgets, 0, 1, 0);
+    expect(toy_handler, 0x2900, &masks, 1, 0, 0);
+    /* Taken for a subroutine, it does not return as called. */
+    expect(toy_handler, 0x2900, &as_subroutine, 0, 0, 1);
+    /* An interrupt of code in user mode: back to the user stack. */
+    g_stacked_sr = 0x0000;
+    call(&g_toy, toy_handler, 0x2900, &right, &compared);
+    CHECK(compared.identical == 1 && compared.cpu.a[7] == USER_STACK &&
+          compared.cpu.ssp == STACK + 4 && compared.cpu.sr == 0);
+    g_exception = false;
+
+    /* A subroutine that leaves the interrupt mask raised. */
+    g_sr = V2_SR_S;
+    call(&g_toy, toy_mask, 0x2E00, NULL, &alone);
+    CHECK(alone.cpu.sr == (V2_SR_S | 0x0700u));
+    expect(toy_mask, 0x2E00, &mask, 1, 0, 0);
+    expect(toy_mask, 0x2E00, &no_mask, 0, 1, 0);
+    g_sr = V2_SR_S | 0x0700;
+
+    expect(toy_store, 0x2000, &waits, 0, 0, 1);
+    g_full_shadow = false;
+}
+
 /* No routine at the entry, or one already rewritten: not attached; detached at the end. */
 static void test_attachment(void)
 {
@@ -932,7 +1034,7 @@ static void test_attachment(void)
     const v2r_routine routines[3] = {ROUTINE(0x2000, rw_store, 0, false),
                                      ROUTINE(0x2002, rw_store, 0, false),
                                      ROUTINE(0x2000, rw_store, 0, false)};
-    const v2r_routine other = {"OTHER", 0x2000, rw_store, "other", NULL, 0, false, 0};
+    const v2r_routine other = {"OTHER", 0x2000, rw_store, "other", NULL, 0, false, 0, false};
     v2_m68k_cpu cpu;
     v2_native *n;
 
@@ -954,7 +1056,7 @@ static void test_attachment(void)
 
 static void test_relocation(void)
 {
-    const v2r_routine routine = {"RELOC", 0x800000, rw_reloc, "reloc", NULL, 0, false, 0};
+    const v2r_routine routine = {"RELOC", 0x800000, rw_reloc, "reloc", NULL, 0, false, 0, false};
     outcome compared;
 
     g_reloc_base = 0x5000;
@@ -973,6 +1075,7 @@ void test_rewrite(void)
     test_registers();
     test_calls();
     test_frame_wait();
+    test_handlers();
     test_attachment();
     test_relocation();
 }

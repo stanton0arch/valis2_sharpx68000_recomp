@@ -110,6 +110,10 @@ add_library(v2_valis2 STATIC
     valis2/script.c
     valis2/script_commands.c
     valis2/script_engines.c
+    valis2/sound_calls.c
+    valis2/sound_driver.c
+    valis2/sound_drivers.c
+    valis2/sound_glang.c
     valis2/text.c
     valis2/windows.c
     valis2/valis2.c)
