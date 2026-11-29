@@ -43,7 +43,9 @@
  *  - TRAP into translated code (the sound driver, say), back with RTE;
  *  - call the system software for what it can do without effect (switching
  *    to supervisor mode, reading the keys, the font address...): the call is
- *    completed as the system would, its effects (if any) not made.
+ *    completed as the system would, its effects (if any) not made; a disk
+ *    read is made at once, its data written through the run's own bus (so
+ *    noted, compared and undone).
  * A comparison is skipped (and counted) when the translated routine goes
  * further: another exception or system call, a register that changes how
  * video memory behaves, a register read back after a write when its reads

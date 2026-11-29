@@ -125,6 +125,9 @@ add_library(v2_valis2 STATIC
     valis2/sound_drivers.c
     valis2/sound_glang.c
     valis2/text.c
+    valis2/visual_act3.c
+    valis2/visual_act4.c
+    valis2/visual_player.c
     valis2/windows.c
     valis2/valis2.c
     valis2/yuko.c

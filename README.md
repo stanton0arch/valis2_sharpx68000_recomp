@@ -228,7 +228,7 @@ of it (the first read giving it as it is): a wait for the frame ends after a
 read or two, and every read of that port is compared, in order, with the
 device writes (a rewrite waits as its routine does). A comparison is skipped
 when the translated routine goes further: another exception or system call (a
-disk access, a drawing call), a register that changes how video memory
+disk write, a drawing call), a register that changes how video memory
 behaves, a register read back after a write when its reads do not give the
 write back, code that is not translated, a stop, or more cycles than its
 budget (a wait for a counter that an interrupt moves never ends in a run with
@@ -240,8 +240,12 @@ count as a call; it is compared as part of its callers.
 An exception handler (an interrupt or a TRAP) is compared the same way, up to
 the `rte` that returns to the code it interrupted: the runtime makes that
 return after the rewrite, and the status register is compared whole. The
-IOCS calls that install an interrupt handler (`_OPMINTST`, `_TIMERDST`) are
-completed without installing it, and compared with their registers.
+IOCS calls that install an interrupt handler (`_OPMINTST`, `_TIMERDST`,
+`_VDISPST`) are completed without installing it, and compared with their
+registers. A disk read (`_B_READ`) is completed at once: the sectors are read
+from the disk image and written through the processor's bus, so that they are
+compared and undone like the run's own writes (the drive's timing is not
+touched).
 
 Rewritten so far:
 
@@ -278,6 +282,9 @@ Rewritten so far:
 | `yuko_magic.c` | Her magic: forbidden in some scenes, paid from the counter of the status bar, the flash and the sound, then the four magics (enemies held, a shield, the enemies of the second screen ended, a blast) (9 routines) |
 | `yuko.c` | Her action of a frame: hurt by a fall or pinned by the scene's scroll, her patterns of the frame, her block of sprites, the hurt she takes (health, armour, knock-back, invincibility and its flashing, the low-health music, death), her move along her direction with the rise of a jump, against the map (4 routines, the action itself compared within the object's) |
 | `yuko_state.c` | Her state over the act: set back at the start of a scene, the timers of the invincibility and of the magics, the counter spent without gravity, the points gained, the developer keys (SHIFT with M and C, with H and Y) (14 routines) |
+| `visual_player.c` | The player of the visual scenes of acts 3 to 5 (the overlays ACT3, ACT4 and ACT5): pictures of 256 colours drawn image by image, animation frames copied, the text box in BG1, the dialogue drawn as sprites (a pattern made from each glyph, with its shadow; the lines moved up), palettes and fades, the inputs (RETURN or trigger A leaves, SPACE or trigger B goes on), the size of a file, the screen and vectors of VAL1 given back; the letters of the scripts all players know (16 routines in ACT3, 18 in ACT4, 20 in ACT5) |
+| `visual_act3.c` | The scene of act 3: its script steps, its 14 effects (flip-books, scrolls and flashing by frame interrupt), its 18 set pieces (pictures put up, files loaded, animations chosen), its 5 frame interrupts (17 routines, 7 set pieces compared within the steps) |
+| `visual_act4.c` | The scene of act 4: its script steps (with a palette shown after a delay), its 7 effects, its 23 set pieces (one in a 256-dot wide mode), its 5 frame interrupts (15 routines, 14 set pieces compared within the steps) |
 
 ## Running
 

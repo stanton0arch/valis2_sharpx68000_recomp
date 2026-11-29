@@ -1141,6 +1141,43 @@ bool iocs_call(v2_hle *h, unsigned number)
     return true;
 }
 
+/*
+ * _B_READ in a run alone (iocs_shadow_call): the sectors read from the disk
+ * at once and written through the CPU's bus, which notes what they replace
+ * so that it is undone; the drive's timing and the statistics untouched.
+ * Returns D0 as disk_transfer leaves it.
+ */
+static uint32_t shadow_disk_read(v2_hle *h, v2_m68k_cpu *cpu)
+{
+    const uint32_t bytes = cpu->d[3];
+    const uint64_t sectors_read = h->fdd.sectors_read;
+    unsigned drive;
+    unsigned lba;
+    unsigned count;
+    uint8_t *data;
+    uint32_t result = 0;
+
+    if (!floppy_drive(cpu->d[1], &drive) || !sector_address(cpu->d[2], &lba) || bytes == 0 ||
+        bytes > V2_FDD_SECTORS * V2_FDD_SECTOR_SIZE) {
+        return 0xFFFFFFFFu;
+    }
+    count = (bytes + V2_FDD_SECTOR_SIZE - 1) / V2_FDD_SECTOR_SIZE;
+    data = malloc((size_t)count * V2_FDD_SECTOR_SIZE);
+    if (data == NULL) {
+        return 0xFFFFFFFFu;
+    }
+    if (!v2_fdd_read(&h->fdd, drive, lba, count, data)) {
+        result = 0x48000000u;
+    } else {
+        for (size_t i = 0; i < (size_t)count * V2_FDD_SECTOR_SIZE; ++i) {
+            v2_m68k_write8(cpu, cpu->a[1] + (uint32_t)i, data[i]);
+        }
+    }
+    h->fdd.sectors_read = sectors_read;
+    free(data);
+    return result;
+}
+
 /* Input registers of iocs_shadow_call (bit n for Dn, 8 + n for An). */
 enum {
     IN_D1 = 1u << 1,
@@ -1192,6 +1229,10 @@ bool iocs_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, unsigned number, uint16_t *in
         cpu->d[0] = m->joystick[cpu->d[1] & 1u];
         *inputs = IN_D1;
         return true;
+    case 0x46: /* _B_READ: the sectors written to memory through the CPU's bus */
+        cpu->d[0] = shadow_disk_read(h, cpu);
+        *inputs = IN_D1 | IN_D2 | IN_D3 | IN_A1;
+        return true;
     case 0x68: /* _OPMSET */
         cpu->d[0] = 0;
         *inputs = IN_D1 | IN_D2;
@@ -1201,6 +1242,7 @@ bool iocs_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, unsigned number, uint16_t *in
         *inputs = IN_A1;
         return true;
     case 0x6B: /* _TIMERDST: likewise, and the timer (D1) not set */
+    case 0x6C: /* _VDISPST: likewise, and timer A (D1: its count of frames) not set */
         cpu->d[0] = 0;
         *inputs = IN_D1 | IN_A1;
         return true;

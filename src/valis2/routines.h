@@ -22,6 +22,9 @@ extern const size_t v2_valis2_lzss_count;
 typedef struct lzss_copy lzss_copy;
 extern const lzss_copy v2_lzss_snd_xdrv;
 extern const lzss_copy v2_lzss_ending;
+extern const lzss_copy v2_lzss_act3;
+extern const lzss_copy v2_lzss_act4;
+extern const lzss_copy v2_lzss_act5;
 void lzss_unpack(v2r_ctx *r, const lzss_copy *copy);
 
 /*

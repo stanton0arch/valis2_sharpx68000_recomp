@@ -187,9 +187,9 @@ static const lzss_copy k_vboot = {0xE70000, 0xE70000, 0};
 static const lzss_copy k_val1_overlays = {0xE70000, 0xE70000, 0};
 static const lzss_copy k_val1 = {0x0CBA6C, 0x0CAA6C, 0x0975C8};
 const lzss_copy v2_lzss_snd_xdrv = {0x935756, 0x934756, 0};
-static const lzss_copy k_act3 = {0x012D8E, 0x011D8E, 0};
-static const lzss_copy k_act4 = {0x0138D2, 0x0128D2, 0};
-static const lzss_copy k_act5 = {0x01D21E, 0x01C21E, 0};
+const lzss_copy v2_lzss_act3 = {0x012D8E, 0x011D8E, 0};
+const lzss_copy v2_lzss_act4 = {0x0138D2, 0x0128D2, 0};
+const lzss_copy v2_lzss_act5 = {0x01D21E, 0x01C21E, 0};
 static const lzss_copy k_mmode = {0x00E734, 0x00D734, 0};
 const lzss_copy v2_lzss_ending = {0x019B22, 0x018B22, 0};
 
@@ -214,15 +214,15 @@ const v2r_routine v2_valis2_lzss[] = {
     FILL("SND_XDRV", 0x90157A, v2_lzss_snd_xdrv),
     COPY("SND_XDRV", 0x901852, v2_lzss_snd_xdrv),
     UNPACK("SND_XDRV", 0x9015B6, v2_lzss_snd_xdrv),
-    FILL("ACT3", 0x00B270, k_act3),
-    COPY("ACT3", 0x00B548, k_act3),
-    UNPACK("ACT3", 0x00B2AC, k_act3),
-    FILL("ACT4", 0x00BAB8, k_act4),
-    COPY("ACT4", 0x00BD90, k_act4),
-    UNPACK("ACT4", 0x00BAF4, k_act4),
-    FILL("ACT5", 0x010BC2, k_act5),
-    COPY("ACT5", 0x01563A, k_act5),
-    UNPACK("ACT5", 0x010BFE, k_act5),
+    FILL("ACT3", 0x00B270, v2_lzss_act3),
+    COPY("ACT3", 0x00B548, v2_lzss_act3),
+    UNPACK("ACT3", 0x00B2AC, v2_lzss_act3),
+    FILL("ACT4", 0x00BAB8, v2_lzss_act4),
+    COPY("ACT4", 0x00BD90, v2_lzss_act4),
+    UNPACK("ACT4", 0x00BAF4, v2_lzss_act4),
+    FILL("ACT5", 0x010BC2, v2_lzss_act5),
+    COPY("ACT5", 0x01563A, v2_lzss_act5),
+    UNPACK("ACT5", 0x010BFE, v2_lzss_act5),
     FILL("MMODE", 0x008936, k_mmode),
     COPY("MMODE", 0x008C0E, k_mmode),
     UNPACK("MMODE", 0x008972, k_mmode),

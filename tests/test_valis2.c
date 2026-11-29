@@ -11,6 +11,7 @@
 #include "test.h"
 #include "valis2/scenery.h"
 #include "valis2/valis2.h"
+#include "valis2/visual.h"
 #include "valis2/yuko.h"
 
 /* Whether the table holds every routine of a file's table. */
@@ -78,6 +79,23 @@ void test_valis2(void)
     CHECK(holds(all, count, v2_yuko_command_table, v2_yuko_command_table_count));
     CHECK(holds(all, count, v2_yuko_magic_table, v2_yuko_magic_table_count));
     CHECK(holds(all, count, v2_yuko_state_table, v2_yuko_state_table_count));
+    /* The visual scenes: the player in the three overlays, the scenes of ACT3 and ACT4. */
+    CHECK(v2_visual_player_table_count == 16 + 18 + 20);
+    CHECK(v2_visual_act3_table_count + v2_visual_act4_table_count == 32);
+    CHECK(holds(all, count, v2_visual_player_table, v2_visual_player_table_count));
+    CHECK(holds(all, count, v2_visual_act3_table, v2_visual_act3_table_count));
+    CHECK(holds(all, count, v2_visual_act4_table, v2_visual_act4_table_count));
+    {
+        unsigned handlers = 0;
+
+        for (size_t i = 0; i < v2_visual_act3_table_count; ++i) {
+            handlers += v2_visual_act3_table[i].handler ? 1u : 0u;
+        }
+        for (size_t i = 0; i < v2_visual_act4_table_count; ++i) {
+            handlers += v2_visual_act4_table[i].handler ? 1u : 0u;
+        }
+        CHECK(handlers == 10); /* the frame interrupts, left by RTE */
+    }
     /* The same table comes back on a second call. */
     {
         size_t again = 0;
