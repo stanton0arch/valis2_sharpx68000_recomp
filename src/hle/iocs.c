@@ -1254,11 +1254,92 @@ enum {
     IN_A1 = 1u << 9
 };
 
+/*
+ * _B_WRITE in a run alone: nothing written (the run that counts writes
+ * it); D0 as disk_transfer would leave it.
+ */
+static uint32_t shadow_disk_write(v2_hle *h, const v2_m68k_cpu *cpu)
+{
+    const uint32_t bytes = cpu->d[3];
+    unsigned drive;
+    unsigned lba;
+
+    if (!floppy_drive(cpu->d[1], &drive) || !sector_address(cpu->d[2], &lba) || bytes == 0 ||
+        bytes > V2_FDD_SECTORS * V2_FDD_SECTOR_SIZE) {
+        return 0xFFFFFFFFu;
+    }
+    return v2_fdd_disk(&h->fdd, drive) != 0 ? 0 : 0x48000000u;
+}
+
 bool iocs_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, unsigned number, uint16_t *inputs)
 {
     const v2_machine *m = h->m;
 
     switch (number) {
+    case 0x03: /* _KEY_INIT */
+    case 0x90: /* _G_CLR_ON: the graphics not cleared (the run that counts clears them) */
+    case 0xC0: /* _SP_INIT: likewise the sprites */
+        cpu->d[0] = 0;
+        *inputs = 0;
+        return true;
+    case 0x10: /* _CRTMOD: the mode it returns, none set */
+        cpu->d[0] = (uint32_t)h->crt_mode;
+        *inputs = IN_D1;
+        return true;
+    case 0x45: /* _B_WRITE */
+        cpu->d[0] = shadow_disk_write(h, cpu);
+        *inputs = IN_D1 | IN_D2 | IN_D3 | IN_A1;
+        return true;
+    case 0x4E: { /* _B_DRVCHK: the status (all modes but 1-3, which inhibit the eject or not) */
+        const unsigned mode = cpu->d[2] & 0xFFFFu;
+        unsigned drive;
+
+        if (mode >= 1 && mode <= 3) {
+            return false;
+        }
+        if (!floppy_drive(cpu->d[1], &drive) || mode > 7) {
+            cpu->d[0] = 0xFFFFFFFFu; /* as drive_check: an unknown mode returns -1 */
+        } else if (mode == 0) {
+            /* As v2_fdd_status, without counting the check (no disk comes in a run alone). */
+            const v2_fdd_drive *d = &h->fdd.drive[drive];
+
+            cpu->d[0] = d->disk == 0 ? (d->empty_checks > 0 && d->eject_inhibit
+                                            ? V2_FDD_STATUS_NOT_READY | V2_FDD_STATUS_EJECT_INHIBIT
+                                            : V2_FDD_STATUS_NOT_READY)
+                                     : (V2_FDD_STATUS_INSERTED |
+                                        (d->eject_inhibit ? V2_FDD_STATUS_EJECT_INHIBIT : 0u));
+        } else {
+            cpu->d[0] =
+                (v2_fdd_disk(&h->fdd, drive) != 0 ? V2_FDD_STATUS_INSERTED
+                                                  : V2_FDD_STATUS_NOT_READY) |
+                (h->fdd.drive[drive].eject_inhibit ? V2_FDD_STATUS_EJECT_INHIBIT : 0u);
+        }
+        *inputs = IN_D1 | IN_D2;
+        return true;
+    }
+    case 0x4F: { /* _B_EJECT: the disk left in its drive */
+        unsigned drive;
+
+        cpu->d[0] = floppy_drive(cpu->d[1], &drive) ? 0 : 0xFFFFFFFFu;
+        *inputs = IN_D1;
+        return true;
+    }
+    case 0x64: /* _ADPCMLOT: nothing played */
+        cpu->d[0] = 0;
+        *inputs = IN_D1 | IN_A1;
+        return true;
+    case 0xBA: /* _FILL: nothing drawn (the rectangle is in memory at A1) */
+        cpu->d[0] = 0;
+        *inputs = IN_A1;
+        return true;
+    case 0xC4: /* _SP_DEFCG: the pattern not defined */
+        cpu->d[0] = 0;
+        *inputs = IN_D1 | IN_D2 | IN_A1;
+        return true;
+    case 0xCA: /* _BGCTRLST: the BG left as it is */
+        cpu->d[0] = 0;
+        *inputs = IN_D1 | IN_D2 | IN_D3;
+        return true;
     case 0x04: /* _BITSNS */
         cpu->d[0] = hle_key_group(h, cpu->d[1]);
         *inputs = IN_D1;

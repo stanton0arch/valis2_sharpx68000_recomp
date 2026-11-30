@@ -10,6 +10,7 @@
 
 #include "test.h"
 #include "valis2/act.h"
+#include "valis2/game.h"
 #include "valis2/scenery.h"
 #include "valis2/valis2.h"
 #include "valis2/visual.h"
@@ -80,8 +81,9 @@ void test_valis2(void)
     CHECK(holds(all, count, v2_yuko_command_table, v2_yuko_command_table_count));
     CHECK(holds(all, count, v2_yuko_magic_table, v2_yuko_magic_table_count));
     CHECK(holds(all, count, v2_yuko_state_table, v2_yuko_state_table_count));
-    /* The visual scenes: the player in the three overlays, the scenes of ACT3, ACT4 and ACT5. */
-    CHECK(v2_visual_player_table_count == 16 + 18 + 20);
+    /* The visual scenes: the player in the three overlays (and its copies in MMODE and ENDING),
+     * the scenes of ACT3, ACT4 and ACT5. */
+    CHECK(v2_visual_player_table_count == 16 + 18 + 20 + 6 + 3);
     CHECK(v2_visual_act3_table_count + v2_visual_act4_table_count == 32);
     CHECK(v2_visual_act5_table_count == 78);
     CHECK(holds(all, count, v2_visual_player_table, v2_visual_player_table_count));
@@ -133,6 +135,32 @@ void test_valis2(void)
         }
         CHECK(total == 273);
         CHECK(handlers_act == 2); /* the equipment screen's palette, the frame counter */
+    }
+    /* The game's flow: VAL1's start and sequence, the developer menu, the overlays' reader
+     * (six copies), their start and handlers, VBOOT, the cutscene engine's rest (two copies). */
+    {
+        static const struct {
+            const v2r_routine *table;
+            const size_t *count;
+            size_t expected;
+        } flow[] = {
+            {v2_game_flow_table, &v2_game_flow_table_count, 49},
+            {v2_developer_menu_table, &v2_developer_menu_table_count, 20},
+            {v2_overlays_table, &v2_overlays_table_count, 87},
+            {v2_boot_table, &v2_boot_table_count, 5},
+        };
+        unsigned handlers_flow = 0;
+
+        for (size_t t = 0; t < sizeof flow / sizeof flow[0]; ++t) {
+            CHECK(*flow[t].count == flow[t].expected);
+            CHECK(holds(all, count, flow[t].table, *flow[t].count));
+            for (size_t i = 0; i < *flow[t].count; ++i) {
+                handlers_flow += flow[t].table[i].handler ? 1u : 0u;
+            }
+        }
+        CHECK(handlers_flow == 40 + 3); /* the overlays' exception handlers, VBOOT's */
+        CHECK(v2_valis2_cutscene_routines(NULL) == 67 + 77);
+        CHECK(count == 1416);
     }
     /* The same table comes back on a second call. */
     {

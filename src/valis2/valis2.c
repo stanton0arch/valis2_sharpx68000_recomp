@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "valis2/act.h"
+#include "valis2/game.h"
 #include "valis2/objects.h"
 #include "valis2/routines.h"
 #include "valis2/scenery.h"
@@ -59,6 +60,10 @@ static const table k_tables[] = {
     {v2_equipment_table, &v2_equipment_table_count},
     {v2_yuko_death_table, &v2_yuko_death_table_count},
     {v2_act_loading_table, &v2_act_loading_table_count},
+    {v2_game_flow_table, &v2_game_flow_table_count},
+    {v2_developer_menu_table, &v2_developer_menu_table_count},
+    {v2_overlays_table, &v2_overlays_table_count},
+    {v2_boot_table, &v2_boot_table_count},
 };
 
 const v2r_routine *v2_valis2_routines(size_t *count)
@@ -68,7 +73,7 @@ const v2r_routine *v2_valis2_routines(size_t *count)
 
     if (all == NULL) {
         size_t n = v2_valis2_script_routines(NULL) + v2_valis2_display_routines(NULL) +
-                   sound_routines(NULL);
+                   sound_routines(NULL) + v2_valis2_cutscene_routines(NULL);
 
         for (size_t t = 0; t < sizeof k_tables / sizeof k_tables[0]; ++t) {
             n += *k_tables[t].count;
@@ -85,6 +90,7 @@ const v2r_routine *v2_valis2_routines(size_t *count)
         total += v2_valis2_script_routines(all + total);
         total += v2_valis2_display_routines(all + total);
         total += sound_routines(all + total);
+        total += v2_valis2_cutscene_routines(all + total);
     }
     *count = total;
     return all;

@@ -255,9 +255,13 @@ from the disk image and written through the processor's bus, so that they are
 compared and undone like the run's own writes (the drive's timing is not
 touched); so is the text the console prints (`_B_PRINT`, `_B_PUTC`), each run
 starting from the system's cursor and colour (`_B_LOCATE` and `_B_COLOR` move
-the run's own). Text VRAM written to several planes at once or through its bit
-mask (CRTC R21 and R23, themselves written in the run and noted) lands as it
-would on the machine. The exception frames a run pushes are never compared,
+the run's own). The calls that change the screen, the sprites or the drives
+without being read back by the routine (`_CRTMOD`, `_G_CLR_ON`, `_FILL`,
+`_SP_INIT`, `_SP_DEFCG`, `_BGCTRLST`, `_ADPCMLOT`, `_B_EJECT`, `_B_WRITE`) are
+completed without their effects and compared with their registers, and the
+drive's status (`_B_DRVCHK`) is read without counting the check. Text VRAM
+written to several planes at once or through its bit mask (CRTC R21 and R23,
+themselves written in the run and noted) lands as it would on the machine. The exception frames a run pushes are never compared,
 including those that go to the system's stack after a return to user mode.
 
 Rewritten so far:
@@ -295,7 +299,7 @@ Rewritten so far:
 | `yuko_magic.c` | Her magic: forbidden in some scenes, paid from the counter of the status bar, the flash and the sound, then the four magics (enemies held, a shield, the enemies of the second screen ended, a blast) (9 routines) |
 | `yuko.c` | Her action of a frame: hurt by a fall or pinned by the scene's scroll, her patterns of the frame, her block of sprites, the hurt she takes (health, armour, knock-back, invincibility and its flashing, the low-health music, death), her move along her direction with the rise of a jump, against the map (4 routines, the action itself compared within the object's) |
 | `yuko_state.c` | Her state over the act: set back at the start of a scene, the timers of the invincibility and of the magics, the counter spent without gravity, the points gained, the developer keys (SHIFT with M and C, with H and Y) (14 routines) |
-| `visual_player.c` | The player of the visual scenes of acts 3 to 5 (the overlays ACT3, ACT4 and ACT5): pictures of 256 colours drawn image by image, animation frames copied, the text box in BG1, the dialogue drawn as sprites (a pattern made from each glyph, with its shadow; the lines moved up), palettes and fades, the inputs (RETURN or trigger A leaves, SPACE or trigger B goes on), the size of a file, the screen and vectors of VAL1 given back; the letters of the scripts all players know (16 routines in ACT3, 18 in ACT4, 20 in ACT5) |
+| `visual_player.c` | The player of the visual scenes of acts 3 to 5 (the overlays ACT3, ACT4 and ACT5): pictures of 256 colours drawn image by image, animation frames copied, the text box in BG1, the dialogue drawn as sprites (a pattern made from each glyph, with its shadow; the lines moved up), palettes and fades, the inputs (RETURN or trigger A leaves, SPACE or trigger B goes on), the size of a file, the screen and vectors of VAL1 given back; the letters of the scripts all players know (16 routines in ACT3, 18 in ACT4, 20 in ACT5; the copies in MMODE, 6, and ENDING, 3) |
 | `visual_act3.c` | The scene of act 3: its script steps, its 14 effects (flip-books, scrolls and flashing by frame interrupt), its 18 set pieces (pictures put up, files loaded, animations chosen), its 5 frame interrupts (17 routines, 7 set pieces compared within the steps) |
 | `visual_act4.c` | The scene of act 4: its script steps (with a palette shown after a delay), its 7 effects, its 23 set pieces (one in a 256-dot wide mode), its 5 frame interrupts (15 routines, 14 set pieces compared within the steps) |
 | `visual_act5.c` | The scene of act 5: its script steps (waits after a character set by the script, animations stopped), its 19 effects (files read and kept packed, scrolls, flashes and pictures in turn by frame interrupt, the waits for them, a fade to white), its 61 set pieces (pictures put up, flip-books, a lightning, a dissolve a point of each 4x4 cell at a time, three in a 256-dot wide mode), its 15 frame interrupts and the 25 routines they call (78 routines, 25 set pieces compared within the steps) |
@@ -307,6 +311,11 @@ Rewritten so far:
 | `equipment.c` | The equipment screen: its three menus and their cursor (keys, or the mouse), the weapon, suit and magic chosen (a suit refused under the health lost), the suit's numbers, its pictures, palettes turned by a frame interrupt, the CRTC and screen set up and back (90 routines) |
 | `map_objects.c` | The objects placed on the map of a scene: the blocks that come into view at the edges looked at by the scanners of the scene, the objects found spawned (16 routines) |
 | `act_frame.c` | The act around its frame loop: a scene prepared (music, scroll margins, maps, objects, the screen faded in), the end of a frame (the scene's end, the developer keys, the wait for the frame, the scroll registers, the points), the pause, the way to and from the equipment screen, the HELP key's two modes, the sequence when Yuko dies (59 routines; the frame loop itself stays translated) |
+| `game_flow.c` | VAL1's start (the command line, the developer menu asked for, the disks, the sound effects loaded, the music mode asked for by the opening), the sequence of the scenes (a scene replayed after a death, what follows an act: its disks, its cutscene or its overlay), the save (the boot sector of disk B) and its menus, a check of the program's own data (49 routines; the main loop stays translated) |
+| `developer_menu.c` | The developer menu (the scene to start from with its equipment, GAME-SKIP, VISUAL-SKIP, MUTEKI, written with the console) and the developer equipment (20 routines) |
+| `overlays.c` | An overlay loaded and run by VAL1; the disk reader that VAL1 and each overlay carry (the FAT and directory of a drive, a file read cluster after cluster, the disk asked for again after a read error: 6 copies); the start shared by ACT3, ACT4, ACT5 and MMODE (vectors, video, palettes, the 31 kHz mode); the overlays' exception handlers (87 routines) |
+| `cutscene.c` | VAL1's script runner (the script read, compiled, run up to its end or a key), the picture commands, MODE, the special effects of TOKUSHU (a picture unrolled, a dissolve of filled rectangles, pages scrolled, a zoom whose column steps are written into its own code, a sample), BGMASK, the window scrolled up a line, the wait for RETURN when a window is full (67 routines in GLANG, 77 in VAL1) |
+| `boot.c` | VBOOT: its exception handlers and its switches to supervisor mode (5 routines; its start, made of DOS calls, stays translated) |
 
 ## Running
 

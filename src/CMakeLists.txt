@@ -102,13 +102,17 @@ target_link_libraries(v2_native PUBLIC v2_m68k v2_base PRIVATE v2_options)
 add_library(v2_valis2 STATIC
     valis2/act_frame.c
     valis2/act_loading.c
+    valis2/boot.c
     valis2/collisions.c
     valis2/controls.c
+    valis2/cutscene.c
+    valis2/developer_menu.c
     valis2/display_libraries.c
     valis2/equipment.c
     valis2/file_loading.c
     valis2/file_system.c
     valis2/files.c
+    valis2/game_flow.c
     valis2/items.c
     valis2/lzss.c
     valis2/map_objects.c
@@ -117,6 +121,7 @@ add_library(v2_valis2 STATIC
     valis2/object_motion.c
     valis2/object_sprites.c
     valis2/objects.c
+    valis2/overlays.c
     valis2/pages.c
     valis2/palettes.c
     valis2/pcg.c

@@ -718,9 +718,36 @@ static void file_size(v2r_ctx *r, const visual_player *p)
     restore_registers(r, &s, 0xFE, 0x7F);
 }
 
+/* The dialogue's cursor put at D0.w, D1.w (MMODE, ENDING). */
+static void cursor_at(v2r_ctx *r, const visual_player *p)
+{
+    v2r_wr16(r, cursor_word(p, CURSOR_X), (uint16_t)v2r_d(r, 0));
+    v2r_wr16(r, cursor_word(p, CURSOR_Y), (uint16_t)v2r_d(r, 1));
+}
+
 /* ---------------------------------------------------------------------------------------------
  * The players and their routines
  */
+
+/*
+ * The music mode (MMODE) and the ending (ENDING) carry copies of some of the
+ * player's routines: the text in sprites, the controls (MMODE), the files.
+ */
+static const visual_player k_visual_mmode = {
+    .video_saved = 0x0092EE,
+    .vectors_saved = 0x0092F4,
+    .glyph = 0x00F734,
+    .cursor = 0x00F7B4,
+    .find_file = 0x0087AA,
+    .eject_wait = 0x0085CA,
+};
+
+static const visual_player k_visual_ending = {
+    .glyph = 0x0219BA,
+    .cursor = 0x021A3A,
+    .find_file = 0x009DE0,
+    .eject_wait = 0x009C00,
+};
 
 const visual_player v2_visual_act3 = {
     .video_saved = 0x00D50C,
@@ -1109,6 +1136,7 @@ WITH_PLAYER(text_window)
 WITH_PLAYER(character)
 WITH_PLAYER(exit_scene)
 WITH_PLAYER(file_size)
+WITH_PLAYER(cursor_at)
 
 /* The cell outside the text box: two copies of the BG fill, one for each. */
 static const uint16_t k_outside_101 = 0x101;
@@ -1177,6 +1205,17 @@ const v2r_routine v2_visual_player_table[] = {
     ROUTINE_P("ACT5", 0x0163A6, text_reset, &v2_visual_act5),
     ROUTINE_P("ACT5", 0x0163FE, text_window, &v2_visual_act5),
     ROUTINE_P("ACT5", 0x016432, character, &v2_visual_act5),
+
+    ROUTINE("MMODE", 0x0084F6, read_controls, NULL),
+    ROUTINE_P("MMODE", 0x008596, file_size, &k_visual_mmode),
+    ROUTINE("MMODE", 0x0086E8, file_entry, &k_visual_mmode),
+    ROUTINE_P("MMODE", 0x008EFC, text_reset, &k_visual_mmode),
+    ROUTINE_P("MMODE", 0x008F7A, cursor_at, &k_visual_mmode),
+    ROUTINE_P("MMODE", 0x008F88, character, &k_visual_mmode),
+
+    ROUTINE_P("ENDING", 0x009BCC, file_size, &k_visual_ending),
+    ROUTINE("ENDING", 0x009D1E, file_entry, &k_visual_ending),
+    ROUTINE_P("ENDING", 0x00FC3E, cursor_at, &k_visual_ending),
 };
 
 const size_t v2_visual_player_table_count =
