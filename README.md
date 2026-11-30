@@ -326,8 +326,9 @@ The time a rewrite takes is a model of the translated routine's:
 Over the witness sessions the model gives 86 to 104 % of the translated code's
 time (97 % in all, 9 % of error routine by routine); the opening keeps the
 translated code's pace to about 1 % (its events within 40 frames after a
-minute), and a walk through the whole game reaches the overlays and the ending
-within 15 frames of it.
+minute), and a walk through the whole game follows its events within a few
+tens of frames, but where a scripted key press falls on the other side of the
+moment the game reads it (a cutscene then left some 600 frames sooner or later).
 The game no longer runs to the cycle as the translated code does: a recording
 made one way does not replay the other way (the course of the game is the same,
 the phase of the inputs against the frames is not). A recording made with the

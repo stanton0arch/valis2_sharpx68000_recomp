@@ -120,7 +120,8 @@ enum {
     FAT_GROUPS = 0x15E, /* groups of four entries unpacked */
     B_READ = 0x46,
     B_DRVCHK = 0x4E,
-    B_EJECT = 0x4F
+    B_EJECT = 0x4F,
+    EJECT_RETURN = 0x091216 /* VAL1: the return address of its eject's TRAP #15 */
 };
 
 static uint16_t rd16(v2r_ctx *r, uint32_t address)
@@ -543,10 +544,15 @@ static uint16_t wanted_unit(v2r_ctx *r)
     return (uint16_t)((uint16_t)(UNIT_A + rd16(r, V_DRIVE_WANTED)) << 8);
 }
 
-/* The wanted drive's disk ejected, and the drive waited for until it says so. */
+/*
+ * The wanted drive's disk ejected, and the drive waited for until it says so.
+ * The system software knows VAL1's request for a disk by the return address
+ * of this _B_EJECT ($091216, in the routine's TRAP #15).
+ */
 static void fs_eject(v2r_ctx *r)
 {
     v2r_set_d16(r, 1, wanted_unit(r));
+    v2r_site(r, EJECT_RETURN);
     v2r_iocs(r, B_EJECT);
     do {
         v2r_set_d16(r, 1, wanted_unit(r));
