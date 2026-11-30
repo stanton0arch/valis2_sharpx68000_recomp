@@ -972,3 +972,15 @@ const v2r_routine v2_visual_act4_table[] = {
 
 const size_t v2_visual_act4_table_count =
     sizeof v2_visual_act4_table / sizeof v2_visual_act4_table[0];
+
+/* The set pieces that begin with a wait for the frame, compared by probes only. */
+const v2r_routine v2_visual_act4_probes[] = {
+    BIG(0x008DEE, piece_0),  BIG(0x008F1E, piece_1),  BIG(0x00904E, piece_2),
+    BIG(0x00917E, piece_3),  BIG(0x009436, piece_5),  BIG(0x009608, piece_6),
+    BIG(0x00979E, piece_7),  BIG(0x00A540, piece_12), BIG(0x00A73A, piece_14),
+    BIG(0x00A86A, piece_15), BIG(0x00AA46, piece_16), BIG(0x00AB58, piece_17),
+    BIG(0x00B28A, piece_21), BIG(0x00B3BA, piece_22),
+};
+
+const size_t v2_visual_act4_probes_count =
+    sizeof v2_visual_act4_probes / sizeof v2_visual_act4_probes[0];

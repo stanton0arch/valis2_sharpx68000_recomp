@@ -638,8 +638,9 @@ static track track_of_registers(const v2r_ctx *r)
 {
     track t;
 
-    t.channel = v2r_d(r, 7) & 0xFFFFu;
-    t.word = v2r_d(r, 6) & 0xFFFFu;
+    /* Index registers .w: sign-extended (the game passes 0-7 and 0-14). */
+    t.channel = (unsigned)(int32_t)(int16_t)(uint16_t)v2r_d(r, 7);
+    t.word = (unsigned)(int32_t)(int16_t)(uint16_t)v2r_d(r, 6);
     t.at = v2r_a(r, 3);
     t.slot = v2r_a(r, 4);
     t.state = v2r_a(r, 2);

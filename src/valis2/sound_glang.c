@@ -1418,3 +1418,10 @@ const v2r_routine v2_sound_glang[] = {
 };
 
 const size_t v2_sound_glang_count = sizeof v2_sound_glang / sizeof v2_sound_glang[0];
+
+/* The start of a sample waits first for the one playing to end (a loop on its first instruction):
+ * compared by probes only. */
+const v2r_routine v2_sound_glang_probes[] = {G(0x04A170, adpcm_start, 0, false)};
+
+const size_t v2_sound_glang_probes_count =
+    sizeof v2_sound_glang_probes / sizeof v2_sound_glang_probes[0];

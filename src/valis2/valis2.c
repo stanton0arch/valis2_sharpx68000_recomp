@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "valis2/act.h"
+#include "valis2/ending.h"
 #include "valis2/game.h"
 #include "valis2/objects.h"
 #include "valis2/routines.h"
@@ -52,8 +53,6 @@ static const table k_tables[] = {
     {v2_visual_act3_table, &v2_visual_act3_table_count},
     {v2_visual_act4_table, &v2_visual_act4_table_count},
     {v2_visual_act5_table, &v2_visual_act5_table_count},
-    {v2_file_system_table, &v2_file_system_table_count},
-    {v2_file_loading_table, &v2_file_loading_table_count},
     {v2_status_bar_table, &v2_status_bar_table_count},
     {v2_act_frame_table, &v2_act_frame_table_count},
     {v2_map_objects_table, &v2_map_objects_table_count},
@@ -64,6 +63,8 @@ static const table k_tables[] = {
     {v2_developer_menu_table, &v2_developer_menu_table_count},
     {v2_overlays_table, &v2_overlays_table_count},
     {v2_boot_table, &v2_boot_table_count},
+    {v2_ending_table, &v2_ending_table_count},
+    {v2_opening_table, &v2_opening_table_count},
 };
 
 const v2r_routine *v2_valis2_routines(size_t *count)
@@ -73,7 +74,8 @@ const v2r_routine *v2_valis2_routines(size_t *count)
 
     if (all == NULL) {
         size_t n = v2_valis2_script_routines(NULL) + v2_valis2_display_routines(NULL) +
-                   sound_routines(NULL) + v2_valis2_cutscene_routines(NULL);
+                   sound_routines(NULL) + v2_valis2_cutscene_routines(NULL) +
+                   v2_file_system_routines(NULL) + v2_file_loading_routines(NULL);
 
         for (size_t t = 0; t < sizeof k_tables / sizeof k_tables[0]; ++t) {
             n += *k_tables[t].count;
@@ -91,6 +93,43 @@ const v2r_routine *v2_valis2_routines(size_t *count)
         total += v2_valis2_display_routines(all + total);
         total += sound_routines(all + total);
         total += v2_valis2_cutscene_routines(all + total);
+        total += v2_file_system_routines(all + total);
+        total += v2_file_loading_routines(all + total);
+    }
+    *count = total;
+    return all;
+}
+
+static const table k_probe_tables[] = {
+    {v2_visual_act3_probes, &v2_visual_act3_probes_count},
+    {v2_visual_act4_probes, &v2_visual_act4_probes_count},
+    {v2_visual_act5_probes, &v2_visual_act5_probes_count},
+    {v2_ending_probes, &v2_ending_probes_count},
+    {v2_file_system_probes, &v2_file_system_probes_count},
+    {v2_file_loading_probes, &v2_file_loading_probes_count},
+    {v2_sound_glang_probes, &v2_sound_glang_probes_count},
+};
+
+const v2r_routine *v2_valis2_probe_routines(size_t *count)
+{
+    static v2r_routine *all;
+    static size_t total;
+
+    if (all == NULL) {
+        size_t n = 0;
+
+        for (size_t t = 0; t < sizeof k_probe_tables / sizeof k_probe_tables[0]; ++t) {
+            n += *k_probe_tables[t].count;
+        }
+        all = malloc(n * sizeof *all);
+        if (all == NULL) {
+            *count = 0;
+            return NULL;
+        }
+        for (size_t t = 0; t < sizeof k_probe_tables / sizeof k_probe_tables[0]; ++t) {
+            memcpy(all + total, k_probe_tables[t].routines, *k_probe_tables[t].count * sizeof *all);
+            total += *k_probe_tables[t].count;
+        }
     }
     *count = total;
     return all;

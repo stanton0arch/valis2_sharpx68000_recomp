@@ -17,4 +17,11 @@
 /* Every rewritten routine (count of them in *count), for v2_native_attach_rewrites(). */
 const v2r_routine *v2_valis2_routines(size_t *count);
 
+/*
+ * The rewrites that cannot be attached (routines that loop back to their
+ * first instruction, each turn of the loop would count as a call), compared
+ * by probes only, for v2_native_probe_rewrites().
+ */
+const v2r_routine *v2_valis2_probe_routines(size_t *count);
+
 #endif

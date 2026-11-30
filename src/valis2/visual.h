@@ -194,5 +194,12 @@ extern const v2r_routine v2_visual_act4_table[];
 extern const size_t v2_visual_act4_table_count;
 extern const v2r_routine v2_visual_act5_table[];
 extern const size_t v2_visual_act5_table_count;
+/* Their set pieces that begin with a wait for the frame (not attachable): probes only. */
+extern const v2r_routine v2_visual_act3_probes[];
+extern const size_t v2_visual_act3_probes_count;
+extern const v2r_routine v2_visual_act4_probes[];
+extern const size_t v2_visual_act4_probes_count;
+extern const v2r_routine v2_visual_act5_probes[];
+extern const size_t v2_visual_act5_probes_count;
 
 #endif

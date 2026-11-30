@@ -245,6 +245,19 @@ routine whose loop goes back to its own first instruction (a two-instruction
 wait) is not attached: each turn would count as a call; it is compared as part
 of its callers.
 
+Some rewrites are never compared that way: a routine the sessions never call (a
+set piece no script chooses, an error path), or one that cannot be attached.
+`--rewrites probe` adds probes, a development tool: at a few of the entries of
+a program's attached routines (the 200th, 5 000th, 100 000th and 1 000 000th),
+each routine of that program not called yet (and each rewrite listed as
+compared by probes only) is compared as if it were called from that state of
+the game, a return address pushed for it, with a smaller cycle budget, until
+one of its probes is identical. A probe is undone like any comparison: the game
+is the same; the log counts the probes apart from the calls. The state is the
+game's but not the one the routine expects, so a probe that differs may come
+from a register the callers always set (and then shows what the rewrite assumes
+of them), but a probe that agrees has run the routine's code in both forms.
+
 An exception handler (an interrupt or a TRAP) is compared the same way, up to
 the `rte` that returns to the code it interrupted: the runtime makes that
 return after the rewrite, and the status register is compared whole. The
@@ -303,8 +316,8 @@ Rewritten so far:
 | `visual_act3.c` | The scene of act 3: its script steps, its 14 effects (flip-books, scrolls and flashing by frame interrupt), its 18 set pieces (pictures put up, files loaded, animations chosen), its 5 frame interrupts (17 routines, 7 set pieces compared within the steps) |
 | `visual_act4.c` | The scene of act 4: its script steps (with a palette shown after a delay), its 7 effects, its 23 set pieces (one in a 256-dot wide mode), its 5 frame interrupts (15 routines, 14 set pieces compared within the steps) |
 | `visual_act5.c` | The scene of act 5: its script steps (waits after a character set by the script, animations stopped), its 19 effects (files read and kept packed, scrolls, flashes and pictures in turn by frame interrupt, the waits for them, a fade to white), its 61 set pieces (pictures put up, flip-books, a lightning, a dissolve a point of each 4x4 cell at a time, three in a 256-dot wide mode), its 15 frame interrupts and the 25 routines they call (78 routines, 25 set pieces compared within the steps) |
-| `file_system.c` | VAL1's second file reader: a copy of each floppy drive's root directory and FAT (unpacked from 12 bits to words), a file found and read sector after sector, the disk in a drive told by its DISKNO.TXT, a window asking for the right one (18 routines) |
-| `file_loading.c` | Files read by number (the list of names gives their name, disk and drive); pictures made of several files (packed, unpacked or packed by runs; 256- or 16-colour palettes), drawn a byte or a nibble a dot, at once or in eight steps, or kept in text VRAM (15 routines) |
+| `file_system.c` | VAL1's second file reader and its copy in the opening (GLANG): a copy of each floppy drive's root directory and FAT (unpacked from 12 bits to words), a file found and read sector after sector; VAL1's check of the disk in a drive (its DISKNO.TXT) with a window asking for the right one (13 routines per copy, 5 of VAL1's own) |
+| `file_loading.c` | Files read by number (VAL1: the list of names gives their name, disk and drive); pictures made of several files (packed, unpacked or packed by runs; 256- or 16-colour palettes), drawn a byte or a nibble a dot, at once or in eight steps, or kept in text VRAM, in VAL1 and in the opening, with the opening's own LZSS decoder (11 routines per copy, 4 of VAL1's own, 2 of the opening's) |
 | `status_bar.c` | The status bar in text VRAM: its pictures read at start, the weapon, its level, the magic, the counter, Yuko's health and an enemy's on two gauges (an enemy's of no segment draws 65536 of them, as the game does) (28 routines) |
 | `act_loading.c` | The files of an act and what is made of them: Yuko's patterns for her suit, the weapons' patterns, palettes and scripts, the scripts of the objects, the maps of the scene, the objects' patterns and palettes, the map's blocks as BG cells; the messages printed by the console (30 routines) |
 | `yuko_death.c` | The scene played when Yuko dies: two figures of six sprites moved along lists of steps or toward points, a step every few frames (17 routines) |
@@ -314,15 +327,17 @@ Rewritten so far:
 | `game_flow.c` | VAL1's start (the command line, the developer menu asked for, the disks, the sound effects loaded, the music mode asked for by the opening), the sequence of the scenes (a scene replayed after a death, what follows an act: its disks, its cutscene or its overlay), the save (the boot sector of disk B) and its menus, a check of the program's own data (49 routines; the main loop stays translated) |
 | `developer_menu.c` | The developer menu (the scene to start from with its equipment, GAME-SKIP, VISUAL-SKIP, MUTEKI, written with the console) and the developer equipment (20 routines) |
 | `overlays.c` | An overlay loaded and run by VAL1; the disk reader that VAL1 and each overlay carry (the FAT and directory of a drive, a file read cluster after cluster, the disk asked for again after a read error: 6 copies); the start shared by ACT3, ACT4, ACT5 and MMODE (vectors, video, palettes, the 31 kHz mode); the overlays' exception handlers (87 routines) |
-| `cutscene.c` | VAL1's script runner (the script read, compiled, run up to its end or a key), the picture commands, MODE, the special effects of TOKUSHU (a picture unrolled, a dissolve of filled rectangles, pages scrolled, a zoom whose column steps are written into its own code, a sample), BGMASK, the window scrolled up a line, the wait for RETURN when a window is full (67 routines in GLANG, 77 in VAL1) |
-| `boot.c` | VBOOT: its exception handlers and its switches to supervisor mode (5 routines; its start, made of DOS calls, stays translated) |
+| `cutscene.c` | VAL1's script runner (the script read, compiled, run up to its end or a key), the picture commands, MODE, the special effects of TOKUSHU (a picture unrolled, a dissolve of filled rectangles, pages scrolled, a zoom whose column steps are written into its own code, a sample), BGMASK, the window scrolled up a line, the wait for RETURN when a window is full; the opening's start (69 routines in GLANG, 77 in VAL1) |
+| `boot.c` | VBOOT: its exception handlers and its switches to supervisor mode, and the same switches in SND_XDRV (7 routines; their starts, made of DOS calls, stay translated) |
+| `opening.c` | The opening's own routines (GLANG): its script (SAMPLE1.TXT) and its settings (CONFIG.TXT) read, its controls (4 routines; the files of its driver, read through the DOS, stay translated) |
+| `ending.c` | The ending (ENDING): its body (the scenes, the cast over a scrolling picture, the contest screen and its ticker, never left), the interpreter of its scenes (E_PACHI.ADT: an instant and a command), their pictures, mouths and voices, the text of the cast and of the ticker, the frame interrupt that scrolls the BG; the copies of the visual scenes' decoder and fades (26 routines) |
 
 ## Running
 
 ```
 valis2 [--rom DIR] [--patch FILE] [--fast-disk] [--no-sound] [--volume N]
        [--skip-opening] [--stage N] [--dev-menu] [--music-mode]
-       [--interpreter] [--native-check] [--rewrites check|off]
+       [--interpreter] [--native-check] [--rewrites check|probe|off]
        [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
        [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
        [--fullscreen] [--no-vsync] [--record FILE] [--replay FILE] [--frames N]
@@ -370,7 +385,9 @@ count, memory writes and device accesses, keeps the interpreter's result and
 logs the first differences: a test of the translation, a few times slower.
 With native code the rewritten routines are compared with their translated
 code at every call (see [Rewritten routines](#rewritten-routines));
-`--rewrites off` turns that off (it is off with `--native-check`).
+`--rewrites probe` compares besides those not called yet, from states of the
+game (slower); `--rewrites off` turns the comparisons off (they are off with
+`--native-check`).
 
 The character ROM image comes from `--cgrom FILE`, else from `CGROM.DAT` in
 the disk image directory or next to the executable, else from the BDF fonts of

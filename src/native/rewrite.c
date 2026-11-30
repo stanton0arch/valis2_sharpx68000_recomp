@@ -85,11 +85,8 @@ static const char *const k_skip_text[SKIP_COUNT] = {
     "too many changes",
     "waits for an interrupt"};
 
-struct v2_native_rewrite {
-    const v2r_routine *routine;
-    const v2_native_module *module;
-    uint32_t function;
-    v2_native_rewrites *owner;
+/* What the comparisons of a routine gave: those of its calls, or those of the probes. */
+typedef struct tally {
     uint64_t calls;
     uint64_t identical;
     uint64_t differed;
@@ -97,6 +94,31 @@ struct v2_native_rewrite {
     uint64_t frame_interrupts; /* those the translated routine waited for, likewise */
     uint64_t skipped[SKIP_COUNT];
     uint32_t skip_address[SKIP_COUNT]; /* the address involved, last time */
+} tally;
+
+struct v2_native_rewrite {
+    const v2r_routine *routine;
+    const v2_native_module *module;
+    uint32_t function;
+    v2_native_rewrites *owner;
+    tally called; /* at the game's calls */
+    tally probed; /* by probes (v2_native_probe_rewrites) */
+};
+
+/* Entries of a module's attached routines, counted for the probes. */
+typedef struct module_entries {
+    const v2_native_module *m;
+    uint64_t entries;
+} module_entries;
+
+/* The entries of a module after which its routines not called yet are probed. */
+static const uint64_t k_probe_points[] = {200, 5000, 100000, 1000000};
+
+enum {
+    PROBE_BUDGET = 10000000, /* cycles a probed translated routine may take, at most */
+    PROBES_OVER_BUDGET = 1,  /* probes over the budget after which a routine is no longer probed */
+    /* Memory accesses after which a rewrite is taken to loop for ever (it is then skipped). */
+    REWRITE_ACCESSES_MAX = 200000000
 };
 
 /* A byte of main memory or a word of video memory a run changed. */
@@ -175,6 +197,7 @@ struct v2_native_rewrites {
     uint64_t activity;             /* writes and device reads of the run, all of them */
     uint32_t frame_handler;        /* the run's frame interrupt handler, 0: none */
     uint32_t frame_interrupts_run; /* frame interrupts the run took */
+    uint64_t rewrite_accesses;     /* memory accesses of the rewrite run */
 
     uint64_t identical;
     uint64_t differed;
@@ -182,6 +205,17 @@ struct v2_native_rewrites {
     uint64_t events;
     uint64_t frame_interrupts;
     unsigned logged;
+
+    /* Probes. */
+    bool probes;              /* enabled */
+    bool probing;             /* the comparison under way is a probe */
+    v2_native_rewrite *extra; /* the rewrites compared by probes only */
+    size_t extra_count;
+    module_entries modules[V2_NATIVE_MAX_SLOTS];
+    size_t module_count;
+    uint64_t probe_identical;
+    uint64_t probe_differed;
+    uint64_t probe_skipped;
 };
 
 /* ---------------------------------------------------------------------------------------------
@@ -1109,36 +1143,50 @@ static bool same_results(const v2_native_rewrites *rs, const v2r_routine *routin
  * Verification
  */
 
+/* The tally the comparison under way counts in: the call's or the probe's. */
+static tally *tally_of(const v2_native_rewrites *rs, v2_native_rewrite *rw)
+{
+    return rs->probing ? &rw->probed : &rw->called;
+}
+
 static void skip(v2_native_rewrites *rs, v2_native_rewrite *rw, skip_reason reason,
                  skip_reason detail, uint32_t address)
 {
     const v2r_routine *routine = rw->routine;
+    tally *t = tally_of(rs, rw);
+    const char *what = rs->probing ? "probe" : "call";
 
-    if (rw->skipped[reason]++ == 0) {
+    if (t->skipped[reason]++ == 0) {
         if (reason == SKIP_REWRITE && detail != SKIP_REWRITE) {
-            V2_LOGI(LOG_TAG, "%s $%06X %s: comparison skipped (%s: %s, $%06X), call %llu",
+            V2_LOGI(LOG_TAG, "%s $%06X %s: comparison skipped (%s: %s, $%06X), %s %llu",
                     routine->module, (unsigned)routine->entry, routine->name, k_skip_text[reason],
-                    k_skip_text[detail], (unsigned)address, (unsigned long long)rw->calls);
+                    k_skip_text[detail], (unsigned)address, what, (unsigned long long)t->calls);
         } else {
-            V2_LOGI(LOG_TAG, "%s $%06X %s: comparison skipped (%s, $%06X), call %llu",
+            V2_LOGI(LOG_TAG, "%s $%06X %s: comparison skipped (%s, $%06X), %s %llu",
                     routine->module, (unsigned)routine->entry, routine->name, k_skip_text[reason],
-                    (unsigned)address, (unsigned long long)rw->calls);
+                    (unsigned)address, what, (unsigned long long)t->calls);
         }
     }
-    rw->skip_address[reason] = address;
-    ++rs->skipped;
+    t->skip_address[reason] = address;
+    if (rs->probing) {
+        ++rs->probe_skipped;
+    } else {
+        ++rs->skipped;
+    }
 }
 
 static void report(v2_native_rewrites *rs, v2_native_rewrite *rw, const difference *d)
 {
     const v2r_routine *routine = rw->routine;
+    const tally *t = tally_of(rs, rw);
 
-    if (rw->differed != 1 && rs->logged >= DIFFERENCES_LOGGED) {
+    if (t->differed != 1 && rs->logged >= DIFFERENCES_LOGGED) {
         return;
     }
     ++rs->logged;
-    V2_LOGW(LOG_TAG, "%s $%06X %s: call %llu differs from the translated code", routine->module,
-            (unsigned)routine->entry, routine->name, (unsigned long long)rw->calls);
+    V2_LOGW(LOG_TAG, "%s $%06X %s: %s %llu differs from the translated code", routine->module,
+            (unsigned)routine->entry, routine->name, rs->probing ? "probe" : "call",
+            (unsigned long long)t->calls);
     if (d->registers[0] != '\0') {
         V2_LOGW(LOG_TAG, "  registers (translated/rewritten):%s", d->registers);
     }
@@ -1188,8 +1236,9 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     uint32_t return_address;
     uint32_t waited; /* frame interrupts the translated routine waited for */
     bool completed;
+    tally *t = tally_of(rs, rw);
 
-    ++rw->calls;
+    ++t->calls;
     if ((sp & 1u) != 0 || (sp & ADDRESS_MASK) + frame > rs->ram_size ||
         (routine->handler && (c->sr & V2_SR_S) == 0)) {
         skip(rs, rw, SKIP_STACK, SKIP_STACK, sp);
@@ -1202,6 +1251,9 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     rs->self = self;
     rs->return_address = return_address;
     rs->stop = c->cycles + (routine->budget != 0 ? routine->budget : (uint32_t)V2R_BUDGET);
+    if (rs->probing && rs->stop > c->cycles + PROBE_BUDGET) {
+        rs->stop = c->cycles + PROBE_BUDGET;
+    }
     shadow_enter(rs, &rs->translated);
     completed = v2_m68k_call_guarded(c, run_translated);
     shadow_leave(rs);
@@ -1226,6 +1278,7 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     ctx.rw = rw;
     ctx.cpu = c;
     rs->ctx = &ctx;
+    rs->rewrite_accesses = 0;
     shadow_enter(rs, &rs->rewritten);
     completed = v2_m68k_call_guarded(c, run_rewrite);
     shadow_leave(rs);
@@ -1242,21 +1295,110 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     }
     rs->real_bus = c->bus;
     if (same_results(rs, routine, &before, &translated, &rewritten, &d)) {
-        ++rw->identical;
-        ++rs->identical;
-        rw->events += rs->translated.event_count;
-        rs->events += rs->translated.event_count;
-        rw->frame_interrupts += waited;
-        rs->frame_interrupts += waited;
+        ++t->identical;
+        t->events += rs->translated.event_count;
+        t->frame_interrupts += waited;
+        if (rs->probing) {
+            ++rs->probe_identical;
+        } else {
+            ++rs->identical;
+            rs->events += rs->translated.event_count;
+            rs->frame_interrupts += waited;
+        }
     } else {
-        ++rw->differed;
-        ++rs->differed;
+        ++t->differed;
+        if (rs->probing) {
+            ++rs->probe_differed;
+        } else {
+            ++rs->differed;
+        }
         report(rs, rw, &d);
     }
     log_undo(rs, &rs->rewritten);
     memcpy(c, &before, sizeof *c);
     log_clear(&rs->translated);
     log_clear(&rs->rewritten);
+}
+
+/* Where a routine's entry is now (its listing address moved with a relocatable program). */
+static uint32_t entry_now(const v2_native_rewrite *rw)
+{
+    const v2_native_module *m = rw->module;
+    const uint32_t listing = rw->routine->entry;
+
+    if (m->relocatable && m->base != NULL && listing >= m->link_base && listing < DEVICE_BASE) {
+        return *m->base + (listing - m->link_base);
+    }
+    return listing;
+}
+
+/*
+ * A probe: the routine compared as if called from here, a return address
+ * pushed for it (below the stack pointer, put back afterwards); the CPU as
+ * it was after.
+ */
+static void probe(v2_native_rewrites *rs, v2_native_rewrite *rw)
+{
+    v2_m68k_cpu *c = rs->cpu;
+    const uint32_t sp = c->a[7];
+    const uint32_t pc = c->pc;
+    const uint32_t at = (sp - 4u) & ADDRESS_MASK;
+    uint8_t saved[4];
+
+    if ((sp & 1u) != 0 || at + sizeof saved > rs->ram_size) {
+        return;
+    }
+    memcpy(saved, rs->ram + at, sizeof saved);
+    v2_write_be32(rs->ram + at, SENTINEL);
+    c->a[7] = sp - 4u;
+    c->pc = entry_now(rw);
+    rs->probing = true;
+    verify(rs, rw, rw->module->functions[rw->function]);
+    rs->probing = false;
+    c->a[7] = sp;
+    c->pc = pc;
+    memcpy(rs->ram + at, saved, sizeof saved);
+}
+
+/* An attached routine of m entered: at the probe points, m's routines not called yet probed. */
+static void probe_module(v2_native_rewrites *rs, const v2_native_module *m)
+{
+    module_entries *me = NULL;
+    bool point = false;
+
+    for (size_t i = 0; i < rs->module_count && me == NULL; ++i) {
+        if (rs->modules[i].m == m) {
+            me = &rs->modules[i];
+        }
+    }
+    if (me == NULL) {
+        if (rs->module_count == V2_NATIVE_MAX_SLOTS) {
+            return;
+        }
+        me = &rs->modules[rs->module_count++];
+        me->m = m;
+        me->entries = 0;
+    }
+    ++me->entries;
+    for (size_t k = 0; k < sizeof k_probe_points / sizeof k_probe_points[0]; ++k) {
+        point = point || me->entries == k_probe_points[k];
+    }
+    if (!point) {
+        return;
+    }
+    for (size_t i = 0; i < rs->count + rs->extra_count; ++i) {
+        v2_native_rewrite *rw = i < rs->count ? &rs->records[i] : &rs->extra[i - rs->count];
+
+        /*
+         * Exception handlers left out (their frame is not a return address);
+         * a routine no longer probed once a probe was identical, or after a
+         * few over the budget.
+         */
+        if (rw->module == m && rw->called.calls == 0 && !rw->routine->handler &&
+            rw->probed.identical == 0 && rw->probed.skipped[SKIP_BUDGET] < PROBES_OVER_BUDGET) {
+            probe(rs, rw);
+        }
+    }
 }
 
 bool v2_native_rewrite_hook(v2_m68k_cpu *c, v2_native_rewrite *rw, v2_native_fn self, uint32_t pc)
@@ -1268,6 +1410,9 @@ bool v2_native_rewrite_hook(v2_m68k_cpu *c, v2_native_rewrite *rw, v2_native_fn 
     }
     c->pc = pc;
     verify(rs, rw, self);
+    if (rs->probes) {
+        probe_module(rs, rw->module);
+    }
     return false;
 }
 
@@ -1357,13 +1502,23 @@ void v2r_wait_for_frame_interrupt(v2r_ctx *r)
     shadow_execute(rs, SENTINEL);
 }
 
+/* A memory access of the rewrite, counted: past the limit, it is taken to loop for ever. */
+static void rewrite_access(v2r_ctx *r, uint32_t address)
+{
+    if (++r->rs->rewrite_accesses > REWRITE_ACCESSES_MAX) {
+        shadow_abort(r->rs, SKIP_REWRITE, address);
+    }
+}
+
 uint8_t v2r_rd8(v2r_ctx *r, uint32_t address)
 {
+    rewrite_access(r, address);
     return shadow_read8(r->rs, address & ADDRESS_MASK);
 }
 
 uint16_t v2r_rd16(v2r_ctx *r, uint32_t address)
 {
+    rewrite_access(r, address);
     if (address & 1u) {
         shadow_abort(r->rs, SKIP_REWRITE, address);
     }
@@ -1379,11 +1534,13 @@ uint32_t v2r_rd32(v2r_ctx *r, uint32_t address)
 
 void v2r_wr8(v2r_ctx *r, uint32_t address, uint8_t value)
 {
+    rewrite_access(r, address);
     shadow_write8(r->rs, address & ADDRESS_MASK, value);
 }
 
 void v2r_wr16(v2r_ctx *r, uint32_t address, uint16_t value)
 {
+    rewrite_access(r, address);
     if (address & 1u) {
         shadow_abort(r->rs, SKIP_REWRITE, address);
     }
@@ -1523,6 +1680,52 @@ size_t v2_native_attach_rewrites(v2_native *n, const v2r_routine *routines, size
     return attached;
 }
 
+size_t v2_native_probe_rewrites(v2_native *n, const v2r_routine *extra, size_t count)
+{
+    v2_native_rewrites *rs = n->rewrites;
+
+    if (rs == NULL || rs->probes) {
+        return 0;
+    }
+    rs->probes = true;
+    if (count != 0) {
+        rs->extra = calloc(count, sizeof *rs->extra);
+        if (rs->extra == NULL) {
+            return 0;
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const v2r_routine *routine = &extra[i];
+        const v2_native_module *module = NULL;
+        uint32_t function = 0;
+
+        for (size_t s = 0; s < n->count && module == NULL; ++s) {
+            if (same_module_name(n->slots[s].m->name, routine->module) &&
+                find_function(n->slots[s].m, routine->entry, &function)) {
+                module = n->slots[s].m;
+            }
+        }
+        if (module == NULL) {
+            V2_LOGW(LOG_TAG, "%s $%06X %s: no translated routine starts there, not probed",
+                    routine->module, (unsigned)routine->entry, routine->name);
+            continue;
+        }
+        {
+            v2_native_rewrite *rw = &rs->extra[rs->extra_count++];
+
+            rw->routine = routine;
+            rw->module = module;
+            rw->function = function;
+            rw->owner = rs;
+        }
+    }
+    V2_LOGI(LOG_TAG,
+            "probes: routines not called yet compared from states of the game, %zu more compared "
+            "by probes only",
+            rs->extra_count);
+    return rs->extra_count;
+}
+
 void v2_native_rewrites_free(v2_native *n)
 {
     v2_native_rewrites *rs = n->rewrites;
@@ -1540,6 +1743,7 @@ void v2_native_rewrites_free(v2_native *n)
     log_free(&rs->translated);
     log_free(&rs->rewritten);
     free(rs->records);
+    free(rs->extra);
     free(rs);
     n->rewrites = NULL;
 }
@@ -1552,6 +1756,44 @@ void v2_native_rewrite_counts(const v2_native *n, uint64_t *identical, uint64_t 
     *identical = rs != NULL ? rs->identical : 0;
     *differed = rs != NULL ? rs->differed : 0;
     *skipped = rs != NULL ? rs->skipped : 0;
+}
+
+/* A routine's line of the summary: its calls, or its probes. */
+static void log_tally(const v2_native_rewrite *rw, const tally *t, const char *what)
+{
+    char extra[384];
+    size_t length = 0;
+
+    if (t->calls == 0) {
+        return;
+    }
+    extra[0] = '\0';
+    if (t->events != 0) {
+        length += (size_t)snprintf(extra, sizeof extra, ", %llu device accesses and calls",
+                                   (unsigned long long)t->events);
+    }
+    if (t->frame_interrupts != 0) {
+        length += (size_t)snprintf(extra + length, sizeof extra - length,
+                                   ", %llu frame interrupts waited for",
+                                   (unsigned long long)t->frame_interrupts);
+    }
+    for (unsigned k = 0; k < SKIP_COUNT; ++k) {
+        if (t->skipped[k] != 0 && length + 100 < sizeof extra) {
+            length += (size_t)snprintf(
+                extra + length, sizeof extra - length, ", %llu skipped (%s, $%06X)",
+                (unsigned long long)t->skipped[k], k_skip_text[k], (unsigned)t->skip_address[k]);
+        }
+    }
+    if (t->differed != 0) {
+        V2_LOGW(LOG_TAG, "  %-8s $%06X %-24s %8llu %s: %llu differ, %llu identical%s",
+                rw->routine->module, (unsigned)rw->routine->entry, rw->routine->name,
+                (unsigned long long)t->calls, what, (unsigned long long)t->differed,
+                (unsigned long long)t->identical, extra);
+    } else {
+        V2_LOGI(LOG_TAG, "  %-8s $%06X %-24s %8llu %s: %llu identical%s", rw->routine->module,
+                (unsigned)rw->routine->entry, rw->routine->name, (unsigned long long)t->calls, what,
+                (unsigned long long)t->identical, extra);
+    }
 }
 
 void v2_native_rewrites_log(const v2_native *n)
@@ -1579,41 +1821,27 @@ void v2_native_rewrites_log(const v2_native *n)
         V2_LOGI(LOG_TAG, "frame interrupts waited for in the identical comparisons: %llu",
                 (unsigned long long)rs->frame_interrupts);
     }
-    for (size_t i = 0; i < rs->count; ++i) {
-        const v2_native_rewrite *rw = &rs->records[i];
-        char extra[384];
-        size_t length = 0;
+    if (rs->probes) {
+        const uint64_t probes = rs->probe_identical + rs->probe_differed + rs->probe_skipped;
 
-        if (rw->calls == 0) {
-            continue;
-        }
-        extra[0] = '\0';
-        if (rw->events != 0) {
-            length += (size_t)snprintf(extra, sizeof extra, ", %llu device accesses and calls",
-                                       (unsigned long long)rw->events);
-        }
-        if (rw->frame_interrupts != 0) {
-            length += (size_t)snprintf(extra + length, sizeof extra - length,
-                                       ", %llu frame interrupts waited for",
-                                       (unsigned long long)rw->frame_interrupts);
-        }
-        for (unsigned k = 0; k < SKIP_COUNT; ++k) {
-            if (rw->skipped[k] != 0 && length + 100 < sizeof extra) {
-                length += (size_t)snprintf(extra + length, sizeof extra - length,
-                                           ", %llu skipped (%s, $%06X)",
-                                           (unsigned long long)rw->skipped[k], k_skip_text[k],
-                                           (unsigned)rw->skip_address[k]);
-            }
-        }
-        if (rw->differed != 0) {
-            V2_LOGW(LOG_TAG, "  %-8s $%06X %-24s %8llu calls: %llu differ, %llu identical%s",
-                    rw->routine->module, (unsigned)rw->routine->entry, rw->routine->name,
-                    (unsigned long long)rw->calls, (unsigned long long)rw->differed,
-                    (unsigned long long)rw->identical, extra);
+        if (rs->probe_differed == 0) {
+            V2_LOGI(LOG_TAG,
+                    "probes: %llu comparisons of routines not called yet, all %llu made identical, "
+                    "%llu skipped",
+                    (unsigned long long)probes, (unsigned long long)rs->probe_identical,
+                    (unsigned long long)rs->probe_skipped);
         } else {
-            V2_LOGI(LOG_TAG, "  %-8s $%06X %-24s %8llu calls: %llu identical%s",
-                    rw->routine->module, (unsigned)rw->routine->entry, rw->routine->name,
-                    (unsigned long long)rw->calls, (unsigned long long)rw->identical, extra);
+            V2_LOGW(LOG_TAG,
+                    "probes: %llu comparisons of routines not called yet, %llu differ, %llu "
+                    "identical, %llu skipped",
+                    (unsigned long long)probes, (unsigned long long)rs->probe_differed,
+                    (unsigned long long)rs->probe_identical, (unsigned long long)rs->probe_skipped);
         }
+    }
+    for (size_t i = 0; i < rs->count + rs->extra_count; ++i) {
+        const v2_native_rewrite *rw = i < rs->count ? &rs->records[i] : &rs->extra[i - rs->count];
+
+        log_tally(rw, &rw->called, "calls");
+        log_tally(rw, &rw->probed, "probes");
     }
 }

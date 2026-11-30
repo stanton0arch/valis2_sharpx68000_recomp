@@ -10,6 +10,7 @@
 
 #include "test.h"
 #include "valis2/act.h"
+#include "valis2/ending.h"
 #include "valis2/game.h"
 #include "valis2/scenery.h"
 #include "valis2/valis2.h"
@@ -113,8 +114,6 @@ void test_valis2(void)
             const size_t *count;
             size_t expected;
         } act[] = {
-            {v2_file_system_table, &v2_file_system_table_count, 18},
-            {v2_file_loading_table, &v2_file_loading_table_count, 15},
             {v2_status_bar_table, &v2_status_bar_table_count, 28},
             {v2_act_loading_table, &v2_act_loading_table_count, 30},
             {v2_yuko_death_table, &v2_yuko_death_table_count, 17},
@@ -133,7 +132,10 @@ void test_valis2(void)
                 handlers_act += act[t].table[i].handler ? 1u : 0u;
             }
         }
-        CHECK(total == 273);
+        CHECK(total == 240);
+        /* The readers of files and pictures, made at run time: VAL1's and the opening's. */
+        CHECK(v2_file_system_routines(NULL) == 13 * 2 + 5);
+        CHECK(v2_file_loading_routines(NULL) == 11 * 2 + 4 + 2);
         CHECK(handlers_act == 2); /* the equipment screen's palette, the frame counter */
     }
     /* The game's flow: VAL1's start and sequence, the developer menu, the overlays' reader
@@ -147,7 +149,7 @@ void test_valis2(void)
             {v2_game_flow_table, &v2_game_flow_table_count, 49},
             {v2_developer_menu_table, &v2_developer_menu_table_count, 20},
             {v2_overlays_table, &v2_overlays_table_count, 87},
-            {v2_boot_table, &v2_boot_table_count, 5},
+            {v2_boot_table, &v2_boot_table_count, 7},
         };
         unsigned handlers_flow = 0;
 
@@ -159,8 +161,33 @@ void test_valis2(void)
             }
         }
         CHECK(handlers_flow == 40 + 3); /* the overlays' exception handlers, VBOOT's */
-        CHECK(v2_valis2_cutscene_routines(NULL) == 67 + 77);
-        CHECK(count == 1416);
+        CHECK(v2_valis2_cutscene_routines(NULL) == 69 + 77);
+    }
+    /* The opening's own routines, the ending's. */
+    CHECK(v2_opening_table_count == 4);
+    CHECK(holds(all, count, v2_opening_table, v2_opening_table_count));
+    CHECK(v2_ending_table_count == 26);
+    CHECK(holds(all, count, v2_ending_table, v2_ending_table_count));
+    /* 10.11, then the opening's copies of the readers (13 + 11), its decoder (2), its own (4),
+     * its script runner and start (2), the sound driver's switches (2), the ending (26). */
+    CHECK(count == 1416 + 13 + 11 + 2 + 4 + 2 + 2 + 26);
+    /* The rewrites compared by probes only: named, with a function, never attached. */
+    {
+        size_t probes = 0;
+        const v2r_routine *probe = v2_valis2_probe_routines(&probes);
+        bool apart = true;
+
+        CHECK(probe != NULL);
+        CHECK(probes == 7 + 14 + 25 + 3 + 1 + 3 + 1);
+        for (size_t i = 0; probe != NULL && i < probes; ++i) {
+            for (size_t j = 0; j < count; ++j) {
+                if (all[j].entry == probe[i].entry && strcmp(all[j].module, probe[i].module) == 0) {
+                    apart = false;
+                }
+            }
+            CHECK(probe[i].run != NULL && probe[i].name != NULL);
+        }
+        CHECK(apart);
     }
     /* The same table comes back on a second call. */
     {

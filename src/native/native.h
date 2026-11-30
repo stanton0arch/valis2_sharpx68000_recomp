@@ -191,6 +191,20 @@ void v2_native_set_shadow(v2_native *n, const v2_native_shadow *shadow);
  * comparison mode above.
  */
 size_t v2_native_attach_rewrites(v2_native *n, const struct v2r_routine *routines, size_t count);
+/*
+ * Probes, a means to compare the rewrites of routines the game does not call
+ * (a set piece no script chooses, an error path) or that cannot be attached
+ * (a routine that loops back to its first instruction): after the rewrites
+ * are attached, each routine of a module that has not been called yet is
+ * compared, as if called, from the state of the game at a few of the entries
+ * of the module's attached routines (the 200th, 5 000th, 100 000th and
+ * 1 000 000th), a return address pushed for it, until a probe of it is
+ * identical (its cycle budget cut down). As every comparison, a probe is
+ * undone: the game is the same with or without. `extra` are rewrites
+ * compared by probes only (never attached). Returns how many of them were
+ * found.
+ */
+size_t v2_native_probe_rewrites(v2_native *n, const struct v2r_routine *extra, size_t count);
 /* Comparisons of rewritten routines: identical, different, skipped. */
 void v2_native_rewrite_counts(const v2_native *n, uint64_t *identical, uint64_t *differed,
                               uint64_t *skipped);

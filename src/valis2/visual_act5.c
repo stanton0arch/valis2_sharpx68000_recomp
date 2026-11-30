@@ -2578,3 +2578,19 @@ const v2r_routine v2_visual_act5_table[] = {
 
 const size_t v2_visual_act5_table_count =
     sizeof v2_visual_act5_table / sizeof v2_visual_act5_table[0];
+
+/* The set pieces that begin with a wait for the frame, compared by probes only. */
+const v2r_routine v2_visual_act5_probes[] = {
+    BIG(0x00966C, piece_0),  BIG(0x00979C, piece_1),  BIG(0x0099FC, piece_2),
+    BIG(0x009B2C, piece_3),  BIG(0x009CCA, piece_4),  BIG(0x009DF0, piece_5),
+    BIG(0x009F16, piece_6),  BIG(0x00A046, piece_7),  BIG(0x00A362, piece_9),
+    BIG(0x0098CC, piece_10), BIG(0x00A93E, piece_13), BIG(0x00AA6E, piece_14),
+    BIG(0x00B02A, piece_18), BIG(0x00C3D4, piece_28), BIG(0x00C8F4, piece_30),
+    BIG(0x00CAA4, piece_31), BIG(0x00CC36, piece_32), BIG(0x00D32E, piece_35),
+    BIG(0x00D4B6, piece_38), BIG(0x00DB4C, piece_41), BIG(0x00E2FE, piece_46),
+    BIG(0x00E55C, piece_48), BIG(0x00E662, piece_49), BIG(0x00D872, piece_51),
+    BIG(0x00DF2C, piece_52),
+};
+
+const size_t v2_visual_act5_probes_count =
+    sizeof v2_visual_act5_probes / sizeof v2_visual_act5_probes[0];

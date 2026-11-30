@@ -106,6 +106,8 @@ size_t v2_sound_driver_routines(v2r_routine *out, const char *module, const soun
 /* sound_glang.c: the opening's driver and its script engine's routines. */
 extern const v2r_routine v2_sound_glang[];
 extern const size_t v2_sound_glang_count;
+extern const v2r_routine v2_sound_glang_probes[]; /* not attachable: probes only */
+extern const size_t v2_sound_glang_probes_count;
 void sound_glang_music_start(v2r_ctx *r, uint32_t stack);  /* MSTART */
 void sound_glang_music_stop(v2r_ctx *r, uint32_t stack);   /* MOFF */
 void sound_glang_music_wait(v2r_ctx *r, uint32_t stack);   /* MMACHI */

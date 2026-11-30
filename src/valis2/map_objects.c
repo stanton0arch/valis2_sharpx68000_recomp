@@ -401,9 +401,11 @@ static void block_noted(v2r_ctx *r)
 /* The scanners of the scene turned on. */
 static void scanners_of_scene(v2r_ctx *r)
 {
-    const uint32_t from = SCENE_SCANNERS + (uint32_t)(uint16_t)(rd16(r, V_STAGE) - 1u) * 0x12u;
+    const uint32_t offset = (uint32_t)(uint16_t)(rd16(r, V_STAGE) - 1u) * 0x12u;
+    /* ADDA.W: the low word of the product, sign-extended (scene 0 reads before the table). */
+    const uint32_t from = SCENE_SCANNERS + (uint32_t)(int32_t)(int16_t)(uint16_t)offset;
 
-    v2r_set_d(r, 0, (uint32_t)(uint16_t)(rd16(r, V_STAGE) - 1u) * 0x12u);
+    v2r_set_d(r, 0, offset);
     for (unsigned i = 0; i < 9; ++i) {
         wr16(r, SCANNERS_ON + 2u * i, rd16(r, from + 2u * i));
     }

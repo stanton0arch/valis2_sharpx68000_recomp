@@ -237,11 +237,12 @@ static void effects_for_music_mode(v2r_ctx *r)
     uint32_t entry = archive + 0x20u;
     uint32_t out = start;
     uint32_t d0;
-    uint32_t d1 = v2r_d(r, 1);
+    uint32_t d1;
 
     v2r_set_a(r, 1, archive);
     start_file_effects(r);
     d0 = v2r_d(r, 0);
+    d1 = v2r_d(r, 1);
     for (int n = 0x2F; n >= 0; --n) {
         uint32_t from;
         uint16_t count;
@@ -261,11 +262,14 @@ static void effects_for_music_mode(v2r_ctx *r)
         out += 4u;
         entry += 0x14u;
         from = archive + d0;
-        while (count != 0) {
+        /* SUBQ.W then BMI: count bytes up to $8000, none above. */
+        for (;;) {
+            d1 = (d1 & 0xFFFF0000u) | (uint16_t)(d1 - 1u);
+            if ((int16_t)d1 < 0) {
+                break;
+            }
             v2r_wr8(r, out++, v2r_rd8(r, from++));
-            --count;
         }
-        d1 = (d1 & 0xFFFF0000u) | 0xFFFFu;
         v2r_set_a(r, 3, from);
     }
     v2r_set_d(r, 0, d0);

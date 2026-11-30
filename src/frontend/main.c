@@ -109,6 +109,7 @@ typedef struct options {
     bool interpreter;    /* --interpreter: no native code */
     bool native_check;   /* --native-check: native code compared with the interpreter */
     bool rewrites;       /* --rewrites check (default): rewritten routines compared */
+    bool probes;         /* --rewrites probe: and those not called, from states of the game */
 } options;
 
 typedef enum parse_result { PARSE_OK, PARSE_EXIT, PARSE_ERROR } parse_result;
@@ -159,7 +160,9 @@ static void print_usage(void)
         "                     differences are logged)\n"
         "  --rewrites MODE    check (default): compare the game's routines rewritten in C\n"
         "                     with their translated code at every call (the translated\n"
-        "                     code keeps running); off: do not\n"
+        "                     code keeps running); probe: also compare, from states of\n"
+        "                     the game, those it has not called yet (a development\n"
+        "                     tool, slower); off: do not\n"
         "  --ram MB           main memory size, 1 to 12 MiB (default: 2)\n",
         V2_PROJECT_TITLE, V2_VERSION_STRING, CHECKPOINT_PERIOD, EXIT_REPLAY_DIVERGED);
     printf(
@@ -305,10 +308,12 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             } else if (strcmp(arg, "--wav") == 0) {
                 opt->wav_path = value;
             } else if (strcmp(arg, "--rewrites") == 0) {
-                if (strcmp(value, "check") == 0 || strcmp(value, "off") == 0) {
-                    opt->rewrites = strcmp(value, "check") == 0;
+                if (strcmp(value, "check") == 0 || strcmp(value, "probe") == 0 ||
+                    strcmp(value, "off") == 0) {
+                    opt->rewrites = strcmp(value, "off") != 0;
+                    opt->probes = strcmp(value, "probe") == 0;
                 } else {
-                    fprintf(stderr, "error: --rewrites takes check or off\n");
+                    fprintf(stderr, "error: --rewrites takes check, probe or off\n");
                     return PARSE_ERROR;
                 }
             } else if (strcmp(arg, "--layers") == 0) {
@@ -1164,6 +1169,12 @@ static bool start_native(session *s, char *message, size_t capacity)
         shadow.run_begins = shadow_run_begins;
         v2_native_set_shadow(s->native, &shadow);
         v2_native_attach_rewrites(s->native, routines, count);
+        if (opt->probes) {
+            size_t probe_count = 0;
+            const v2r_routine *probes = v2_valis2_probe_routines(&probe_count);
+
+            v2_native_probe_rewrites(s->native, probes, probe_count);
+        }
     } else {
         V2_LOGI(LOG_TAG, "rewritten routines: not compared (%s)",
                 opt->native_check ? "--native-check" : "--rewrites off");

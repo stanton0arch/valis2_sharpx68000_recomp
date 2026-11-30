@@ -108,6 +108,7 @@ add_library(v2_valis2 STATIC
     valis2/cutscene.c
     valis2/developer_menu.c
     valis2/display_libraries.c
+    valis2/ending.c
     valis2/equipment.c
     valis2/file_loading.c
     valis2/file_system.c
@@ -121,6 +122,7 @@ add_library(v2_valis2 STATIC
     valis2/object_motion.c
     valis2/object_sprites.c
     valis2/objects.c
+    valis2/opening.c
     valis2/overlays.c
     valis2/pages.c
     valis2/palettes.c

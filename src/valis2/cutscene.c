@@ -43,9 +43,9 @@ typedef struct cutscene_code {
         colour_cycle, text_scroll, picture_rows, scroll_clear, zoom, zoom_pages, sp_on,
         bgmask_screen, bgmask, bgmask_cells, bg_cell, bg_control, bg_patterns, bg_palette, super_on,
         super_off;
-    /* VAL1's own. */
-    uint32_t run, variables_cleared, interpret, script_file, mode_8_cleared, mode_10_cleared,
-        mode_8, mode_10;
+    /* The runner: the script run (both), VAL1's own, the opening's start (GLANG). */
+    uint32_t interpret, run, variables_cleared, script_file, mode_8_cleared, mode_10_cleared,
+        mode_8, mode_10, opening;
 } cutscene_code;
 
 /* Where one copy keeps its things (listing addresses). */
@@ -1676,6 +1676,8 @@ static const cutscene_copy k_glang = {
             .bg_palette = 0x045D9C,
             .super_on = 0x045DD8,
             .super_off = 0x045DEE,
+            .interpret = 0x04013C,
+            .opening = 0x040000,
         },
     .script = &v2_script_glang,
     .display = &v2_display_glang,
@@ -1720,6 +1722,9 @@ static const cutscene_copy k_glang = {
     .pattern_off = 0x045D1C,
     .bg_palette = 0x045DB8,
     .bg_ssp = 0x045DFE,
+    .script_loaded = 0x04A2CC,
+    .commands = 0x04207A,
+    .sound_status = 0x04E9AE,
 };
 
 static const cutscene_copy k_val1 = {
@@ -1858,6 +1863,40 @@ static const cutscene_copy k_val1 = {
     .unpack_flag = 0x09FB74,
 };
 
+/*
+ * The opening (GLANG's program): the text cleared, then, unless its script
+ * is already in text VRAM, the screen mode, the text palette, the script
+ * (SAMPLE1.TXT), the list of names and the settings read from drive A
+ * (opening.c, file_loading.c); the script compiled and run to its end.
+ * Never compared: the system starts it, and it plays the whole opening.
+ */
+static void opening(v2r_ctx *r, const cutscene_copy *c)
+{
+    const script_engine *s = c->script;
+
+    text_cleared(r, c);
+    wr16(r, c->display->back_when, 0xFF);
+    wr16(r, s->ended, 0);
+    if (rd16(r, c->script_loaded) == 0) {
+        mode_4_cleared(r, c);
+        v2r_call(r, c->display->code.text_palette_init);
+        v2r_call(r, c->fs_drive_a);
+        v2r_call(r, 0x042C26); /* the script */
+        v2r_call(r, 0x047138); /* the list of names */
+        v2r_call(r, 0x0471BC); /* the settings */
+    }
+    v2r_call(r, c->fs_drive_a);
+    v2r_wr32(r, s->start, 0xE08000);
+    wr16(r, s->variables, 0);
+    wr16(r, c->display->rectangle_count, 0);
+    v2r_set_a(r, 0, s->code.enter_supervisor);
+    v2r_call(r, s->code.enter_supervisor);
+    v2r_call(r, s->code.compile);
+    v2r_set_a(r, 0, s->code.leave_supervisor);
+    v2r_call(r, s->code.leave_supervisor);
+    interpret(r, c);
+}
+
 void cutscene_run_val1(v2r_ctx *r)
 {
     run(r, &k_val1);
@@ -1947,6 +1986,7 @@ AS_ROUTINE(mode_8_cleared)
 AS_ROUTINE(mode_10_cleared)
 AS_ROUTINE(mode_8)
 AS_ROUTINE(mode_10)
+AS_ROUTINE(opening)
 
 /* A routine: its entry in cutscene_code, its rewrite, name and budget. */
 typedef struct cutscene_routine {
@@ -2045,6 +2085,7 @@ static const cutscene_routine k_routines[] = {
     R(mode_10_cleared, mode_10_cleared),
     R(mode_8, mode_8),
     R(mode_10, mode_10),
+    LONG(opening, opening),
 };
 
 size_t v2_valis2_cutscene_routines(v2r_routine *out)
