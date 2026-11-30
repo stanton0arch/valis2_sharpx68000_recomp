@@ -2,12 +2,16 @@
  * The player of the visual scenes (visual.h): what the three overlays share,
  * the same code at other addresses in each.
  *
- * The routines that read the disk (a file loaded, the disk asked for again)
- * and the one that sets the video modes up (CRTC R20, which changes how
- * video memory behaves) cannot be compared and stay translated.
+ * The routines that read the disk (a file loaded until it is, the disk asked
+ * for again) loop back to their first instruction and stay translated. The
+ * main program of the players (visual_play and each overlay's preparation)
+ * sets CRTC R20, which changes how video memory behaves, and lasts the whole
+ * scene: it is never compared, and is written for the time the rewrites run
+ * in place of the translated code.
  */
 #include "valis2/visual.h"
 
+#include "valis2/delays.h"
 #include "valis2/display.h"
 
 enum {
@@ -22,7 +26,9 @@ enum {
     BG_LINE = 0x40,    /* BG cells a line of the BG data area */
     BG_END = 0xEC0000, /* end of BG data area 1 */
     BG_INSIDE = 0x100, /* the cell of the inside of the text box */
-    TEXT_VRAM_END = 0xE40000
+    TEXT_VRAM_END = 0xE40000,
+    CRTC_R20 = 0xE80028,
+    GVRAM_END = 0xC80000 /* the end of the page of 1024 x 1024 (16 colours) cleared */
 };
 
 /* The words of the cursor block (visual_player.cursor). */
@@ -721,6 +727,11 @@ static void file_size(v2r_ctx *r, const visual_player *p)
     restore_registers(r, &s, 0xFE, 0x7F);
 }
 
+void visual_file_size(v2r_ctx *r, const visual_player *p)
+{
+    file_size(r, p);
+}
+
 /* The dialogue's cursor put at D0.w, D1.w (MMODE, ENDING). */
 static void cursor_at(v2r_ctx *r, const visual_player *p)
 {
@@ -1117,6 +1128,202 @@ bool visual_write_character(v2r_ctx *r, const visual_scene *s, uint8_t first)
     v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + script_wait(r, s->character_wait, 8)));
     v2r_set_d(r, 0, 0);
     return true;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The main program
+ */
+
+/*
+ * Graphic VRAM cleared as one page of 1024 x 1024 (CRTC R20 set for it, then
+ * put back), before the first pictures are drawn (the ending does it too).
+ * The registers are kept.
+ */
+void visual_clear_graphics(v2r_ctx *r)
+{
+    const uint16_t mode = v2r_rd16(r, CRTC_R20);
+    unsigned cost;
+
+    v2r_wr16(r, CRTC_R20, 0x315);
+    /* Four MOVE.L D1,(A0)+ a turn, 12 cycles each (6 a word), then the time of the DBRA. */
+    cost = v2r_access_cost(r, 6);
+    for (uint32_t at = VISUAL_GVRAM; at < GVRAM_END; at += 4) {
+        v2r_wr32(r, at, 0);
+    }
+    v2r_access_cost(r, cost);
+    v2r_delay(r, delay_dbra((GVRAM_END - VISUAL_GVRAM) / 16u - 1u));
+    v2r_wr16(r, CRTC_R20, mode);
+}
+
+/* The routine that copies a frame of an animation, at the same place in the three players. */
+enum { COPY_RECTANGLE = 0x0082CC };
+
+/* The places a frame of $FF00 or more of ACT5's animations A and B is copied to at once. */
+static const uint32_t k_spread_places[5] = {0xC00000, 0xC001A4, 0xC32000, 0xC321A4, 0xC80000};
+
+/*
+ * A frame of an animation shown: the word of its list in D0.w; its low byte
+ * the frame (of the table at A4), its high byte where: graphic VRAM + that
+ * byte x $1000 (D1 left with that offset; A0 with the place).
+ */
+static void show_frame(v2r_ctx *r, const visual_program *g, unsigned k)
+{
+    const uint16_t word = (uint16_t)v2r_d(r, 0);
+
+    v2r_set_d16(r, 1, word);
+    v2r_set_d16(r, 0, (uint16_t)(word & 0xFFu));
+    if (g->spread_frames && k < 2 && word >= 0xFF00u) {
+        for (unsigned i = 0; i < 5; ++i) {
+            v2r_set_a(r, 0, k_spread_places[i]);
+            v2r_call(r, COPY_RECTANGLE);
+        }
+        return;
+    }
+    v2r_set_d(r, 1, (uint32_t)(word >> 8) << 12);
+    v2r_set_a(r, 0, VISUAL_GVRAM + v2r_d(r, 1));
+    v2r_call(r, COPY_RECTANGLE);
+}
+
+/*
+ * Animation k (A, B, C) at a frame: while it runs, when its wait has run
+ * out, the next word of its list: $FFFF stops it, $FFFE starts the list
+ * again ($FFFD, for two players: the list that follows it instead), any
+ * other word is a frame shown; then it waits its period again. (Animation C
+ * leaves its wait at 0 when it stops, and as it was when it starts again; A
+ * and B the other way round: the period is put back anyway.)
+ */
+static void animate(v2r_ctx *r, const visual_program *g, unsigned k)
+{
+    const visual_scene *s = g->scene;
+    const uint32_t running = s->running + 2u * k;
+    const uint32_t wait = s->wait + 2u * k;
+    const uint32_t index = s->index + 2u * k;
+    const uint32_t list_at = s->list + 4u * k;
+    uint32_t list;
+    uint16_t word;
+
+    if ((int16_t)v2r_rd16(r, running) >= 0) {
+        return;
+    }
+    v2r_wr16(r, wait, (uint16_t)(v2r_rd16(r, wait) - 1u));
+    if ((int16_t)v2r_rd16(r, wait) >= 0) {
+        return;
+    }
+    list = v2r_rd32(r, list_at);
+    v2r_set_a(r, 1, list);
+    v2r_set_d16(r, 0, (uint16_t)(v2r_rd16(r, index) << 1));
+    word = v2r_rd16(r, list + (uint32_t)(int32_t)(int16_t)(uint16_t)v2r_d(r, 0));
+    v2r_set_d16(r, 0, word);
+    if (word == 0xFFFF) {
+        if (k == 2) {
+            v2r_wr16(r, wait, 0);
+        }
+        v2r_wr16(r, index, 0);
+        v2r_wr16(r, running, 0);
+        return;
+    }
+    if (word == 0xFFFE || (word == 0xFFFD && g->next_lists)) {
+        if (word == 0xFFFD) {
+            v2r_set_d16(r, 0, (uint16_t)(v2r_rd16(r, index) << 1));
+            list += (uint32_t)(int32_t)(int16_t)(uint16_t)v2r_d(r, 0) + 2u;
+            v2r_set_a(r, 1, list);
+            v2r_wr32(r, list_at, list);
+        }
+        if (k != 2) {
+            v2r_wr16(r, wait, 0);
+        }
+        v2r_wr16(r, index, 0);
+        v2r_set_d16(r, 0, v2r_rd16(r, list));
+    }
+    show_frame(r, g, k);
+    v2r_wr16(r, index, (uint16_t)(v2r_rd16(r, index) + 1u));
+    v2r_wr16(r, wait, v2r_rd16(r, s->period + 2u * k));
+}
+
+/* The delayed palette ('Z'), shown at the next blank once its frames have run out. */
+static void delayed_palette(v2r_ctx *r, const visual_program *g)
+{
+    if (g->palette_on == 0 || (int16_t)v2r_rd16(r, g->palette_on) >= 0) {
+        return;
+    }
+    v2r_wr16(r, g->palette_wait, (uint16_t)(v2r_rd16(r, g->palette_wait) - 1u));
+    if ((int16_t)v2r_rd16(r, g->palette_wait) >= 0) {
+        return;
+    }
+    visual_frame(r);
+    v2r_set_d16(r, 0, v2r_rd16(r, g->palette_later));
+    v2r_call(r, g->palette_set);
+    v2r_wr16(r, g->palette_on, 0);
+}
+
+/* The end: the text cleared, the screen faded to black in 65 steps, VAL1's screen back. */
+static void fade_out(v2r_ctx *r, const visual_player *p)
+{
+    text_reset(r, p);
+    fade_split_shown(r, p);
+    v2r_set_d(r, 0, 0);
+    v2r_set_d(r, 1, 0);
+    v2r_set_d(r, 2, 0);
+    fade_fill_from(r, p);
+    v2r_set_d(r, 7, 0x40);
+    do {
+        fade_mix(r, p);
+        visual_frame(r);
+        fade_show(r, p);
+        v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) - 1u));
+    } while ((uint16_t)v2r_d(r, 7) != 0xFFFF);
+    exit_scene(r, p);
+}
+
+/*
+ * The scene played (see visual_program), its words cleared first. The
+ * routines of each frame are called as the game calls them (v2r_call): while
+ * the rewrites run compared with the translated code, each call still is, and
+ * the calls take their time.
+ */
+void visual_play(v2r_ctx *r, const visual_program *g)
+{
+    const visual_scene *s = g->scene;
+
+    v2r_wr16(r, s->delay, 0);
+    v2r_wr16(r, s->speaking, 0);
+    for (unsigned k = 0; k < 3; ++k) {
+        v2r_wr16(r, s->wait + 2u * k, 0);
+        v2r_wr16(r, s->period + 2u * k, 0);
+        v2r_wr16(r, s->index + 2u * k, 0);
+        v2r_wr16(r, s->running + 2u * k, 0);
+    }
+    if (g->palette_on != 0) {
+        v2r_wr16(r, g->palette_wait, 0);
+        v2r_wr16(r, g->palette_on, 0);
+    }
+    v2r_set_a(r, 4, s->frames);
+    v2r_set_a(r, 5, g->script);
+    for (;;) {
+        bool step = true;
+
+        v2r_call(r, g->read_input);
+        if ((int32_t)v2r_d(r, 0) < 0) {
+            break;
+        }
+        if (v2r_d(r, 0) == 0) {
+            v2r_wr16(r, s->delay, (uint16_t)(v2r_rd16(r, s->delay) - 1u));
+            step = (int16_t)v2r_rd16(r, s->delay) < 0;
+        }
+        if (step) {
+            v2r_call(r, g->step);
+            if ((int32_t)v2r_d(r, 0) < 0) {
+                break;
+            }
+            v2r_wr16(r, s->delay, (uint16_t)v2r_d(r, 7));
+        }
+        for (unsigned k = 0; k < 3; ++k) {
+            animate(r, g, k);
+        }
+        delayed_palette(r, g);
+        visual_frame(r);
+    }
+    fade_out(r, s->player);
 }
 
 /* The routines as the game calls them, their player as their data. */

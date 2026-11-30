@@ -25,9 +25,11 @@
  *    (kept out of sight when the pictures were drawn) copied onto the scene;
  *  - the palettes are those of a palette file, put in the video controller
  *    at once or faded towards black at the end.
- * The main loop of each player (one script step when its delay has run out,
- * the animations, the wait for the frame) is the target of a jump that never
- * returns: it stays translated, and its routines are compared one by one.
+ * The main program of each player (visual_program) prepares the scene, its
+ * files read and its first pictures drawn, then plays it a frame after the
+ * other: one script step when its delay has run out, the animations, the
+ * wait for the frame; at the end, the screen faded to black and VAL1's given
+ * back.
  */
 #ifndef V2_VALIS2_VISUAL_H
 #define V2_VALIS2_VISUAL_H
@@ -184,6 +186,37 @@ void visual_text_window(v2r_ctx *r, const visual_player *p, uint16_t left, uint1
                         uint16_t width, uint16_t height);
 void visual_character(v2r_ctx *r, const visual_player *p); /* D0: the character, D3, D4 colours */
 void visual_exit(v2r_ctx *r, const visual_player *p);      /* the video and vectors of VAL1 */
+void visual_file_size(v2r_ctx *r, const visual_player *p); /* D0: the size of the file at A0 */
+
+/*
+ * The main program of a player, from the overlay's start ($8000), called by
+ * VAL1 with a read buffer in A0. Each overlay prepares its scene its own way
+ * (the screen set up, the scene's files read, its first pictures and their
+ * animation frames drawn); then all three play it the same way
+ * (visual_play): at each frame, the inputs read (trigger B: the next step at
+ * once, trigger A: the scene left), the next script step when its delay has
+ * run out, the three animations, the delayed palette, the wait for the
+ * frame; at the end of the script or on trigger A, the screen faded to
+ * black, VAL1's screen and vectors given back, and back to VAL1.
+ */
+typedef struct visual_program {
+    const visual_scene *scene;
+    /* The routines of each frame (visual_play calls them as the game does: v2r_call). */
+    uint32_t step;        /* a script step (D0 < 0: the end; D7 its delay) */
+    uint32_t read_input;  /* visual_read_input */
+    uint32_t palette_set; /* palette D0 of the scene's palette file shown */
+    uint32_t script;      /* the script's first byte */
+    /* The palette shown after a delay ('z', 'Z'; 0 for the player that has none): */
+    uint32_t palette_on;    /* word: $FFFF while it waits */
+    uint32_t palette_wait;  /* word: the frames it still waits */
+    uint32_t palette_later; /* word: the palette then shown */
+    bool next_lists;        /* $FFFD in a list of frames: the list that follows it (ACT4, ACT5) */
+    bool spread_frames;     /* a frame $FF00 or more of animations A and B: its low byte copied
+                               to five places at once (ACT5) */
+} visual_program;
+
+void visual_clear_graphics(v2r_ctx *r); /* graphic VRAM cleared as one 1024 x 1024 page */
+void visual_play(v2r_ctx *r, const visual_program *g);
 
 /* The routines rewritten in visual_player.c (all copies) and in each overlay's own file. */
 extern const v2r_routine v2_visual_player_table[];

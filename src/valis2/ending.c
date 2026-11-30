@@ -1038,8 +1038,6 @@ static void ending_screen(v2r_ctx *r)
     static const uint16_t k_crtc[][2] = {{0x02, 9},    {0x04, 0x11}, {0x06, 0x51},  {0x08, 0x237},
                                          {0x0A, 5},    {0x0C, 0x28}, {0x0E, 0x228}, {0x00, 0x5B},
                                          {0x10, 0x1B}, {0x12, 0x88}};
-    saved s;
-    uint16_t mode;
 
     wr32(r, V_WORK, SOUND_SONGS);
     for (unsigned i = 0; i < 8; ++i) {
@@ -1089,14 +1087,7 @@ static void ending_screen(v2r_ctx *r)
     v2r_set_a(r, 0, SPRITE_PALETTE_1);
     wr16(r, SPRITE_PALETTE_1, 0);
     wr16(r, SPRITE_PALETTE_1 + 0x1E, 1);
-    /* The graphic VRAM cleared as one page of 1024 x 1024 (CRTC R20 set for it, then put
-     * back); D0, D1 and A0 kept around it. */
-    s = save_registers(r);
-    mode = rd16(r, CRTC_R20);
-    wr16(r, CRTC_R20, 0x315);
-    graphics_cleared(r, GVRAM, 0x7FFF, 4);
-    wr16(r, CRTC_R20, mode);
-    restore_registers(r, &s);
+    visual_clear_graphics(r);
 }
 
 /* The ending's files read: its script, its palettes, the first pictures and their animation

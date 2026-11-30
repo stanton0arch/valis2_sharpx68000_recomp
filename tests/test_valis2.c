@@ -83,10 +83,10 @@ void test_valis2(void)
     CHECK(holds(all, count, v2_yuko_magic_table, v2_yuko_magic_table_count));
     CHECK(holds(all, count, v2_yuko_state_table, v2_yuko_state_table_count));
     /* The visual scenes: the player in the three overlays (and its copies in MMODE and ENDING),
-     * the scenes of ACT3, ACT4 and ACT5. */
+     * the scenes of ACT3, ACT4 and ACT5 (their main programs included). */
     CHECK(v2_visual_player_table_count == 16 + 18 + 20 + 6 + 3);
-    CHECK(v2_visual_act3_table_count + v2_visual_act4_table_count == 32);
-    CHECK(v2_visual_act5_table_count == 78);
+    CHECK(v2_visual_act3_table_count + v2_visual_act4_table_count == 32 + 2);
+    CHECK(v2_visual_act5_table_count == 78 + 1);
     CHECK(holds(all, count, v2_visual_player_table, v2_visual_player_table_count));
     CHECK(holds(all, count, v2_visual_act3_table, v2_visual_act3_table_count));
     CHECK(holds(all, count, v2_visual_act4_table, v2_visual_act4_table_count));
@@ -173,8 +173,8 @@ void test_valis2(void)
     CHECK(holds(all, count, v2_music_mode_table, v2_music_mode_table_count));
     /* 10.11, then the opening's copies of the readers (13 + 11), its decoder (2), its own (4),
      * its script runner and start (2), the sound driver's switches (2), the ending (26), the
-     * main loops (3). */
-    CHECK(count == 1416 + 13 + 11 + 2 + 4 + 2 + 2 + 26 + 3);
+     * main loops (3), the main programs of the visual scenes' players (3). */
+    CHECK(count == 1416 + 13 + 11 + 2 + 4 + 2 + 2 + 26 + 3 + 3);
     /* The rewrites compared by probes only: named, with a function, never attached. */
     {
         size_t probes = 0;

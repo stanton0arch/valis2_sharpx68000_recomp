@@ -1,7 +1,7 @@
 /*
- * The visual scene of act 5 (overlay ACT5, visual.h): its script steps, its
- * effects ('*'), its set pieces ('@'), its frame interrupts and the
- * routines they call.
+ * The visual scene of act 5 (overlay ACT5, visual.h): its main program, its
+ * script steps, its effects ('*'), its set pieces ('@'), its frame
+ * interrupts and the routines they call.
  *
  * The longest of the three scenes: 61 set pieces and 19 effects. Its
  * picture files are read packed one after the other from the read buffer
@@ -53,7 +53,14 @@ enum {
     T_DISSOLVE = 0x0178E6, /* words: the 16 offsets of the points of a 4x4 cell, in turn */
     T_FLAPPING = 0x0178B2, /* the lists of two frame interrupts */
     T_SWAYING = 0x0178C6,
-    LOAD_FILE = 0x010846,
+    READER_DRIVE = 0x01BE14, /* word: the drive of the overlay's file reader (overlays.c) */
+    OPEN = 0x010802,         /* the drive's FAT and directory read, the disk asked for until
+                                they are */
+    LZSS_FILL = 0x010BC2,    /* the LZSS decoder's window made (lzss.c) */
+    BEGINS = 0x00801E,       /* what every overlay begins with: vectors, screen (overlays.c) */
+    LOAD_FILE = 0x010846,    /* the file named at A0 read to A1, the disk asked for until it is */
+    STEP = 0x008CC8,
+    SCRIPT = 0x016C30,
     LEFT = 0xFFA0,      /* the x scroll of most pictures */
     LEFT_WIDE = 0xFFB0, /* that of the wider ones */
     TOP = 0xFFE8,       /* the y scroll that shows the first 256 lines of a page */
@@ -62,7 +69,11 @@ enum {
 
 /* File names (11 bytes, 8.3 without the dot). */
 enum {
+    F_ACT5_PAL = 0x01671A,
+    F_ACT5_1 = 0x016725,
+    F_ACT5_2 = 0x016730,
     F_ACT5_3 = 0x01673B,
+    F_ACT5_4 = 0x016746,
     F_ACT5_5 = 0x016751,
     F_ACT5_6 = 0x01675C,
     F_ACT5_7 = 0x016767,
@@ -125,6 +136,19 @@ static const visual_scene k_scene = {
     .set_piece_count = sizeof k_set_pieces / sizeof k_set_pieces[0],
     .load_file = LOAD_FILE,
     .packed = &v2_lzss_act5,
+};
+
+static const visual_program k_program = {
+    .scene = &k_scene,
+    .step = STEP,
+    .read_input = 0x010768,
+    .palette_set = 0x0161C6,
+    .script = SCRIPT,
+    .palette_on = V_PALETTE_ON,
+    .palette_wait = V_PALETTE_WAIT,
+    .palette_later = V_PALETTE_LATER,
+    .next_lists = true,
+    .spread_frames = true,
 };
 
 static const visual_player *const P = &v2_visual_act5;
@@ -2477,6 +2501,85 @@ static void step(v2r_ctx *r)
 }
 
 /* ---------------------------------------------------------------------------------------------
+ * The main program
+ */
+
+/*
+ * The overlay's start ($8000): the scene prepared, then played (visual.h).
+ * The palettes unpacked from ACT5_PAL; ACT5_1, ACT4_9, ACT5_2, ACT5_3 and
+ * ACT5_4 unpacked in text VRAM in turn, each drawn: its first image at its
+ * place in the pages (but for ACT5_2), the next as animation frames out of
+ * sight (five of ACT5_1's eight lines shorter than drawn); ACT5_5 unpacked,
+ * the pictures of the first set piece; ACT5_6 read into the buffer, kept
+ * packed; the waits after a character of the dialogue 8 and 21 frames.
+ */
+static void program(v2r_ctx *r)
+{
+    static const uint32_t k_frames_1[5] = {0xC002C8, 0xC0C2C8, 0xC182C8, 0xC242C8, 0xC302C8};
+    static const uint32_t k_frames_1_cut[5] = {0xC00280, 0xC0A280, 0xC14280, 0xC1E280,
+                                               0xC28280};
+    static const uint32_t k_frames_1_end[14] = {0xC28000, 0xC28140, 0xC34000, 0xC340EE, 0xC341DC,
+                                                0xC3C2C8, 0xC482C8, 0xC43A80, 0xC4DA80, 0xC57A80,
+                                                0xC61A80, 0xC6BA80, 0xC542C8, 0xC602C8};
+    static const uint32_t k_frames_act4_9[6] = {0xC802FA, 0xC8CEFA, 0xC99AFA,
+                                                0xCAA800, 0xCAA8A2, 0xCAA944};
+    static const uint32_t k_frames_2[3] = {0xCA66FA, 0xCB32FA, 0xCAA9E8};
+    static const uint32_t k_frames_3[3] = {0xCC0280, 0xCC8280, 0xCD0280};
+    static const uint32_t k_frames_4[2] = {0xC70000, 0xC70080};
+
+    v2r_wr32(r, V_FILE_1, v2r_a(r, 0));
+    v2r_wr16(r, READER_DRIVE, 0);
+    v2r_call(r, OPEN);
+    v2r_call(r, LZSS_FILL);
+    v2r_call(r, BEGINS);
+    visual_text_reset(r, P);
+    read_to(r, F_ACT5_PAL, V_FILE_1);
+    v2r_set_a(r, 2, P->palettes);
+    visual_unpack(r, &k_scene);
+    load_pictures(r, F_ACT5_1, true);
+    visual_frame(r);
+    visual_layers_off(r, 0xFFF0);
+    visual_bg_off(r);
+    visual_clear_graphics(r);
+    draw(r, 0, 0xC00000);
+    visual_frames_table(r, &k_scene);
+    for (uint16_t i = 0; i < 5; ++i) {
+        add_frame(r, (uint16_t)(1 + i), k_frames_1[i]);
+    }
+    for (uint16_t i = 0; i < 5; ++i) {
+        add_frame_cut(r, (uint16_t)(6 + i), k_frames_1_cut[i], 8);
+    }
+    for (uint16_t i = 0; i < 14; ++i) {
+        add_frame(r, (uint16_t)(0xB + i), k_frames_1_end[i]);
+    }
+    load_pictures(r, F_ACT4_9, true);
+    draw(r, 0, 0xC80000);
+    for (uint16_t i = 0; i < 6; ++i) {
+        add_frame(r, (uint16_t)(1 + i), k_frames_act4_9[i]);
+    }
+    load_pictures(r, F_ACT5_2, true);
+    for (uint16_t i = 0; i < 3; ++i) {
+        add_frame(r, i, k_frames_2[i]);
+    }
+    load_pictures(r, F_ACT5_3, true);
+    draw(r, 0, 0xCC0000);
+    for (uint16_t i = 0; i < 3; ++i) {
+        add_frame(r, (uint16_t)(1 + i), k_frames_3[i]);
+    }
+    load_pictures(r, F_ACT5_4, true);
+    draw(r, 0, 0xC48000);
+    for (uint16_t i = 0; i < 2; ++i) {
+        add_frame(r, (uint16_t)(1 + i), k_frames_4[i]);
+    }
+    load_pictures(r, F_ACT5_5, true);
+    read_to(r, F_ACT5_6, V_FILE_1);
+    v2r_wr16(r, V_CHARACTER_WAIT, 8);
+    v2r_wr16(r, V_PAUSE_WAIT, 0x15);
+    v2r_wr16(r, V_SPEED, 0);
+    visual_play(r, &k_program);
+}
+
+/* ---------------------------------------------------------------------------------------------
  * The routines
  */
 
@@ -2496,6 +2599,7 @@ enum { STEP_BUDGET = 100000000 }; /* a step may read files and draw many picture
  * and is never compared.
  */
 const v2r_routine v2_visual_act5_table[] = {
+    ROUTINE(0x008000, program), /* never comparable (CRTC R20, the whole scene): skipped */
     BIG(0x008CC8, step),
     BIG(0x00A16C, piece_8),
     BIG(0x00A488, piece_11),

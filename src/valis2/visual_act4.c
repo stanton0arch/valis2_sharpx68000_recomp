@@ -1,6 +1,7 @@
 /*
- * The visual scene of act 4 (overlay ACT4, visual.h): its script steps, its
- * effects ('*'), its set pieces ('@') and its frame interrupts.
+ * The visual scene of act 4 (overlay ACT4, visual.h): its main program, its
+ * script steps, its effects ('*'), its set pieces ('@') and its frame
+ * interrupts.
  *
  * Its picture files are read packed into a buffer of main memory and
  * unpacked one after the other in text VRAM; six pointers keep the sets in
@@ -31,7 +32,14 @@ enum {
     V_IMAGES_6 = 0x00E4B8,
     T_EFFECTS = 0x00CF42,
     T_SET_PIECES = 0x00CF5E,
-    LOAD_FILE = 0x00B73C,
+    READER_DRIVE = 0x0124C0, /* word: the drive of the overlay's file reader (overlays.c) */
+    OPEN = 0x00B6F8,         /* the drive's FAT and directory read, the disk asked for until
+                                they are */
+    LZSS_FILL = 0x00BAB8,    /* the LZSS decoder's window made (lzss.c) */
+    BEGINS = 0x00801E,       /* what every overlay begins with: vectors, screen (overlays.c) */
+    LOAD_FILE = 0x00B73C,    /* the file named at A0 read to A1, the disk asked for until it is */
+    STEP = 0x008A4C,
+    SCRIPT = 0x00D0F2,
     LEFT = 0xFFA0,      /* the x scroll of most pictures */
     LEFT_WIDE = 0xFFB0, /* that of the wider ones */
     TOP = 0xFFE8,       /* the y scroll that shows the first 256 lines of a page */
@@ -40,6 +48,17 @@ enum {
 
 /* File names (11 bytes, 8.3 without the dot). */
 enum {
+    F_ACT4_PAL = 0x00CE70,
+    F_ACT4_1 = 0x00CE7B,
+    F_ACT4_2 = 0x00CE86,
+    F_ACT4_3 = 0x00CE91,
+    F_ACT4_4 = 0x00CE9C,
+    F_ACT4_5 = 0x00CEA7,
+    F_ACT4_6 = 0x00CEB2,
+    F_ACT4_7 = 0x00CEBD,
+    F_ACT1_2 = 0x00CF15,
+    F_ACT1_3 = 0x00CF20,
+    F_ACT2_2 = 0x00CF36,
     F_ACT4_8 = 0x00CEC8,
     F_ACT4_9 = 0x00CED3,
     F_ACT4_10 = 0x00CEDE,
@@ -69,6 +88,18 @@ static const visual_scene k_scene = {
     .set_piece_count = sizeof k_set_pieces / sizeof k_set_pieces[0],
     .load_file = LOAD_FILE,
     .packed = &v2_lzss_act4,
+};
+
+static const visual_program k_program = {
+    .scene = &k_scene,
+    .step = STEP,
+    .read_input = 0x00B65E,
+    .palette_set = 0x00C91C,
+    .script = SCRIPT,
+    .palette_on = V_PALETTE_ON,
+    .palette_wait = V_PALETTE_WAIT,
+    .palette_later = V_PALETTE_LATER,
+    .next_lists = true,
 };
 
 static const visual_player *const P = &v2_visual_act4;
@@ -947,6 +978,85 @@ static void step(v2r_ctx *r)
 }
 
 /* ---------------------------------------------------------------------------------------------
+ * The main program
+ */
+
+/* A file read packed into the read buffer and unpacked at `to`, kept as the set `set`. */
+static void unpack_file(v2r_ctx *r, uint32_t name, uint32_t set, uint32_t to)
+{
+    v2r_set_a(r, 0, name);
+    v2r_set_a(r, 1, v2r_rd32(r, V_PACKED));
+    v2r_set_a(r, 2, to);
+    v2r_wr32(r, set, to);
+    v2r_call(r, LOAD_FILE);
+    visual_unpack(r, &k_scene);
+}
+
+/* Likewise, A2 then moved past the unpacked file: where the next one goes. */
+static uint32_t unpack_file_before(v2r_ctx *r, uint32_t name, uint32_t set, uint32_t to)
+{
+    unpack_file(r, name, set, to);
+    v2r_set_a(r, 2, v2r_a(r, 2) + v2r_d(r, 0));
+    return v2r_a(r, 2);
+}
+
+/*
+ * The overlay's start ($8000): the scene prepared, then played (visual.h).
+ * The palettes unpacked from ACT4_PAL; ACT4_1, ACT1_2, ACT1_3 and ACT2_2
+ * unpacked in text VRAM in turn, each drawn: its first image at its place in
+ * the pages, the next as animation frames out of sight; ACT4_2 to ACT4_6
+ * unpacked after ACT2_2, one after the other (the sets 2 to 6); ACT4_7 read
+ * into the buffer, kept packed.
+ */
+static void program(v2r_ctx *r)
+{
+    static const uint32_t k_frames_1[2] = {0xC00280, 0xC04280};
+    static const uint32_t k_frames_2[10] = {0xCAA000, 0xCAA0CC, 0xCAA198, 0xC80280, 0xC8C280,
+                                            0xC98280, 0xC802F0, 0xC942F0, 0xCA82F0, 0xCBC2F0};
+    static const uint32_t k_frames_3[3] = {0xC6A800, 0xC6A950, 0xC6AAA0};
+    static const uint32_t k_frames_4[5] = {0xCE8000, 0xCE8140, 0xCE8280, 0xCCF280, 0xCDBA80};
+    uint32_t next;
+
+    v2r_wr32(r, V_PACKED, v2r_a(r, 0));
+    v2r_wr16(r, READER_DRIVE, 0);
+    v2r_call(r, OPEN);
+    v2r_call(r, LZSS_FILL);
+    v2r_call(r, BEGINS);
+    visual_text_reset(r, P);
+    v2r_set_a(r, 0, F_ACT4_PAL);
+    v2r_set_a(r, 1, VISUAL_TEXT_VRAM);
+    v2r_call(r, LOAD_FILE);
+    v2r_set_a(r, 2, P->palettes);
+    visual_unpack(r, &k_scene);
+    unpack_file(r, F_ACT4_1, V_IMAGES_1, VISUAL_TEXT_VRAM);
+    visual_frame(r);
+    visual_layers_off(r, 0xFFF0);
+    visual_bg_off(r);
+    visual_clear_graphics(r);
+    visual_decode(r, V_IMAGES_1, 0, 0xC00000);
+    visual_frames_table(r, &k_scene);
+    frames_of(r, V_IMAGES_1, 1, k_frames_1, 2);
+    unpack_file(r, F_ACT1_2, V_IMAGES_1, VISUAL_TEXT_VRAM);
+    visual_decode(r, V_IMAGES_1, 0, 0xC80000);
+    frames_of(r, V_IMAGES_1, 1, k_frames_2, 10);
+    unpack_file(r, F_ACT1_3, V_IMAGES_1, VISUAL_TEXT_VRAM);
+    visual_decode(r, V_IMAGES_1, 0, 0xC40000);
+    frames_of(r, V_IMAGES_1, 1, k_frames_3, 3);
+    next = unpack_file_before(r, F_ACT2_2, V_IMAGES_1, VISUAL_TEXT_VRAM);
+    visual_decode(r, V_IMAGES_1, 0, 0xCC0000);
+    frames_of(r, V_IMAGES_1, 1, k_frames_4, 5);
+    next = unpack_file_before(r, F_ACT4_2, V_IMAGES_2, next);
+    next = unpack_file_before(r, F_ACT4_3, V_IMAGES_3, next);
+    next = unpack_file_before(r, F_ACT4_4, V_IMAGES_4, next);
+    next = unpack_file_before(r, F_ACT4_5, V_IMAGES_5, next);
+    unpack_file(r, F_ACT4_6, V_IMAGES_6, next);
+    v2r_set_a(r, 0, F_ACT4_7);
+    v2r_set_a(r, 1, v2r_rd32(r, V_PACKED));
+    v2r_call(r, LOAD_FILE);
+    visual_play(r, &k_program);
+}
+
+/* ---------------------------------------------------------------------------------------------
  * The routines
  */
 
@@ -960,9 +1070,11 @@ enum { STEP_BUDGET = 100000000 }; /* a step may draw many pictures */
  * The set pieces that start with a wait for the frame branch back to their
  * first instruction: they cannot be attached, and are compared within the
  * steps that run them. Set piece 9 sets a screen mode (CRTC R20): it is never
- * compared, nor the step that runs it.
+ * compared, nor the step that runs it. Neither is the main program (attached
+ * with the usual budget, counted as skipped).
  */
 const v2r_routine v2_visual_act4_table[] = {
+    ROUTINE(0x008000, program),
     BIG(0x008A4C, step),     BIG(0x0092AE, piece_4),          BIG(0x0098C4, piece_8),
     BIG(0x009A5A, piece_9),  BIG(0x00A09E, piece_10),         ROUTINE(0x00A438, piece_11),
     BIG(0x00A652, piece_13), BIG(0x00AC6A, piece_18),         BIG(0x00AEA8, piece_19),
