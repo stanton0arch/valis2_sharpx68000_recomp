@@ -425,7 +425,7 @@ static void death(v2r_ctx *r)
     v2r_call(r, SUPER_LEAVE);
 }
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 /* Not attached, compared in their callers: go_to_point and go_to_points (they loop on their entry).
  */

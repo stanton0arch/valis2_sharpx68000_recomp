@@ -1162,12 +1162,12 @@ static void act_loop(v2r_ctx *r)
     v2r_call(r, SUPER_LEAVE);
 }
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
-#define H(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, true}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
+#define H(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, true, false}
 /* Long busy loops, large pictures unpacked: a larger budget. */
-#define LONG(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 300000000u, false}
+#define LONG(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 300000000u, false, false}
 /* The objects of a frame may draw an enemy gauge of no segment (65536 of them). */
-#define HUGE(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 1500000000u, false}
+#define HUGE(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 1500000000u, false, false}
 
 /*
  * Not rewritten: the DOS calls of C:\KYSMP.DAT ($082AC6, $082AD8, $082AEE,

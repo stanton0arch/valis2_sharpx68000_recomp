@@ -185,13 +185,13 @@ static void pcg_save(v2r_ctx *r)
 #define CODE(field) offsetof(display_code, field)
 
 const display_routine v2_display_pcg[] = {
-    {CODE(pcg_from_text), pcg_from_text, "display_pcg_from_text", 0},
-    {CODE(pcg_clear_pattern), pcg_clear_pattern, "display_pcg_clear_pattern", 0},
-    {CODE(pcg_block), pcg_block, "display_pcg_block", 0},
-    {CODE(pcg_block_quarter), pcg_block_quarter, "display_pcg_block_quarter", 0},
-    {CODE(pcg_copy), pcg_copy, "display_pcg_copy", 0},
-    {CODE(pcg_clear), pcg_clear, "display_pcg_clear", 0},
-    {CODE(pcg_save), pcg_save, "display_pcg_save", 0},
+    {CODE(pcg_from_text), pcg_from_text, "display_pcg_from_text", 0, false},
+    {CODE(pcg_clear_pattern), pcg_clear_pattern, "display_pcg_clear_pattern", 0, false},
+    {CODE(pcg_block), pcg_block, "display_pcg_block", 0, false},
+    {CODE(pcg_block_quarter), pcg_block_quarter, "display_pcg_block_quarter", 0, false},
+    {CODE(pcg_copy), pcg_copy, "display_pcg_copy", 0, false},
+    {CODE(pcg_clear), pcg_clear, "display_pcg_clear", 0, false},
+    {CODE(pcg_save), pcg_save, "display_pcg_save", 0, false},
 };
 
 const size_t v2_display_pcg_count = sizeof v2_display_pcg / sizeof v2_display_pcg[0];

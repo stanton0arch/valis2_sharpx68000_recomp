@@ -958,7 +958,7 @@ static bool same_machine(const outcome *a, const outcome *b)
 }
 
 #define ROUTINE(entry, run, scratch, flags)                                                        \
-    {"TOY", entry, run, #run, NULL, scratch, flags, 0, false}
+    {"TOY", entry, run, #run, NULL, scratch, flags, 0, false, false}
 
 static void expect(v2_native_fn f, uint32_t entry, const v2r_routine *routine, unsigned identical,
                    unsigned differed, unsigned skipped)
@@ -1157,7 +1157,7 @@ static void test_frame_wait(void)
     expect(toy_frame, 0x2D00, &right, 0, 0, 1);
 }
 
-#define HANDLER(entry, run) {"TOY", entry, run, #run, NULL, 0, false, 0, true}
+#define HANDLER(entry, run) {"TOY", entry, run, #run, NULL, 0, false, 0, true, false}
 
 /*
  * Exception handlers, left by RTE; the status register a routine leaves; a
@@ -1269,7 +1269,7 @@ static void test_attachment(void)
     const v2r_routine routines[3] = {ROUTINE(0x2000, rw_store, 0, false),
                                      ROUTINE(0x2002, rw_store, 0, false),
                                      ROUTINE(0x2000, rw_store, 0, false)};
-    const v2r_routine other = {"OTHER", 0x2000, rw_store, "other", NULL, 0, false, 0, false};
+    const v2r_routine other = {"OTHER", 0x2000, rw_store, "other", NULL, 0, false, 0, false, false};
     v2_m68k_cpu cpu;
     v2_native *n;
 
@@ -1291,7 +1291,8 @@ static void test_attachment(void)
 
 static void test_relocation(void)
 {
-    const v2r_routine routine = {"RELOC", 0x800000, rw_reloc, "reloc", NULL, 0, false, 0, false};
+    const v2r_routine routine = {"RELOC", 0x800000, rw_reloc, "reloc", NULL, 0, false, 0, false,
+                                 false};
     outcome compared;
 
     g_reloc_base = 0x5000;
@@ -1457,7 +1458,8 @@ static void test_running(void)
     const v2r_routine store = ROUTINE(0x2000, rw_store, 0, true);
     const v2r_routine caller = ROUTINE(0x2A00, rw_caller, 0, false);
     const v2r_routine iocs = ROUTINE(0x2B00, rw_iocs, 0, false);
-    const v2r_routine handler = {"TOY", 0x2900, rw_handler, "handler", NULL, 0, false, 0, true};
+    const v2r_routine handler = {"TOY", 0x2900, rw_handler, "handler", NULL, 0, false, 0, true,
+                                 false};
     const v2r_routine wrong = ROUTINE(0x2000, rw_store_wrong_register, 0, false);
     run_outcome out;
 
@@ -1533,11 +1535,35 @@ static void test_running_time(void)
     CHECK(out.done && g_watched == 1);
 }
 
+/* A rewrite attached only while the rewrites run: left out of the comparisons of check. */
+static void test_run_only(void)
+{
+    const v2r_routine store = {"TOY", 0x2000, rw_store, "rw_store", NULL, 0, true, 0, false, true};
+    const v2r_routine wrong = {"TOY", 0x2000, rw_store_wrong_register, "wrong", NULL, 0, false, 0,
+                               false, true};
+    run_outcome out;
+
+    /* Check: the translated routine runs, nothing compared (the game as without the rewrite). */
+    expect(toy_store, 0x2000, &store, 0, 0, 0);
+    expect(toy_store, 0x2000, &wrong, 0, 0, 0);
+    /* Running: in place of the translated routine, as any rewrite. */
+    run_call(0x2000, &store, 1, false, V2_SR_S | 0x0700, 100000, false, &out);
+    CHECK(out.done && v2_read_be32(out.o.memory.ram + 0x4000) == 0x11223344u);
+    CHECK(out.o.cpu.cycles == 1000u + 31u + 12u + 16u);
+    CHECK(out.o.memory.ram[STACK - 8] == pattern(STACK - 8));
+    /* Running compared: compared first, like the others. */
+    run_call(0x2000, &store, 1, true, V2_SR_S | 0x0700, 100000, false, &out);
+    CHECK(out.done && out.compared == 1 && out.o.differed == 0);
+    run_call(0x2000, &wrong, 1, true, V2_SR_S | 0x0700, 100000, false, &out);
+    CHECK(out.done && out.o.differed == 1);
+}
+
 void test_rewrite(void)
 {
     make_toy_entries();
     test_running();
     test_running_time();
+    test_run_only();
     test_store();
     test_video_memory();
     test_skipped();

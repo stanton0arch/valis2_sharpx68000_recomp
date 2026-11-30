@@ -165,7 +165,7 @@ void yuko_magic(v2r_ctx *r)
     magic_cast(r);
 }
 
-#define M(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define M(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_yuko_magic_table[] = {
     M(0x0822B2, yuko_magic),     M(0x0822E8, magic_forbidden), M(0x082310, magic_pay),

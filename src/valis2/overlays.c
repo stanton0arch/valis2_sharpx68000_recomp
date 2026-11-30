@@ -340,6 +340,43 @@ static void eject_wait_routine(v2r_ctx *r)
     eject_wait(r, reader(r));
 }
 
+/* A routine of a reader tried until it works, and the routine that asks for the disk again. */
+typedef struct reader_tries {
+    uint32_t routine;
+    uint32_t eject_wait;
+} reader_tries;
+
+/*
+ * The reader's routine called until D0 says it worked (>= 0), the disk asked
+ * for again between two tries; both called as the loop calls them.
+ */
+static void tries(v2r_ctx *r)
+{
+    const reader_tries *t = v2r_data(r);
+
+    for (;;) {
+        v2r_call(r, t->routine);
+        if ((int32_t)v2r_d(r, 0) >= 0) {
+            return;
+        }
+        v2r_call(r, t->eject_wait);
+    }
+}
+
+static const reader_tries k_tries_val1_tables = {0x08F372, 0x08F32C};
+static const reader_tries k_tries_val1_file = {0x08F4A8, 0x08F32C};
+static const reader_tries k_tries_mmode_tables = {0x008610, 0x0085CA};
+static const reader_tries k_tries_mmode_entry = {0x0086E8, 0x0085CA};
+static const reader_tries k_tries_mmode_file = {0x008746, 0x0085CA};
+static const reader_tries k_tries_act3_tables = {0x00AF4A, 0x00AF04};
+static const reader_tries k_tries_act3_entry = {0x00B022, 0x00AF04};
+static const reader_tries k_tries_act3_file = {0x00B080, 0x00AF04};
+static const reader_tries k_tries_act4_tables = {0x00B792, 0x00B74C};
+static const reader_tries k_tries_act4_file = {0x00B8C8, 0x00B74C};
+static const reader_tries k_tries_act5_tables = {0x01089C, 0x010856};
+static const reader_tries k_tries_act5_entry = {0x010974, 0x010856};
+static const reader_tries k_tries_act5_file = {0x0109D2, 0x010856};
+
 /* ---------------------------------------------------------------------------------------------
  * VAL1: an overlay loaded and run
  */
@@ -532,13 +569,14 @@ void overlay_error(v2r_ctx *r)
     v2r_set_d(r, 7, 1);
 }
 
-#define R(module, entry, run, copy) {module, entry, run, "overlay_" #run, &copy, 0, false, 0, false}
+#define R(module, entry, run, copy)                                                                \
+    {module, entry, run, "overlay_" #run, &copy, 0, false, 0, false, false}
 #define READER(module, copy, wait, tables, check, ej, file, adv, sector)                           \
     R(module, wait, eject_wait_routine, copy), R(module, tables, read_tables_routine, copy),       \
         R(module, check, drive_check_routine, copy), R(module, ej, eject_routine, copy),           \
         R(module, file, read_file_routine, copy), R(module, adv, advance_routine, copy),           \
         R(module, sector, read_sector_routine, copy)
-#define H(module, entry, run) {module, entry, run, "overlay_" #run, NULL, 0, false, 0, true}
+#define H(module, entry, run) {module, entry, run, "overlay_" #run, NULL, 0, false, 0, true, false}
 #define HANDLERS(module, nmi, t8, t9, t10, t11, t12, t13, t14)                                     \
     H(module, nmi, overlay_nmi), H(module, t8, overlay_return), H(module, t9, overlay_return),     \
         H(module, t10, overlay_layers_off), H(module, t11, overlay_return),                        \
@@ -547,17 +585,32 @@ void overlay_error(v2r_ctx *r)
 #define ACT_HANDLERS(module)                                                                       \
     HANDLERS(module, 0x008300, 0x00830A, 0x00830C, 0x00830E, 0x008318, 0x00831A, 0x00831C, 0x00831E)
 #define START(module, copy)                                                                        \
-    {module, 0x00801E, overlay_begins, "overlay_begins", &copy, 0, false, 0, false}
+    {module, 0x00801E, overlay_begins, "overlay_begins", &copy, 0, false, 0, false, false}
 
 /*
- * Not attached (their loop goes back to their first instruction; compared in
- * their callers): the reads tried again until they succeed (VAL1 $08F2D8,
- * $08F31C; MMODE $008576, $008586, $0085BA; ACT3 $00AEB0, $00AEC0, $00AEF4;
- * ACT4 $00B6F8, $00B73C; ACT5 $010802, $010812, $010846; ENDING $009BAC,
- * $009BBC, $009BF0).
+ * The reads tried again until they succeed loop back to their first
+ * instruction: attached only while the rewrites run, compared in their
+ * callers otherwise (ENDING's, $009BAC, $009BBC, $009BF0, are in ending.c;
+ * ACT4's entry loop, $00B708, is never reached).
  */
+#define TRIES(module, entry, copy)                                                                 \
+    {module, entry, tries, "overlay_tries", &copy, 0, false, 0, false, true}
+
 const v2r_routine v2_overlays_table[] = {
-    {"VAL1", 0x08F02A, overlay_load, "overlay_load", NULL, 0, false, 300000000u, false},
+    TRIES("VAL1", 0x08F2D8, k_tries_val1_tables),
+    TRIES("VAL1", 0x08F31C, k_tries_val1_file),
+    TRIES("MMODE", 0x008576, k_tries_mmode_tables),
+    TRIES("MMODE", 0x008586, k_tries_mmode_entry),
+    TRIES("MMODE", 0x0085BA, k_tries_mmode_file),
+    TRIES("ACT3", 0x00AEB0, k_tries_act3_tables),
+    TRIES("ACT3", 0x00AEC0, k_tries_act3_entry),
+    TRIES("ACT3", 0x00AEF4, k_tries_act3_file),
+    TRIES("ACT4", 0x00B6F8, k_tries_act4_tables),
+    TRIES("ACT4", 0x00B73C, k_tries_act4_file),
+    TRIES("ACT5", 0x010802, k_tries_act5_tables),
+    TRIES("ACT5", 0x010812, k_tries_act5_entry),
+    TRIES("ACT5", 0x010846, k_tries_act5_file),
+    {"VAL1", 0x08F02A, overlay_load, "overlay_load", NULL, 0, false, 300000000u, false, false},
     READER("VAL1", k_val1, 0x08F32C, 0x08F372, 0x08F45E, 0x08F47A, 0x08F4A8, 0x08F590, 0x08F5F0),
     READER("MMODE", k_mmode, 0x0085CA, 0x008610, 0x0086FC, 0x008718, 0x008746, 0x008826, 0x008886),
     READER("ACT3", k_act3, 0x00AF04, 0x00AF4A, 0x00B036, 0x00B052, 0x00B080, 0x00B160, 0x00B1C0),
@@ -568,7 +621,8 @@ const v2r_routine v2_overlays_table[] = {
     START("ACT3", k_start_act3),
     START("ACT4", k_start_act4),
     START("ACT5", k_start_act5),
-    {"MMODE", 0x008256, overlay_begins, "overlay_begins", &k_start_mmode, 0, false, 0, false},
+    {"MMODE", 0x008256, overlay_begins, "overlay_begins", &k_start_mmode, 0, false, 0, false,
+     false},
     ACT_HANDLERS("ACT3"),
     ACT_HANDLERS("ACT4"),
     ACT_HANDLERS("ACT5"),

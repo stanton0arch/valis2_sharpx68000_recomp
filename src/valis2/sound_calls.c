@@ -165,7 +165,7 @@ static void call_nothing(v2r_ctx *r)
     v2r_set_a(r, 0, V_NOTHING_C);
 }
 
-#define V(entry, run) {"VAL1", entry, run, "sound_val1_" #run, NULL, 0, false, 0, false}
+#define V(entry, run) {"VAL1", entry, run, "sound_val1_" #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_sound_val1[] = {
     V(0x08C0A2, music_start),  V(0x08C0CA, fade_out),      V(0x08C0E2, fm_effect),

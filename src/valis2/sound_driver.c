@@ -1670,6 +1670,7 @@ size_t v2_sound_driver_routines(v2r_routine *out, const char *module, const soun
             out[n].flags = false;
             out[n].budget = 0;
             out[n].handler = routine->handler;
+            out[n].run_only = false;
         }
         ++n;
     }

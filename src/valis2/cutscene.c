@@ -2140,6 +2140,7 @@ size_t v2_valis2_cutscene_routines(v2r_routine *out)
                 out[n].flags = false;
                 out[n].budget = routine->budget;
                 out[n].handler = false;
+                out[n].run_only = false;
             }
             ++n;
         }

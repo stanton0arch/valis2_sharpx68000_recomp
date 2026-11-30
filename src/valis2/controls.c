@@ -153,7 +153,7 @@ static void act_controls(v2r_ctx *r)
     }
 }
 
-#define C(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define C(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_controls_table[] = {
     C(0x0811EC, act_controls),           C(0x091C22, controls_read),

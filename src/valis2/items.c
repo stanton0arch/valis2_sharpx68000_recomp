@@ -364,7 +364,7 @@ void item_picked_up(v2r_ctx *r)
     }
 }
 
-#define I(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define I(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_items_table[] = {
     I(0x082B8E, screen_flash),  I(0x08470A, item_picked_up),     I(0x084732, item_take),

@@ -523,7 +523,7 @@ static void map_objects(v2r_ctx *r)
     }
 }
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_map_objects_table[] = {
     S(0x081B56, map_objects),       S(0x081BA4, look_at_edges),    S(0x081BC4, run_scanners),

@@ -81,7 +81,7 @@ const v2r_routine *v2_valis2_routines(size_t *count)
         for (size_t t = 0; t < sizeof k_tables / sizeof k_tables[0]; ++t) {
             n += *k_tables[t].count;
         }
-        all = malloc(n * sizeof *all);
+        all = calloc(n, sizeof *all); /* fields a table leaves out are 0 */
         if (all == NULL) {
             *count = 0;
             return NULL;
@@ -122,7 +122,7 @@ const v2r_routine *v2_valis2_probe_routines(size_t *count)
         for (size_t t = 0; t < sizeof k_probe_tables / sizeof k_probe_tables[0]; ++t) {
             n += *k_probe_tables[t].count;
         }
-        all = malloc(n * sizeof *all);
+        all = calloc(n, sizeof *all); /* fields a table leaves out are 0 */
         if (all == NULL) {
             *count = 0;
             return NULL;

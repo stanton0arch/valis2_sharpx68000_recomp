@@ -354,7 +354,7 @@ static void scenery_palette(v2r_ctx *r)
     v2r_call(r, SUPER_LEAVE);
 }
 
-#define D(entry, run, budget) {"VAL1", entry, run, #run, NULL, 0, false, budget, false}
+#define D(entry, run, budget) {"VAL1", entry, run, #run, NULL, 0, false, budget, false, false}
 
 const v2r_routine v2_scenery_table[] = {
     D(0x087158, scenery_stage_start, BIG_BUDGET),    D(0x08716E, scenery_next_stage, BIG_BUDGET),

@@ -148,7 +148,7 @@ void test_valis2(void)
         } flow[] = {
             {v2_game_flow_table, &v2_game_flow_table_count, 50}, /* the main loop included */
             {v2_developer_menu_table, &v2_developer_menu_table_count, 20},
-            {v2_overlays_table, &v2_overlays_table_count, 87},
+            {v2_overlays_table, &v2_overlays_table_count, 87 + 13}, /* + the reads tried again */
             {v2_boot_table, &v2_boot_table_count, 7},
         };
         unsigned handlers_flow = 0;
@@ -173,8 +173,18 @@ void test_valis2(void)
     CHECK(holds(all, count, v2_music_mode_table, v2_music_mode_table_count));
     /* 10.11, then the opening's copies of the readers (13 + 11), its decoder (2), its own (4),
      * its script runner and start (2), the sound driver's switches (2), the ending (26), the
-     * main loops (3), the main programs of the visual scenes' players (3). */
-    CHECK(count == 1416 + 13 + 11 + 2 + 4 + 2 + 2 + 26 + 3 + 3);
+     * main loops (3), the main programs of the visual scenes' players (3); attached only while
+     * the rewrites run: the readers' reads tried again (13), the waits for the frame (2 copies of
+     * 2). */
+    CHECK(count == 1416 + 13 + 11 + 2 + 4 + 2 + 2 + 26 + 3 + 3 + 13 + 4);
+    {
+        size_t run_only = 0;
+
+        for (size_t i = 0; i < count; ++i) {
+            run_only += all[i].run_only ? 1u : 0u;
+        }
+        CHECK(run_only == 13 + 4);
+    }
     /* The rewrites compared by probes only: named, with a function, never attached. */
     {
         size_t probes = 0;

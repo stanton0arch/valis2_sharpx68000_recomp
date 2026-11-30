@@ -199,14 +199,14 @@ static const lzss_copy k_mmode = {0x00E734, 0x00D734, 0, PLAIN_BODY};
 const lzss_copy v2_lzss_ending = {0x019B22, 0x018B22, 0, UNROLLED_BODY};
 
 #define FILL(module, entry, copy)                                                                  \
-    {module, entry, fill_window, "lzss_fill_window", &copy, 0, false, 0, false}
+    {module, entry, fill_window, "lzss_fill_window", &copy, 0, false, 0, false, false}
 #define COPY(module, entry, copy)                                                                  \
-    {module, entry, copy_template, "lzss_copy_template", &copy, 0, false, 0, false}
+    {module, entry, copy_template, "lzss_copy_template", &copy, 0, false, 0, false, false}
 /* The biggest files (pictures of the ending) take more than 2 s of emulated time to unpack. */
 enum { UNPACK_BUDGET = 100000000 };
 
 #define UNPACK(module, entry, copy)                                                                \
-    {module, entry, unpack, "lzss_unpack", &copy, 0, false, UNPACK_BUDGET, false}
+    {module, entry, unpack, "lzss_unpack", &copy, 0, false, UNPACK_BUDGET, false, false}
 
 const v2r_routine v2_valis2_lzss[] = {
     FILL("VBOOT", 0x800112, k_vboot),

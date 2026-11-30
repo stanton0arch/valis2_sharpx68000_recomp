@@ -278,11 +278,11 @@ static void page_address_routine(v2r_ctx *r)
 #define CODE(field) offsetof(display_code, field)
 
 const display_routine v2_display_rectangles[] = {
-    {CODE(rectangle_slot), rectangle_slot_routine, "display_rectangle_slot", 0},
-    {CODE(command_get), command_get, "display_GET", 0},
-    {CODE(command_put), command_put, "display_PUT", 0},
-    {CODE(put_rectangle), put_rectangle, "display_put_rectangle", 0},
-    {CODE(page_address), page_address_routine, "display_page_address", 0},
+    {CODE(rectangle_slot), rectangle_slot_routine, "display_rectangle_slot", 0, false},
+    {CODE(command_get), command_get, "display_GET", 0, false},
+    {CODE(command_put), command_put, "display_PUT", 0, false},
+    {CODE(put_rectangle), put_rectangle, "display_put_rectangle", 0, false},
+    {CODE(page_address), page_address_routine, "display_page_address", 0, false},
 };
 
 const size_t v2_display_rectangle_count =

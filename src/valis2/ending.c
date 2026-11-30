@@ -1759,12 +1759,12 @@ enum {
     FILES_BUDGET = 100000000  /* the sound driver's files read */
 };
 
-#define ROUTINE(entry, run) {"ENDING", entry, run, "ending_" #run, NULL, 0, false, 0, false}
+#define ROUTINE(entry, run) {"ENDING", entry, run, "ending_" #run, NULL, 0, false, 0, false, false}
 #define BIG(entry, run, budget)                                                                    \
-    {"ENDING", entry, run, "ending_" #run, NULL, 0, false, budget, false}
-#define HANDLER(entry, run) {"ENDING", entry, run, "ending_" #run, NULL, 0, false, 0, true}
-#define VISUAL(entry, run) {"ENDING", entry, run, "visual_" #run, NULL, 0, false, 0, false}
-#define PUBLIC(entry, run) {"ENDING", entry, run, #run, NULL, 0, false, 0, false}
+    {"ENDING", entry, run, "ending_" #run, NULL, 0, false, budget, false, false}
+#define HANDLER(entry, run) {"ENDING", entry, run, "ending_" #run, NULL, 0, false, 0, true, false}
+#define VISUAL(entry, run) {"ENDING", entry, run, "visual_" #run, NULL, 0, false, 0, false, false}
+#define PUBLIC(entry, run) {"ENDING", entry, run, #run, NULL, 0, false, 0, false, false}
 
 /*
  * The overlay's body (start) is attached with the usual budget: the

@@ -331,15 +331,15 @@ static void scroll_to_routine(v2r_ctx *r)
 #define CODE(field) offsetof(display_code, field)
 
 const display_routine v2_display_pages[] = {
-    {CODE(command_apage), command_apage, "display_APAGE", 0},
-    {CODE(text_off), text_off, "display_text_off", 0},
-    {CODE(text_on), text_on, "display_text_on", 0},
-    {CODE(home), home, "display_home", 0},
-    {CODE(scroll), scroll, "display_scroll", 0},
-    {CODE(scroll_to), scroll_to_routine, "display_scroll_to", 0},
-    {CODE(fill), fill, "display_fill", 0},
-    {CODE(fill_clear), fill_clear, "display_fill_clear", 0},
-    {CODE(fill_set), fill_set, "display_fill_set", 0},
+    {CODE(command_apage), command_apage, "display_APAGE", 0, false},
+    {CODE(text_off), text_off, "display_text_off", 0, false},
+    {CODE(text_on), text_on, "display_text_on", 0, false},
+    {CODE(home), home, "display_home", 0, false},
+    {CODE(scroll), scroll, "display_scroll", 0, false},
+    {CODE(scroll_to), scroll_to_routine, "display_scroll_to", 0, false},
+    {CODE(fill), fill, "display_fill", 0, false},
+    {CODE(fill_clear), fill_clear, "display_fill_clear", 0, false},
+    {CODE(fill_set), fill_set, "display_fill_set", 0, false},
 };
 
 const size_t v2_display_page_count = sizeof v2_display_pages / sizeof v2_display_pages[0];

@@ -247,8 +247,10 @@ each time; a rewrite that waits for it says so each time its condition is not
 met (`v2r_wait_for_frame_interrupt`) and gets it the same way, so that both
 wait for as many interrupts and the rest of the routine is compared. A
 routine whose loop goes back to its own first instruction (a two-instruction
-wait) is not attached: each turn would count as a call; it is compared as part
-of its callers.
+wait, a disk read tried again until it works) cannot be compared at each call
+while the translated code runs: each turn would count as a call. Its rewrite
+is attached only while the rewrites run (`run_only`); with `--rewrites check`
+it is compared as part of its callers.
 
 Some rewrites are never compared that way: a routine the sessions never call (a
 set piece no script chooses, an error path), or one that cannot be attached.
@@ -284,13 +286,13 @@ including those that go to the system's stack after a return to user mode.
 
 ### Running the rewrites
 
-With `--rewrites run` (and `run-check`, the default, which compares each
+With `--rewrites run` (the default, and `run-check`, which compares each
 routine first as above), the rewrites run in place of the translated code:
 each routine entered from the translated code runs its rewrite instead, and
-what it calls in C runs with it. The game then runs on the C: the translated
-code that remains is what has no rewrite (the DOS calls, the two-instruction
-waits for the frame, the loops that try a disk read again until it works, see
-the project's notes) and what the rewrites call explicitly.
+what it calls in C runs with it. The game then runs on the C. The translated
+code that remains is what reads files through the DOS (the starts of VBOOT and
+SND_XDRV, the files of the opening's sound driver) and the branch of GLANG's
+header: a whole walk through the game runs 183 translated instructions.
 
 A rewrite runs on a stack of its own (a fiber, `src/native/fiber.c`: the
 system's fibers on Windows, `ucontext` elsewhere). Its accesses go through the
@@ -350,7 +352,7 @@ Rewritten so far:
 | `text.c` | Text: glyphs from the font (`_FNTADR`) or from the program, in the planes of a colour; the writer (at a cursor or in a window, new lines, scrolling, comments); MOJI, WMOJI with its hooks (SEIGYO blocks, SEIMOJI, ENDSEI) |
 | `windows.c` | The 17 windows: their definition and their frames (corners, edges, background) |
 | `pcg.c` | VAL1's copies to and from the sprite patterns: Yuko's patterns from text VRAM, patterns made from blocks in text form, the pattern memory saved and refilled |
-| `display_libraries.c` | Where each copy of the display library keeps its things (60 routines in GLANG, 70 in VAL1) |
+| `display_libraries.c` | Where each copy of the display library keeps its things (62 routines in GLANG, 72 in VAL1, the two waits for the frame attached only while the rewrites run) |
 | `sound_driver.c` | The game's sound driver (SND_XDRV, and the copy of its core in ENDING): its commands (songs, ADPCM samples, FM effects, 32 functions), the music's tick (FM, rhythm and effect tracks: notes, voices, volumes, pan, detune, order lists), timer D (fades, FM effect steps, the OPM's timer watched), ADPCM through DMA channel 3, its installation and release; SND_XDRV's outer TRAP #0 handler (a music by number, unpacked from its archive) and ENDING's (35 routines in SND_XDRV, 36 in ENDING) |
 | `sound_drivers.c` | Where each copy of the game's driver keeps its things |
 | `sound_glang.c` | The opening's own driver (GLANG): 9 tracks (FM, ADPCM, FM percussion), voices with LFO, pitch in 32nds of a semitone, fade, ADPCM effects of two banks, supervisor mode around the chips; the routines its script engine calls (44 routines) |
@@ -384,7 +386,7 @@ Rewritten so far:
 | `act_frame.c` | The act around its frame loop: a scene prepared (music, scroll margins, maps, objects, the screen faded in), the end of a frame (the scene's end, the developer keys, the wait for the frame, the scroll registers, the points), the pause, the way to and from the equipment screen, the HELP key's two modes, the sequence when Yuko dies; the frame loop itself (three starting frames, then the controls, F1, ESC and HELP, Yuko, the scroll, the objects, until the scene ends: run only, never compared) (60 routines) |
 | `game_flow.c` | VAL1's main loop (the screen and drives made ready, the start, then the scenes one after the other: run only, never compared), its start (the command line, the developer menu asked for, the disks, the sound effects loaded, the music mode asked for by the opening), the sequence of the scenes (a scene replayed after a death, what follows an act: its disks, its cutscene or its overlay), the save (the boot sector of disk B) and its menus, a check of the program's own data (50 routines) |
 | `developer_menu.c` | The developer menu (the scene to start from with its equipment, GAME-SKIP, VISUAL-SKIP, MUTEKI, written with the console) and the developer equipment (20 routines) |
-| `overlays.c` | An overlay loaded and run by VAL1; the disk reader that VAL1 and each overlay carry (the FAT and directory of a drive, a file read cluster after cluster, the disk asked for again after a read error: 6 copies); the start shared by ACT3, ACT4, ACT5 and MMODE (vectors, video, palettes, the 31 kHz mode); the overlays' exception handlers (87 routines) |
+| `overlays.c` | An overlay loaded and run by VAL1; the disk reader that VAL1 and each overlay carry (the FAT and directory of a drive, a file read cluster after cluster, the disk asked for again after a read error: 6 copies; the reads tried again until they work, attached only while the rewrites run); the start shared by ACT3, ACT4, ACT5 and MMODE (vectors, video, palettes, the 31 kHz mode); the overlays' exception handlers (100 routines) |
 | `cutscene.c` | VAL1's script runner (the script read, compiled, run up to its end or a key), the picture commands, MODE, the special effects of TOKUSHU (a picture unrolled, a dissolve of filled rectangles, pages scrolled, a zoom whose column steps are written into its own code, a sample), BGMASK, the window scrolled up a line, the wait for RETURN when a window is full; the opening's start (69 routines in GLANG, 77 in VAL1) |
 | `boot.c` | VBOOT: its exception handlers and its switches to supervisor mode, and the same switches in SND_XDRV (7 routines; their starts, made of DOS calls, stay translated) |
 | `opening.c` | The opening's own routines (GLANG): its script (SAMPLE1.TXT) and its settings (CONFIG.TXT) read, its controls (4 routines; the files of its driver, read through the DOS, stay translated) |
@@ -398,7 +400,7 @@ Rewritten so far:
 valis2 [--rom DIR] [--patch FILE] [--fast-disk] [--no-sound] [--volume N]
        [--skip-opening] [--stage N] [--dev-menu] [--music-mode]
        [--interpreter] [--native-check]
-       [--rewrites run-check|run|check|probe|off]
+       [--rewrites run|run-check|check|probe|off]
        [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
        [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
        [--fullscreen] [--no-vsync] [--record FILE] [--replay FILE] [--frames N]
@@ -444,15 +446,15 @@ of native code, then the same instructions on the interpreter from the same
 state (the device accesses replayed, not repeated), compares registers, cycle
 count, memory writes and device accesses, keeps the interpreter's result and
 logs the first differences: a test of the translation, a few times slower.
-With native code the rewritten routines run in place of their translated code,
-each one compared with it first (`--rewrites run-check`, the default; see
-[Rewritten routines](#rewritten-routines)); `--rewrites run` runs them without
-the comparisons; `--rewrites check` keeps the translated code running and only
-compares them (the game then runs to the cycle as translated, which the older
-recordings need); `--rewrites probe` compares besides those not called yet,
-from states of the game (slower); `--rewrites off` neither runs nor compares
-them (nor does `--native-check`). Without native code (`--interpreter`, a build
-without the disk images, the patched game) the translated code runs.
+With native code the rewritten routines run in place of their translated code
+(`--rewrites run`, the default; see [Rewritten routines](#rewritten-routines));
+`--rewrites run-check` compares each one with it first; `--rewrites check`
+keeps the translated code running and only compares them (the game then runs
+to the cycle as translated, which the older recordings need); `--rewrites
+probe` compares besides those not called yet, from states of the game
+(slower); `--rewrites off` neither runs nor compares them (nor does
+`--native-check`). Without native code (`--interpreter`, a build without the
+disk images, the patched game) the translated code runs.
 
 `--record FILE` together with `--replay FILE` replays the inputs of a
 recording and records them again with the state hashes of this session: a

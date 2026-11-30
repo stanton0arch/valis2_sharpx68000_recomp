@@ -512,7 +512,7 @@ void object_hit_by_shots(v2r_ctx *r)
     v2r_set_d16(r, 0, 0xFFFF);
 }
 
-#define C(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define C(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_collisions_table[] = {
     C(0x0840F8, object_under_yuko),   C(0x0841C2, ground_side_clear),

@@ -393,7 +393,7 @@ static void yuko_pushed(v2r_ctx *r)
     yuko_test_stuck(r);
 }
 
-#define Y(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define Y(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_yuko_scenery_table[] = {
     Y(0x0813F8, yuko_pushed),          Y(0x081432, yuko_note_position),

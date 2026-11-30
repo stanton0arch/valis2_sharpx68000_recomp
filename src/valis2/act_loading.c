@@ -568,7 +568,7 @@ static void bg_blocks(v2r_ctx *r)
     v2r_call(r, SUPER_LEAVE);
 }
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_act_loading_table[] = {
     S(0x085B16, yuko_start_position),

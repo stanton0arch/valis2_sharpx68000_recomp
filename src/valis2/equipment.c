@@ -1513,10 +1513,10 @@ static void equipment_screen(v2r_ctx *r)
     screen_leave(r);
 }
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
-#define H(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, true}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
+#define H(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, true, false}
 /* Routines that unpack large pictures (LZSS): a larger budget. */
-#define LONG(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 300000000u, false}
+#define LONG(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 300000000u, false, false}
 
 /*
  * Not attached, compared in their callers (they go back to their first

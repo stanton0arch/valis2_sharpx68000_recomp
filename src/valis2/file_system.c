@@ -697,7 +697,7 @@ static const fs_routine k_routines[] = {
     R(0x08CC4A, 0x0437CA, fs_read_to_buffer, read_to_buffer),
 };
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 /* VAL1's own: the check of the disk. */
 static const v2r_routine k_val1_routines[] = {
@@ -725,7 +725,7 @@ size_t v2_file_system_routines(v2r_routine *out)
                                              0,
                                              false,
                                              0,
-                                             false};
+                                             false, false};
 
                 out[n] = routine;
             }
@@ -743,7 +743,7 @@ size_t v2_file_system_routines(v2r_routine *out)
 
 /* The wait for a disk loops on its first instruction: compared by probes only. */
 const v2r_routine v2_file_system_probes[] = {
-    {"VAL1", 0x091232, wait_for_disk, "fs_wait_for_disk", NULL, 0, false, 0, false},
+    {"VAL1", 0x091232, wait_for_disk, "fs_wait_for_disk", NULL, 0, false, 0, false, false},
 };
 const size_t v2_file_system_probes_count =
     sizeof v2_file_system_probes / sizeof v2_file_system_probes[0];

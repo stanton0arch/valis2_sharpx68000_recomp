@@ -705,18 +705,18 @@ static void command_seimoji(v2r_ctx *r)
 #define CODE(field) offsetof(display_code, field)
 
 const display_routine v2_display_texts[] = {
-    {CODE(text_glyph), text_glyph, "display_text_glyph", 0},
-    {CODE(text_glyph_plane), text_glyph_plane, "display_text_glyph_plane", 0},
-    {CODE(text_glyph_box), text_glyph_box, "display_text_glyph_box", 0},
-    {CODE(text_pause), text_pause_routine, "display_text_pause", 0},
-    {CODE(write_text), write_text_routine, "display_write_text", 0},
-    {CODE(moji_character), moji_character_routine, "display_moji_character", 0},
-    {CODE(command_moji), command_moji, "display_MOJI", 400000000},
-    {CODE(wmoji_find_text), wmoji_find_text_routine, "display_wmoji_find_text", 0},
-    {CODE(wmoji_character), wmoji_character_routine, "display_wmoji_character", 0},
-    {CODE(command_wmoji), command_wmoji, "display_WMOJI", 0},
-    {CODE(command_endsei), command_endsei, "display_ENDSEI", 0},
-    {CODE(command_seimoji), command_seimoji, "display_SEIMOJI", 0},
+    {CODE(text_glyph), text_glyph, "display_text_glyph", 0, false},
+    {CODE(text_glyph_plane), text_glyph_plane, "display_text_glyph_plane", 0, false},
+    {CODE(text_glyph_box), text_glyph_box, "display_text_glyph_box", 0, false},
+    {CODE(text_pause), text_pause_routine, "display_text_pause", 0, false},
+    {CODE(write_text), write_text_routine, "display_write_text", 0, false},
+    {CODE(moji_character), moji_character_routine, "display_moji_character", 0, false},
+    {CODE(command_moji), command_moji, "display_MOJI", 400000000, false},
+    {CODE(wmoji_find_text), wmoji_find_text_routine, "display_wmoji_find_text", 0, false},
+    {CODE(wmoji_character), wmoji_character_routine, "display_wmoji_character", 0, false},
+    {CODE(command_wmoji), command_wmoji, "display_WMOJI", 0, false},
+    {CODE(command_endsei), command_endsei, "display_ENDSEI", 0, false},
+    {CODE(command_seimoji), command_seimoji, "display_SEIMOJI", 0, false},
 };
 
 const size_t v2_display_text_count = sizeof v2_display_texts / sizeof v2_display_texts[0];

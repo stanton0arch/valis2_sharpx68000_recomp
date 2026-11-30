@@ -343,19 +343,22 @@ static void fade_step(v2r_ctx *r)
 
 #define CODE(field) offsetof(display_code, field)
 
+/* The two waits for the frame loop back to their first instruction: attached while running only. */
 const display_routine v2_display_palettes[] = {
-    {CODE(text_palette_init), text_palette_init, "display_text_palette_init", 0},
-    {CODE(clear_palette), clear_palette, "display_clear_palette", 0},
-    {CODE(clear_text_palette), clear_text_palette, "display_clear_text_palette", 0},
-    {CODE(palette_from_table), palette_from_table, "display_palette_from_table", 0},
-    {CODE(clear_graphic_palette), clear_graphic_palette, "display_GPACLS", 0},
-    {CODE(fade_step), fade_step, "display_GJIWA_step", 0},
-    {CODE(text_fade), text_fade, "display_text_fade", 0},
-    {CODE(text_palette_back), text_palette_back, "display_text_palette_back", 0},
-    {CODE(text_palette_keep), text_palette_keep, "display_text_palette_keep", 0},
-    {CODE(command_gjall), command_gjall, "display_GJALL", 0},
-    {CODE(text_palette_off), text_palette_off, "display_text_palette_off", 0},
-    {CODE(command_wait), command_wait, "display_WAIT", 0},
+    {CODE(wait_display), wait_display, "display_wait_display", 0, true},
+    {CODE(wait_blank), wait_blank, "display_wait_blank", 0, true},
+    {CODE(text_palette_init), text_palette_init, "display_text_palette_init", 0, false},
+    {CODE(clear_palette), clear_palette, "display_clear_palette", 0, false},
+    {CODE(clear_text_palette), clear_text_palette, "display_clear_text_palette", 0, false},
+    {CODE(palette_from_table), palette_from_table, "display_palette_from_table", 0, false},
+    {CODE(clear_graphic_palette), clear_graphic_palette, "display_GPACLS", 0, false},
+    {CODE(fade_step), fade_step, "display_GJIWA_step", 0, false},
+    {CODE(text_fade), text_fade, "display_text_fade", 0, false},
+    {CODE(text_palette_back), text_palette_back, "display_text_palette_back", 0, false},
+    {CODE(text_palette_keep), text_palette_keep, "display_text_palette_keep", 0, false},
+    {CODE(command_gjall), command_gjall, "display_GJALL", 0, false},
+    {CODE(text_palette_off), text_palette_off, "display_text_palette_off", 0, false},
+    {CODE(command_wait), command_wait, "display_WAIT", 0, false},
 };
 
 const size_t v2_display_palette_count = sizeof v2_display_palettes / sizeof v2_display_palettes[0];

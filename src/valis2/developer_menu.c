@@ -313,7 +313,7 @@ void developer_equipment_asked(v2r_ctx *r)
     developer_equipment(r);
 }
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_developer_menu_table[] = {
     S(0x0803A4, developer_equipment_asked),

@@ -419,9 +419,9 @@ void event_spawn(v2r_ctx *r)
     o_wr32(r, V_EVENT_SLOT, o_rd32(r, V_SPAWNED));
 }
 
-#define O(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define O(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 /* An enemy's status bar gauge of no segment draws 65536 of them: a larger budget. */
-#define HUGE(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 1500000000u, false}
+#define HUGE(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 1500000000u, false, false}
 
 const v2r_routine v2_objects_table[] = {
     O(0x082BCE, event_spawn),          O(0x082BF2, event_spawn_object),

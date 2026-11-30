@@ -1155,7 +1155,7 @@ static const picture_routine k_routines[] = {
     R(0x091B14, 0x047EF4, draw_step),
 };
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 /* VAL1's own (files by number), and the opening's decoder. */
 static const v2r_routine k_own[] = {
@@ -1163,8 +1163,9 @@ static const v2r_routine k_own[] = {
     S(0x091016, load_file),
     S(0x0910B8, find_name),
     S(0x091C0E, unpack_picture),
-    {"GLANG", 0x047FEE, unpack_glang_routine, "unpack_glang", &k_glang, 0, false, 0, false},
-    {"GLANG", 0x0480E8, unpack_glang_header, "unpack_glang_header", NULL, 0, false, 0, false},
+    {"GLANG", 0x047FEE, unpack_glang_routine, "unpack_glang", &k_glang, 0, false, 0, false, false},
+    {"GLANG", 0x0480E8, unpack_glang_header, "unpack_glang_header", NULL, 0, false, 0, false,
+     false},
 };
 
 size_t v2_file_loading_routines(v2r_routine *out)
@@ -1187,7 +1188,7 @@ size_t v2_file_loading_routines(v2r_routine *out)
                                              0,
                                              false,
                                              0,
-                                             false};
+                                             false, false};
 
                 out[n] = routine;
             }
@@ -1207,9 +1208,9 @@ size_t v2_file_loading_routines(v2r_routine *out)
 const v2r_routine v2_file_loading_probes[] = {
     S(0x091076, read_named),
     {"VAL1", 0x0913FC, load_picture_files_routine, "load_picture_files", &k_val1, 0, false, 0,
-     false},
+     false, false},
     {"GLANG", 0x0477DC, load_picture_files_routine, "load_picture_files", &k_glang, 0, false, 0,
-     false},
+     false, false},
 };
 
 const size_t v2_file_loading_probes_count =

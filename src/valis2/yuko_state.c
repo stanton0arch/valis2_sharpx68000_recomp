@@ -210,7 +210,7 @@ static void developer_keys(v2r_ctx *r)
     }
 }
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_yuko_state_table[] = {
     S(0x08125E, yuko_counter_spent), S(0x081298, yuko_timers),       S(0x0812C2, yuko_reset),

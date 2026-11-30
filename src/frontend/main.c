@@ -162,13 +162,13 @@ static void print_usage(void)
         "  --native-check     run the native code and the interpreter on every stretch\n"
         "                     of code and compare them (several times slower; the\n"
         "                     differences are logged)\n"
-        "  --rewrites MODE    run-check (default): the game's routines rewritten in C run\n"
-        "                     in place of their translated code, each one compared with\n"
-        "                     it first; run: they run, not compared; check: they are\n"
-        "                     compared at every call, the translated code keeps running\n"
-        "                     (the game as translated, to the cycle); probe: check, and\n"
-        "                     also those the game has not called yet, from states of the\n"
-        "                     game (a development tool, slower); off: neither\n"
+        "  --rewrites MODE    run (default): the game's routines rewritten in C run in\n"
+        "                     place of their translated code; run-check: they run, each\n"
+        "                     one compared with it first; check: they are compared at\n"
+        "                     every call, the translated code keeps running (the game as\n"
+        "                     translated, to the cycle); probe: check, and also those the\n"
+        "                     game has not called yet, from states of the game (a\n"
+        "                     development tool, slower); off: neither\n"
         "  --ram MB           main memory size, 1 to 12 MiB (default: 2)\n",
         V2_PROJECT_TITLE, V2_VERSION_STRING, CHECKPOINT_PERIOD, EXIT_REPLAY_DIVERGED);
     printf(
@@ -1699,8 +1699,8 @@ int main(int argc, char *argv[])
     opt.sound = true;
     opt.volume = 100;
     opt.rewrites = true;
-    opt.run_rewrites = true; /* --rewrites run-check */
-    opt.run_compared = true;
+    opt.run_rewrites = true; /* --rewrites run */
+    opt.run_compared = false;
     switch (parse_options(argc, argv, &opt)) {
     case PARSE_EXIT:
         return 0;

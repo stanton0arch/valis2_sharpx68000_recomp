@@ -1353,10 +1353,10 @@ static const uint16_t k_outside_101 = 0x101;
 static const uint16_t k_outside_104 = 0x104;
 
 #define ROUTINE(module, entry, run, copy)                                                          \
-    {module, entry, run, "visual_" #run, copy, 0, false, 0, false}
+    {module, entry, run, "visual_" #run, copy, 0, false, 0, false, false}
 #define ROUTINE_P(module, entry, name, copy)                                                       \
-    {module, entry, name##_routine, "visual_" #name, copy, 0, false, 0, false}
-#define PUBLIC(module, entry, run) {module, entry, run, #run, NULL, 0, false, 0, false}
+    {module, entry, name##_routine, "visual_" #name, copy, 0, false, 0, false, false}
+#define PUBLIC(module, entry, run) {module, entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_visual_player_table[] = {
     ROUTINE("ACT3", 0x008298, text_box, &k_outside_101),

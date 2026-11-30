@@ -180,6 +180,7 @@ typedef struct display_routine {
     void (*run)(v2r_ctx *r);
     const char *name;
     uint32_t budget;
+    bool run_only; /* v2r_routine.run_only */
 } display_routine;
 
 /* palettes.c, pages.c, rectangles.c, text.c, windows.c, pcg.c: the routines rewritten. */

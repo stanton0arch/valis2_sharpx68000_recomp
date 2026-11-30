@@ -334,7 +334,7 @@ static void yuko_command(v2r_ctx *r)
     } while (o_rd16(r, V_EVENT_RUNS) == 0);
 }
 
-#define K(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define K(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_yuko_command_table[] = {
     K(0x0805AE, yuko_air_direction), K(0x08158A, yuko_command),   K(0x082276, yuko_stroke),

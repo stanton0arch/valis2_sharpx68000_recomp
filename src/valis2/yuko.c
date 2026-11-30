@@ -273,7 +273,7 @@ void yuko_act(v2r_ctx *r)
     yuko_move(r, fields);
 }
 
-#define Y(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define Y(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 /* The action itself is a branch of the object's action (objects.h), compared with it. */
 const v2r_routine v2_yuko_table[] = {

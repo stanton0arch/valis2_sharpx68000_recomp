@@ -994,10 +994,10 @@ static void val1_main(v2r_ctx *r)
     }
 }
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
-#define F(entry, run) {"VAL1", entry, run, #run, NULL, 0, true, 0, false}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
+#define F(entry, run) {"VAL1", entry, run, #run, NULL, 0, true, 0, false, false}
 /* Long busy loops, files read, a whole cutscene or overlay: a larger budget. */
-#define LONG(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 300000000u, false}
+#define LONG(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 300000000u, false, false}
 
 /* Not rewritten: $082ABE, which calls code kept in the data (a DOS call of KYSMP.DAT). */
 const v2r_routine v2_game_flow_table[] = {

@@ -1371,11 +1371,11 @@ enum {
 };
 
 #define GR(entry, fn, scratch, handler)                                                            \
-    {"GLANG", entry, fn##_routine, "glang_" #fn, NULL, scratch, false, 0, handler}
+    {"GLANG", entry, fn##_routine, "glang_" #fn, NULL, scratch, false, 0, handler, false}
 #define GN(entry, fn, name, scratch, handler)                                                      \
-    {"GLANG", entry, fn##_routine, "glang_" #name, NULL, scratch, false, 0, handler}
+    {"GLANG", entry, fn##_routine, "glang_" #name, NULL, scratch, false, 0, handler, false}
 #define G(entry, run, scratch, handler)                                                            \
-    {"GLANG", entry, run, "glang_" #run, NULL, scratch, false, 0, handler}
+    {"GLANG", entry, run, "glang_" #run, NULL, scratch, false, 0, handler, false}
 
 const v2r_routine v2_sound_glang[] = {
     GN(0x0493D6, sound_glang_nothing, nothing, 0, false), /* FMKOUKA's */
@@ -1407,7 +1407,7 @@ const v2r_routine v2_sound_glang[] = {
     G(0x049F2E, next_pattern, 0, false),
     G(0x049FB0, tie, 0, false),
     G(0x049FB8, fade_step, FADE_SCRATCH, false),
-    {"GLANG", 0x04A05E, nothing, "glang_lfo_delay_end", NULL, 0, false, 0, false},
+    {"GLANG", 0x04A05E, nothing, "glang_lfo_delay_end", NULL, 0, false, 0, false, false},
     G(0x04A060, gate_end, KEY_SCRATCH, false),
     GR(0x04A0EE, enter_supervisor, 0, false),
     GR(0x04A12A, leave_supervisor, 0, false),

@@ -597,7 +597,7 @@ void object_act(v2r_ctx *r)
     }
 }
 
-#define A(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define A(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_object_actions[] = {
     A(0x083A30, object_act),  A(0x083A82, object_note_other_kind), A(0x083BCA, shot_update),

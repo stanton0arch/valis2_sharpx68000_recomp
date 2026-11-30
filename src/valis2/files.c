@@ -144,7 +144,8 @@ static const file_reader k_act5 = {0x01BE14, 0x017E14, 0x018E14};
 static const file_reader k_mmode = {0x00D322, 0x009322, 0x00A322};
 static const file_reader k_ending = {0x018718, 0x014718, 0x015718};
 
-#define ROUTINE(module, entry, run, copy) {module, entry, run, #run, &copy, 0, false, 0, false}
+#define ROUTINE(module, entry, run, copy)                                                          \
+    {module, entry, run, #run, &copy, 0, false, 0, false, false}
 #define READER(module, find, next, params, copy)                                                   \
     ROUTINE(module, find, find_file, copy), ROUTINE(module, next, next_cluster, copy),             \
         ROUTINE(module, params, sector_parameters, copy)

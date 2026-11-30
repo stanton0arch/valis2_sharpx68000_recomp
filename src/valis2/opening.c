@@ -209,7 +209,7 @@ static void read_input(v2r_ctx *r)
     v2r_wr16(r, V_DIRECTION, digit);
 }
 
-#define O(entry, run) {"GLANG", entry, run, "opening_" #run, NULL, 0, false, 0, false}
+#define O(entry, run) {"GLANG", entry, run, "opening_" #run, NULL, 0, false, 0, false, false}
 
 /*
  * Not rewritten: the driver's files and the development decoder's (DOS

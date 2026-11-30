@@ -521,9 +521,9 @@ static void status_load(v2r_ctx *r)
     status_load_part6(r);
 }
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 /* An enemy gauge of no segment draws 65536 of them: a minute of the game's time. */
-#define LONG(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 1500000000u, false}
+#define LONG(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 1500000000u, false, false}
 
 const v2r_routine v2_status_bar_table[] = {
     S(0x088D66, status_load),          S(0x088D7C, status_setup),

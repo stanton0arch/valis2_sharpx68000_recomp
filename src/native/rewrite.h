@@ -151,7 +151,18 @@ typedef struct v2r_routine {
     bool flags;       /* the condition codes are a result */
     uint32_t budget;  /* cycles allowed to the translated routine, 0 for V2R_BUDGET */
     bool handler;     /* an exception handler (interrupt, TRAP), left by RTE */
+    bool run_only;    /* attached only while the rewrites run (see below) */
 } v2r_routine;
+
+/*
+ * A routine that loops back to its first instruction (a wait, a read tried
+ * again until it works) cannot be compared at each call while the translated
+ * code runs: each turn would enter it again, as a call of its own. Such a
+ * rewrite is marked run_only: with --rewrites check (and probe) it is left
+ * out, the routine compared as part of its callers; while the rewrites run,
+ * it runs in place of the translated routine like any other (compared first
+ * with run-check, its translated turns then made within the comparison).
+ */
 
 /* The data of the routine's entry in its table. */
 const void *v2r_data(const v2r_ctx *r);

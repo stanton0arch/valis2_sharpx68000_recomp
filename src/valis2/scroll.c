@@ -625,7 +625,7 @@ void yuko_clamp(v2r_ctx *r)
     v2r_set_d16(r, 0, most_y);
 }
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_scroll_table[] = {
     S(0x0819E8, scroll_frame),

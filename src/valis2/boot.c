@@ -56,8 +56,8 @@ static void boot_super_leave(v2r_ctx *r)
     super_call(r, k, v2r_rd32(r, v2r_address(r, k->ssp)), false);
 }
 
-#define S(module, entry, run, keep) {module, entry, run, #run, keep, 0, false, 0, false}
-#define H(entry, run) {"VBOOT", entry, run, #run, NULL, 0, false, 0, true}
+#define S(module, entry, run, keep) {module, entry, run, #run, keep, 0, false, 0, false, false}
+#define H(entry, run) {"VBOOT", entry, run, #run, NULL, 0, false, 0, true, false}
 
 /* Not rewritten: the starts (VBOOT $800000, SND_XDRV $900000 and $9000EA), made of DOS calls. */
 const v2r_routine v2_boot_table[] = {

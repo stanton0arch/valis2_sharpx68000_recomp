@@ -326,7 +326,7 @@ void object_scrolled_position(v2r_ctx *r)
     object_store_position(r, fields);
 }
 
-#define M(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define M(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_object_motion[] = {
     M(0x08391A, object_aim),

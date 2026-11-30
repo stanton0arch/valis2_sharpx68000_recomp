@@ -896,9 +896,10 @@ static void program(v2r_ctx *r)
 
 enum { STEP_BUDGET = 100000000 }; /* a step may draw many pictures */
 
-#define ROUTINE(entry, run) {"ACT3", entry, run, "act3_" #run, NULL, 0, false, 0, false}
-#define BIG(entry, run) {"ACT3", entry, run, "act3_" #run, NULL, 0, false, STEP_BUDGET, false}
-#define HANDLER(entry, run) {"ACT3", entry, run, "act3_" #run, NULL, 0, false, 0, true}
+#define ROUTINE(entry, run) {"ACT3", entry, run, "act3_" #run, NULL, 0, false, 0, false, false}
+#define BIG(entry, run)                                                                            \
+    {"ACT3", entry, run, "act3_" #run, NULL, 0, false, STEP_BUDGET, false, false}
+#define HANDLER(entry, run) {"ACT3", entry, run, "act3_" #run, NULL, 0, false, 0, true, false}
 
 /*
  * The set pieces that start with a wait for the frame branch back to their

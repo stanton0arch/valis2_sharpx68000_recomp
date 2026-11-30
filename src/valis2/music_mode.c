@@ -233,7 +233,7 @@ static void music_mode(v2r_ctx *r)
 }
 
 const v2r_routine v2_music_mode_table[] = {
-    {"MMODE", 0x008000, music_mode, "music_mode", NULL, 0, false, 0, false},
+    {"MMODE", 0x008000, music_mode, "music_mode", NULL, 0, false, 0, false, false},
 };
 
 const size_t v2_music_mode_table_count = sizeof v2_music_mode_table / sizeof v2_music_mode_table[0];

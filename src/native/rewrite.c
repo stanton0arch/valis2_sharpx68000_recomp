@@ -1504,12 +1504,14 @@ static void probe_module(v2_native_rewrites *rs, const v2_native_module *m)
         v2_native_rewrite *rw = i < rs->count ? &rs->records[i] : &rs->extra[i - rs->count];
 
         /*
-         * Exception handlers left out (their frame is not a return address);
-         * a routine no longer probed once a probe was identical, or after a
-         * few over the budget.
+         * Exception handlers left out (their frame is not a return address),
+         * and the routines attached only while the rewrites run; a routine no
+         * longer probed once a probe was identical, or after a few over the
+         * budget.
          */
         if (rw->module == m && rw->called.calls == 0 && !rw->routine->handler &&
-            rw->probed.identical == 0 && rw->probed.skipped[SKIP_BUDGET] < PROBES_OVER_BUDGET) {
+            !rw->routine->run_only && rw->probed.identical == 0 &&
+            rw->probed.skipped[SKIP_BUDGET] < PROBES_OVER_BUDGET) {
             probe(rs, rw);
         }
     }
@@ -1523,6 +1525,9 @@ bool v2_native_rewrite_hook(v2_m68k_cpu *c, v2_native_rewrite *rw, v2_native_fn 
 
     if (rs == NULL || rs->depth != 0 || rs->cpu != c) {
         return false; /* inside a shadow run: the translated code alone */
+    }
+    if (rw->routine->run_only && !rs->run) {
+        return false; /* its turns would each count as a call: compared within its callers */
     }
     c->pc = pc;
     if (rs->run) {
@@ -2294,6 +2299,7 @@ size_t v2_native_attach_rewrites(v2_native *n, const v2r_routine *routines, size
 {
     v2_native_rewrites *rs;
     size_t attached = 0;
+    size_t run_only = 0;
 
     if (n->check || n->rewrites != NULL || n->ram == NULL || count == 0) {
         return 0;
@@ -2346,10 +2352,13 @@ size_t v2_native_attach_rewrites(v2_native *n, const v2r_routine *routines, size
             rw->owner = rs;
             module->rewrites[function] = rw;
             ++attached;
+            run_only += routine->run_only ? 1u : 0u;
         }
     }
-    V2_LOGI(LOG_TAG, "%zu routines rewritten in C, compared with the translated code at each call",
-            attached);
+    V2_LOGI(LOG_TAG,
+            "%zu routines rewritten in C attached to their translated code (%zu of them only "
+            "while the rewrites run)",
+            attached, run_only);
     return attached;
 }
 

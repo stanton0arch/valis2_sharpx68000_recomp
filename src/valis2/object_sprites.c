@@ -212,7 +212,7 @@ static void patterns_clear(v2r_ctx *r)
     v2r_set_d16(r, 0, 0xFFFF);
 }
 
-#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+#define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 
 const v2r_routine v2_object_sprites[] = {
     S(0x082DCA, sprites_clear),        S(0x082DEE, patterns_clear),
