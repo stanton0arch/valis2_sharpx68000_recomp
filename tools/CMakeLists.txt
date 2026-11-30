@@ -51,3 +51,39 @@ add_executable(valis2_reasm
     common/process.c)
 target_include_directories(valis2_reasm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(valis2_reasm PRIVATE v2_game v2_disk v2_formats v2_m68k v2_base v2_options)
+
+# Language files: writes the directories of the game's languages (the original Japanese from
+# the disk images, English from the translation patch).
+add_executable(valis2_lang
+    lang/main.c
+    lang/hlzd.c)
+target_include_directories(valis2_lang PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(valis2_lang PRIVATE v2_lang v2_game v2_disk v2_formats v2_base v2_options)
+
+# The languages written next to the executable at build time when the disk images are
+# present (never distributed: they hold the game's texts and the translators' work).
+set(V2_TRANSLATION_PATCH "${PROJECT_SOURCE_DIR}/docs/traduction/Mugen Senshi Valis II Jap-Eng Translation.ips"
+    CACHE FILEPATH "English translation patch the English language is written from (IPS)")
+file(GLOB V2_LANG_IMAGES "${V2_ROM_DIR}/*.dim")
+if(V2_LANG_IMAGES)
+    set(V2_LANG_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/lang")
+    set(lang_outputs "${V2_LANG_DIR}/README.txt" "${V2_LANG_DIR}/ja/val1.txt"
+        "${V2_LANG_DIR}/ja/language.txt")
+    set(lang_args --no-pause --log "${PROJECT_BINARY_DIR}/valis2_lang.log" -o "${V2_LANG_DIR}")
+    set(lang_depends ${V2_LANG_IMAGES})
+    if(EXISTS "${V2_TRANSLATION_PATCH}")
+        list(APPEND lang_outputs "${V2_LANG_DIR}/en/val1.txt" "${V2_LANG_DIR}/en/language.txt")
+        list(APPEND lang_args --patch "${V2_TRANSLATION_PATCH}")
+        list(APPEND lang_depends "${V2_TRANSLATION_PATCH}")
+        message(STATUS "Languages: Japanese and English (${V2_TRANSLATION_PATCH})")
+    else()
+        message(STATUS "Languages: Japanese only (no translation patch at ${V2_TRANSLATION_PATCH})")
+    endif()
+    add_custom_command(
+        OUTPUT ${lang_outputs}
+        COMMAND valis2_lang ${lang_args} "${V2_ROM_DIR}"
+        DEPENDS valis2_lang ${lang_depends}
+        COMMENT "Writing the language files"
+        VERBATIM)
+    add_custom_target(valis2_languages ALL DEPENDS ${lang_outputs})
+endif()

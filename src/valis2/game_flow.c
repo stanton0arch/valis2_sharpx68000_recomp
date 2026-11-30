@@ -9,6 +9,7 @@
  */
 #include "valis2/game.h"
 
+#include "lang/texts.h"
 #include "valis2/act.h"
 
 enum {
@@ -583,9 +584,13 @@ static void window_choice(v2r_ctx *r, uint32_t flag)
     }
 }
 
+/* The menus' windows and texts come from the language (lang/texts.h). */
 static void start_message(v2r_ctx *r)
 {
-    window_message(r, 3, 4, 0xB, 5, 0x097B36);
+    window_message(r, v2_layout_value(V2_LAYOUT_MENU_START_WINDOW, 0),
+                   v2_layout_value(V2_LAYOUT_MENU_START_WINDOW, 1),
+                   v2_layout_value(V2_LAYOUT_MENU_START_WINDOW, 2),
+                   v2_layout_value(V2_LAYOUT_MENU_START_WINDOW, 3), v2_text_at(V2_TEXT_MENU_START));
 }
 
 static void start_choice(v2r_ctx *r)
@@ -595,7 +600,10 @@ static void start_choice(v2r_ctx *r)
 
 static void save_message(v2r_ctx *r)
 {
-    window_message(r, 1, 1, 0xB, 2, 0x097B5E);
+    window_message(r, v2_layout_value(V2_LAYOUT_MENU_SAVE_WINDOW, 0),
+                   v2_layout_value(V2_LAYOUT_MENU_SAVE_WINDOW, 1),
+                   v2_layout_value(V2_LAYOUT_MENU_SAVE_WINDOW, 2),
+                   v2_layout_value(V2_LAYOUT_MENU_SAVE_WINDOW, 3), v2_text_at(V2_TEXT_MENU_SAVE));
 }
 
 static void save_choice(v2r_ctx *r)

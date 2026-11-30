@@ -35,3 +35,6 @@
 /.idea/
 /.claude/
 /.cache/
+
+# Language files written by valis2_lang (game texts and translators' work)
+/lang/

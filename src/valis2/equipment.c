@@ -10,6 +10,7 @@
  * The menus' cursor is a bar of text VRAM inverted on planes 1-3, moved by
  * the keys (or the mouse, never used).
  */
+#include "lang/texts.h"
 #include "valis2/act.h"
 #include "valis2/delays.h"
 
@@ -75,9 +76,6 @@ enum {
     V_OWNED = 0x09ABA6, /* word: how many are owned (the window's height) */
     LINE = 0x09ABA8,    /* the line written: a name, its level */
     V_LEVEL_AT = 0x09A93E,
-    WEAPON_NAMES = 0x09ABC4, /* $1A bytes each (Shift-JIS) */
-    SUIT_NAMES = 0x09AC60,
-    MAGIC_NAMES = 0x09AD30,
     NUMBER = 0x09A948, /* two full-width digits */
     V_NUMBER_X = 0x09A944,
     V_NUMBER_Y = 0x09A946,
@@ -592,17 +590,17 @@ static void list_owned(v2r_ctx *r, uint32_t owned, uint16_t count, uint32_t name
 
 static void list_weapons(v2r_ctx *r)
 {
-    list_owned(r, WEAPONS_OWNED, 6, WEAPON_NAMES, WEAPON_LEVELS);
+    list_owned(r, WEAPONS_OWNED, 6, v2_text_at(V2_TEXT_EQUIPMENT_WEAPONS), WEAPON_LEVELS);
 }
 
 static void list_suits(v2r_ctx *r)
 {
-    list_owned(r, SUITS_OWNED, 8, SUIT_NAMES, SUIT_LEVELS);
+    list_owned(r, SUITS_OWNED, 8, v2_text_at(V2_TEXT_EQUIPMENT_SUITS), SUIT_LEVELS);
 }
 
 static void list_magics(v2r_ctx *r)
 {
-    list_owned(r, MAGICS_OWNED, 5, MAGIC_NAMES, MAGIC_LEVELS);
+    list_owned(r, MAGICS_OWNED, 5, v2_text_at(V2_TEXT_EQUIPMENT_MAGICS), MAGIC_LEVELS);
 }
 
 /*
@@ -686,12 +684,15 @@ static void wait_magic_key(v2r_ctx *r)
 /* The window of the refusal. */
 static void refusal_window(v2r_ctx *r)
 {
-    window(r, 0xC, 7, 0x14, 7, 0xFF, 2);
+    window(r, v2_layout_value(V2_LAYOUT_EQUIPMENT_NO_HP_WINDOW, 0),
+           v2_layout_value(V2_LAYOUT_EQUIPMENT_NO_HP_WINDOW, 1),
+           v2_layout_value(V2_LAYOUT_EQUIPMENT_NO_HP_WINDOW, 2),
+           v2_layout_value(V2_LAYOUT_EQUIPMENT_NO_HP_WINDOW, 3), 0xFF, 2);
 }
 
 static void refusal_text(v2r_ctx *r)
 {
-    wr32(r, V_TEXT, 0x09A94E);
+    wr32(r, V_TEXT, v2_text_at(V2_TEXT_EQUIPMENT_NO_HP));
     write_text(r, 0xFF, 0xFF, NO_COLOUR, 2, 0xFF);
 }
 
@@ -866,7 +867,7 @@ static void stats_window(v2r_ctx *r)
 
 static void stats_labels(v2r_ctx *r)
 {
-    wr32(r, V_TEXT, 0x09AB20);
+    wr32(r, V_TEXT, v2_text_at(V2_TEXT_EQUIPMENT_STATUS));
     write_text(r, 0xFF, 0xFF, NO_COLOUR, 1, 0xFF);
 }
 
@@ -889,14 +890,20 @@ static void wait_key(v2r_ctx *r)
 /* The window of suit 6's messages, and its text. */
 static void suit6_window(v2r_ctx *r)
 {
-    window(r, 8, 5, 0x17, 9, 0xFF, 2);
-    wr32(r, V_TEXT, 0x09A962);
+    window(r, v2_layout_value(V2_LAYOUT_EQUIPMENT_TRAP_WINDOW, 0),
+           v2_layout_value(V2_LAYOUT_EQUIPMENT_TRAP_WINDOW, 1),
+           v2_layout_value(V2_LAYOUT_EQUIPMENT_TRAP_WINDOW, 2),
+           v2_layout_value(V2_LAYOUT_EQUIPMENT_TRAP_WINDOW, 3), 0xFF, 2);
+    wr32(r, V_TEXT, v2_text_at(V2_TEXT_EQUIPMENT_TRAP));
     write_text(r, 0xFF, 0xFF, 2, 2, 0xFF);
 }
 
 static void suit6_text_window(v2r_ctx *r)
 {
-    window(r, 0xA, 7, 0x1D, 0xA, 0xFF, 3);
+    window(r, v2_layout_value(V2_LAYOUT_EQUIPMENT_VALIA_WINDOW, 0),
+           v2_layout_value(V2_LAYOUT_EQUIPMENT_VALIA_WINDOW, 1),
+           v2_layout_value(V2_LAYOUT_EQUIPMENT_VALIA_WINDOW, 2),
+           v2_layout_value(V2_LAYOUT_EQUIPMENT_VALIA_WINDOW, 3), 0xFF, 3);
 }
 
 static void suit6_text(v2r_ctx *r)
@@ -913,12 +920,12 @@ static void suit6_message(v2r_ctx *r, uint32_t text)
 
 static void suit6_message_a(v2r_ctx *r)
 {
-    suit6_message(r, 0x09AA04);
+    suit6_message(r, v2_text_at(V2_TEXT_EQUIPMENT_TRAP_VALIA));
 }
 
 static void suit6_message_b(v2r_ctx *r)
 {
-    suit6_message(r, 0x09AA7E);
+    suit6_message(r, v2_text_at(V2_TEXT_EQUIPMENT_TRAP_ITEM));
 }
 
 static void suit6_close(v2r_ctx *r)
@@ -1092,7 +1099,7 @@ static void main_menu_call(v2r_ctx *r)
 static void title_window(v2r_ctx *r)
 {
     window(r, 1, 1, 0xD, 4, 0xFF, 1);
-    wr32(r, V_TEXT, 0x09ADF2);
+    wr32(r, V_TEXT, v2_text_at(V2_TEXT_EQUIPMENT_TITLE));
     write_text(r, 0xFF, 0xFF, 7, 1, 0xFF);
 }
 
@@ -1119,16 +1126,21 @@ static void label_line(v2r_ctx *r)
     v2r_iocs(r, 0x21); /* _B_PRINT */
 }
 
-/* The four labels at column 8, rows 5-8; the cursor off. */
+/*
+ * The labels, a line under the other from column 8 of row 5 (four in the
+ * original game; their lines and place from the language); the cursor off.
+ */
 static void labels(v2r_ctx *r)
 {
-    static const uint32_t texts[] = {0x09ADB8, 0x09ADC6, 0x09ADD7, 0x09ADE3};
+    const unsigned count = v2_text_line_count(V2_TEXT_EQUIPMENT_LABELS);
+    const uint16_t column = v2_layout_value(V2_LAYOUT_EQUIPMENT_LABELS_AT, 0);
+    const uint16_t row = v2_layout_value(V2_LAYOUT_EQUIPMENT_LABELS_AT, 1);
 
-    for (unsigned i = 0; i < 4; ++i) {
-        wr16(r, V_TEXT_X, 8);
-        wr16(r, V_TEXT_Y, (uint16_t)(5u + i));
+    for (unsigned i = 0; i < count; ++i) {
+        wr16(r, V_TEXT_X, column);
+        wr16(r, V_TEXT_Y, (uint16_t)(row + i));
         wr16(r, V_TEXT_COLOUR, 1);
-        wr32(r, V_LABEL, texts[i]);
+        wr32(r, V_LABEL, v2_text_line_at(V2_TEXT_EQUIPMENT_LABELS, i));
         label_line(r);
     }
     v2r_call(r, CURSOR_OFF);

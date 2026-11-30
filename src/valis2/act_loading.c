@@ -9,6 +9,7 @@
  * palettes, MOV scripts, SPD and SPA sprites and their palette, AMD the map,
  * ADT the objects' patterns. Most are packed (LZSS) and unpacked to DOTS.
  */
+#include "lang/texts.h"
 #include "valis2/act.h"
 
 enum {
@@ -148,12 +149,19 @@ static void message_line(v2r_ctx *r)
     v2r_iocs(r, 0x21); /* _B_PRINT */
 }
 
-/* Message V_MESSAGE: its six lines from row 5, column 1, colour 1; the cursor off. */
+/*
+ * Message V_MESSAGE: its six lines from row 5, column 1, colour 1; the cursor
+ * off. The language's lines when it replaced the message (lang/texts.h).
+ */
 static void show_message(v2r_ctx *r)
 {
-    const uint32_t d0 = (v2r_d(r, 0) & 0xFFFF0000u) | (uint16_t)(rd16(r, V_MESSAGE) << 2);
+    const uint16_t number = rd16(r, V_MESSAGE);
+    const uint32_t d0 = (v2r_d(r, 0) & 0xFFFF0000u) | (uint16_t)(number << 2);
     uint32_t line = rd32(r, plus_signed(MESSAGES, d0));
 
+    if (number < V2_TEXT_MESSAGES && v2_text_replaced(V2_TEXT_MESSAGE_FIRST + number)) {
+        line = v2_text_at(V2_TEXT_MESSAGE_FIRST + number);
+    }
     wr16(r, V_LINE_COLUMN, 1);
     wr16(r, V_LINE_ROW, 5);
     wr16(r, V_LINE_COLOUR, 1);

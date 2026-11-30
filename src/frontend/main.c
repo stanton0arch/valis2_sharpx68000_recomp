@@ -21,6 +21,7 @@
 #include "base/png.h"
 #include "base/wav.h"
 #include "disk/disk_set.h"
+#include "formats/human_exe.h"
 #include "font/cgrom.h"
 #include "frontend/audio.h"
 #include "frontend/display.h"
@@ -30,6 +31,8 @@
 #include "game/patch.h"
 #include "hle/hle.h"
 #include "input/input.h"
+#include "lang/lang.h"
+#include "lang/texts.h"
 #include "machine/machine.h"
 #include "native/native.h"
 #include "sound/sound.h"
@@ -98,6 +101,8 @@ typedef struct options {
     const char *font_dir;
     const char *cgrom_path;
     const char *patch_path;
+    const char *lang;     /* --lang: NULL for the default */
+    const char *lang_dir; /* --lang-dir */
     const char *record_path;
     const char *replay_path;
     unsigned layers;
@@ -134,6 +139,11 @@ static void print_usage(void)
         "  --patch FILE       apply an IPS patch (such as a translation) to disk 1, in\n"
         "                     memory only; such a game keeps its saves in " SAVE_DIR_NAME
         "/patch-CRC\n"
+        "  --lang CODE        language of the texts: a directory of the languages (default:\n"
+        "                     en; the original Japanese when it is missing); a language\n"
+        "                     needs the rewritten routines running (--rewrites run)\n"
+        "  --lang-dir DIR     directory of the languages (default: lang/ next to the\n"
+        "                     executable, or above it)\n"
         "  --fast-disk        disk accesses take no time (the game uses its loading times\n"
         "                     as delays, the opening most of all)\n"
         "  --stage N          the main program starts at stage N, 1 to 9 or 13 to 16 (its\n"
@@ -218,7 +228,7 @@ static bool needs_value(const char *arg)
         "--trace",    "--save-dir",  "--press",      "--capture", "--screenshot",
         "--font-dir", "--cgrom",     "--raw-screenshot", "--layers",  "--patch",
         "--capture-every", "--dump-ram", "--record", "--replay", "--wav", "--volume", "--stage",
-        "--dump-memory", "--rewrites"};
+        "--dump-memory", "--rewrites", "--lang", "--lang-dir"};
 
     for (size_t i = 0; i < V2_ARRAY_COUNT(with_value); ++i) {
         if (strcmp(arg, with_value[i]) == 0) {
@@ -307,6 +317,14 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                 opt->cgrom_path = value;
             } else if (strcmp(arg, "--patch") == 0) {
                 opt->patch_path = value;
+            } else if (strcmp(arg, "--lang") == 0) {
+                if (!v2_language_code_valid(value)) {
+                    fprintf(stderr, "error: --lang takes a language code (letters, digits, '-')\n");
+                    return PARSE_ERROR;
+                }
+                opt->lang = value;
+            } else if (strcmp(arg, "--lang-dir") == 0) {
+                opt->lang_dir = value;
             } else if (strcmp(arg, "--record") == 0) {
                 opt->record_path = value;
             } else if (strcmp(arg, "--replay") == 0) {
@@ -551,6 +569,7 @@ typedef struct session {
     bool wav_open;
     char trace_path[PATH_CAPACITY];
     uint32_t patch_crc; /* CRC32 of the --patch file, 0 without one */
+    char text_language[V2_LANGUAGE_CODE]; /* the language of the texts in use */
     bool fast;
     bool stop_logged;
     unsigned screenshots;
@@ -755,7 +774,7 @@ static uint64_t recording_end(const v2_input_log *log)
 }
 
 /* Settings that change the course of the game, kept with a recording and checked on replay. */
-enum { COURSE_OPTIONS = 7 };
+enum { COURSE_OPTIONS = 8 };
 
 typedef struct course_option {
     const char *name;
@@ -782,6 +801,8 @@ static void course_options(const session *s, course_option out[COURSE_OPTIONS])
     SDL_snprintf(out[5].value, sizeof out[5].value, "%d", opt->skip_opening ? 1 : 0);
     out[6] = (course_option){"music-mode", "0", ""};
     SDL_snprintf(out[6].value, sizeof out[6].value, "%d", opt->music_mode ? 1 : 0);
+    out[7] = (course_option){"lang", V2_LANGUAGE_ORIGINAL, ""};
+    SDL_snprintf(out[7].value, sizeof out[7].value, "%s", s->text_language);
 }
 
 static bool start_inputs(session *s, char *message, size_t capacity)
@@ -1196,6 +1217,112 @@ static bool start_native(session *s, char *message, size_t capacity)
     return true;
 }
 
+/* A problem of a language file (context: unused). */
+static void language_file_report(void *context, const char *path, unsigned line, const char *what)
+{
+    (void)context;
+    V2_LOGW("lang", "%s, line %u: %s", path, line, what);
+}
+
+/* A problem of a text of the language (context: the file's path). */
+static void language_text_report(void *context, const char *id, unsigned line, const char *what)
+{
+    V2_LOGW("lang", "%s, line %u (%s): %s", (const char *)context, line, id, what);
+}
+
+/* The memory image of the main program of disk 1 (its texts as the original has them). */
+static uint8_t *main_program_image(session *s, size_t *size)
+{
+    uint8_t *file = NULL;
+    size_t file_size = 0;
+    const char *why = NULL;
+    v2_exe_info info;
+    uint8_t *image;
+
+    if (!v2_disk_set_read(&s->disks, 1, "VAL1.Z", &file, &file_size, &why)) {
+        return NULL;
+    }
+    if (v2_exe_parse(file, file_size, &info) != V2_EXE_OK || info.format != V2_EXE_Z ||
+        info.base != V2_TEXTS_PROGRAM_BASE) {
+        free(file);
+        return NULL;
+    }
+    *size = info.text_size + info.data_size;
+    image = malloc(*size);
+    if (image != NULL) {
+        memcpy(image, file + info.image_offset, *size);
+    }
+    free(file);
+    return image;
+}
+
+/*
+ * The language of the texts (--lang, see lang/lang.h): the texts of the main
+ * program it replaces put in memory for the rewritten routines, which alone
+ * take them (the translated code keeps the original's).
+ */
+static void start_language(session *s)
+{
+    const options *opt = s->opt;
+    const char *code = opt->lang != NULL ? opt->lang : V2_LANGUAGE_DEFAULT;
+    char root[PATH_CAPACITY];
+    v2_language language;
+    v2_texts_report done;
+    uint8_t *image;
+    size_t image_size = 0;
+    bool installed;
+
+    SDL_strlcpy(s->text_language, V2_LANGUAGE_ORIGINAL, sizeof s->text_language);
+    v2_texts_reset();
+    if (opt->lang_dir != NULL) {
+        SDL_strlcpy(root, opt->lang_dir, sizeof root);
+    } else if (!v2_language_find_root(root, sizeof root)) {
+        V2_LOGI(LOG_TAG, "texts: the game's own (no lang directory with the languages)");
+        return;
+    }
+    if (!v2_language_open(&language, root, code, language_file_report, NULL)) {
+        if (opt->lang != NULL) {
+            V2_LOGW(LOG_TAG, "texts: the game's own (no language %s in %s)", code, root);
+        } else {
+            V2_LOGI(LOG_TAG, "texts: the game's own (no language %s in %s)", code, root);
+        }
+        return;
+    }
+    if (s->patch_crc != 0) {
+        V2_LOGI(LOG_TAG, "texts: those of the patched game (--patch), not of the language %s",
+                code);
+    } else if (s->native == NULL || !opt->run_rewrites) {
+        V2_LOGI(LOG_TAG, "texts: the game's own (the language %s needs the rewritten routines "
+                         "running: --rewrites run, with native code)",
+                code);
+    } else if (!language.has_val1) {
+        V2_LOGI(LOG_TAG, "language: %s (%s): no texts of the main program (val1.txt)",
+                language.name, code);
+    } else if ((image = main_program_image(s, &image_size)) == NULL) {
+        V2_LOGW(LOG_TAG, "texts: the game's own (VAL1.Z of disk 1 is not the original program)");
+    } else {
+        installed = v2_texts_install(&language.val1, image, image_size, s->machine.ram,
+                                     s->machine.ram_size, language_text_report,
+                                     language.val1.path, &done);
+        free(image);
+        if (!installed) {
+            V2_LOGW(LOG_TAG, "texts: the game's own (the language %s needs 2 MiB of memory or "
+                             "more, and its texts %u KiB at most)",
+                    code, (unsigned)(V2_TEXT_AREA_SIZE / 1024));
+        } else {
+            V2_LOGI(LOG_TAG, "language: %s (%s)%s%s: %u texts and %u layouts of the main program "
+                             "replaced, %zu bytes at $%06X",
+                    language.name, code, language.credits[0] != '\0' ? ", " : "",
+                    language.credits, done.replaced, done.layouts, done.bytes,
+                    (unsigned)V2_TEXT_AREA);
+            if (done.replaced != 0 || done.layouts != 0) {
+                SDL_strlcpy(s->text_language, code, sizeof s->text_language);
+            }
+        }
+    }
+    v2_language_close(&language);
+}
+
 static bool start_session(session *s, const options *opt, char *message, size_t capacity)
 {
     char save_dir[PATH_CAPACITY];
@@ -1270,6 +1397,7 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
                      v2_hle_stop_reason(s->hle));
         return false;
     }
+    start_language(s);
     if ((opt->window && opt->sound) || opt->wav_path != NULL) {
         s->sound = v2_sound_create();
         if (s->sound == NULL) {

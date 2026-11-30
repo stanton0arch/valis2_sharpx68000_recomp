@@ -12,6 +12,8 @@
 
 #include "valis2/act.h"
 
+#include "lang/texts.h"
+
 enum {
     V_START_CHOICE = 0x09A3AE,  /* word: the line of STAGENO chosen, 1-6 */
     START_STAGES = 0x09A536,    /* words by line: the scene */
@@ -22,9 +24,7 @@ enum {
     V_SUIT_LEVELS = 0x09764E,
     V_MAGICS = 0x0976D2, /* 5 words: the magics owned */
     V_MAGIC_LEVELS = 0x0976DC,
-    TEXT_ON = 0x09A52C, /* "ON", "OFF", the digit of STAGENO, the four lines */
-    TEXT_OFF = 0x09A530,
-    TEXT_DIGIT = 0x09A534,
+    TEXT_DIGIT = 0x09A534, /* the digit of STAGENO, printed over the first line */
     WEAPON_SHOWN = 0x085C20,
     SHIFT_HELD = 0x0818D0,
     READ_INPUT = 0x091C22
@@ -58,7 +58,8 @@ static void on_off(v2r_ctx *r, uint16_t y, uint32_t flag)
 {
     locate(r, 0x14, y);
     colour(r, 6);
-    print(r, v2r_rd16(r, flag) != 0 ? TEXT_ON : TEXT_OFF);
+    print(r, v2r_rd16(r, flag) != 0 ? v2_text_at(V2_TEXT_DEVELOPER_ON)
+                                    : v2_text_at(V2_TEXT_DEVELOPER_OFF));
 }
 
 static void game_skip_shown(v2r_ctx *r)
@@ -99,15 +100,15 @@ static void start_choice_shown(v2r_ctx *r)
     print(r, TEXT_DIGIT);
 }
 
-/* The four lines of the menu. */
+/* The four lines of the menu, 31 bytes apart (from the language, lang/texts.h). */
 static void menu_lines(v2r_ctx *r)
 {
-    static const uint32_t lines[4] = {0x09A542, 0x09A561, 0x09A580, 0x09A59F};
+    const uint32_t lines = v2_text_at(V2_TEXT_DEVELOPER_LINES);
 
     for (uint16_t y = 0; y < 4; ++y) {
         locate(r, 0, y);
         colour(r, 7);
-        print(r, lines[y]);
+        print(r, lines + 0x1Fu * y);
     }
 }
 

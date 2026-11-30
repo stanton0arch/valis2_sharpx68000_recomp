@@ -73,7 +73,7 @@ typedef struct v2_input_log {
     size_t count;
     size_t capacity;
     size_t next; /* replay position */
-    v2_input_option options[8];
+    v2_input_option options[12];
     size_t option_count;
 } v2_input_log;
 

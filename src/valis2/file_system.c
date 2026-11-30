@@ -22,6 +22,7 @@
  */
 #include <stddef.h>
 
+#include "lang/texts.h"
 #include "valis2/act.h"
 
 /* The two copies. */
@@ -571,21 +572,24 @@ static void wait_for_disk(v2r_ctx *r)
     } while ((v2r_d(r, 0) & 2u) == 0);
 }
 
-/* The window that asks for disk V_DISK_WANTED in drive V_DRIVE_WANTED. */
+/*
+ * The window that asks for disk V_DISK_WANTED in drive V_DRIVE_WANTED (its
+ * place and text from the language, see lang/texts.h).
+ */
 static void fs_ask_disk(v2r_ctx *r)
 {
-    wr16(r, V_WINDOW_LEFT, 8);
-    wr16(r, V_WINDOW_TOP, 0xD);
-    wr16(r, V_WINDOW_WIDTH, 0x17);
-    wr16(r, V_WINDOW_HEIGHT, 0x10);
+    wr16(r, V_WINDOW_LEFT, v2_layout_value(V2_LAYOUT_DISK_ASK_WINDOW, 0));
+    wr16(r, V_WINDOW_TOP, v2_layout_value(V2_LAYOUT_DISK_ASK_WINDOW, 1));
+    wr16(r, V_WINDOW_WIDTH, v2_layout_value(V2_LAYOUT_DISK_ASK_WINDOW, 2));
+    wr16(r, V_WINDOW_HEIGHT, v2_layout_value(V2_LAYOUT_DISK_ASK_WINDOW, 3));
     wr16(r, V_WINDOW_KIND, 4);
     v2r_call(r, WINDOW_OPEN);
     v2r_call(r, WINDOW_DEFINE);
     v2r_set_d16(r, 0, (uint16_t)(rd16(r, V_DISK_WANTED) - 1u + 0x8260u)); /* full-width A... */
-    wr16(r, ASK_DISK, (uint16_t)v2r_d(r, 0));
+    wr16(r, v2_text_field_at(V2_TEXT_DISK_ASK, 0), (uint16_t)v2r_d(r, 0)); /* ASK_DISK */
     v2r_set_d16(r, 0, (uint16_t)(rd16(r, V_DRIVE_WANTED) + 0x824Fu)); /* full-width 0, 1 */
-    wr16(r, ASK_DRIVE, (uint16_t)v2r_d(r, 0));
-    wr32(r, V_TEXT, ASK_TEXT);
+    wr16(r, v2_text_field_at(V2_TEXT_DISK_ASK, 1), (uint16_t)v2r_d(r, 0)); /* ASK_DRIVE */
+    wr32(r, V_TEXT, v2_text_at(V2_TEXT_DISK_ASK)); /* ASK_TEXT */
     wr16(r, V_TEXT_FRAME, 0xFF);
     wr16(r, V_TEXT_FLAG_A, 0xFF);
     wr16(r, V_TEXT_FLAG_B, 0xFF);

@@ -76,6 +76,15 @@ add_library(v2_font STATIC
     font/cgrom.c)
 target_link_libraries(v2_font PUBLIC v2_base PRIVATE v2_options)
 
+# Languages: the language files, Shift-JIS conversions, the texts of the main program that a
+# language replaces.
+add_library(v2_lang STATIC
+    lang/lang.c
+    lang/lang_file.c
+    lang/sjis.c
+    lang/texts.c)
+target_link_libraries(v2_lang PUBLIC v2_base PRIVATE v2_options)
+
 # Video output: text, graphic, sprite and BG layers drawn line by line.
 add_library(v2_video STATIC
     video/video.c)
@@ -153,7 +162,7 @@ add_library(v2_valis2 STATIC
     valis2/yuko_magic.c
     valis2/yuko_scenery.c
     valis2/yuko_state.c)
-target_link_libraries(v2_valis2 PUBLIC v2_native PRIVATE v2_options)
+target_link_libraries(v2_valis2 PUBLIC v2_native v2_lang PRIVATE v2_options)
 
 # Native code of the game's programs, translated at build time from the disk
 # images by valis2_recomp (derived from the game's code: never distributed).
@@ -210,7 +219,7 @@ add_executable(valis2
     frontend/gamepad.c
     frontend/preview.c)
 target_link_libraries(valis2 PRIVATE v2_hle v2_video v2_sound v2_font v2_game v2_input v2_keymap
-    v2_valis2 v2_native_code v2_native v2_machine v2_base v2_options SDL3::SDL3)
+    v2_valis2 v2_lang v2_native_code v2_native v2_machine v2_base v2_options SDL3::SDL3)
 if(WIN32 AND NOT V2_CONSOLE)
     set_target_properties(valis2 PROPERTIES WIN32_EXECUTABLE ON)
 endif()

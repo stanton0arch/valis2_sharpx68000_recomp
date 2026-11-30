@@ -394,10 +394,50 @@ Rewritten so far:
 | `delays.h` | The busy waits of the game, timed as the 68000 takes them |
 | `ending.c` | The ending (ENDING): its body (the scenes, the cast over a scrolling picture, the contest screen and its ticker, never left), the interpreter of its scenes (E_PACHI.ADT: an instant and a command), their pictures, mouths and voices, the text of the cast and of the ticker, the frame interrupt that scrolls the BG; the copies of the visual scenes' decoder and fades (26 routines) |
 
+## Languages
+
+`
+valis2_lang [-o DIR] [--patch FILE] [ROM_DIRECTORY]
+`
+
+writes the directories of the game's languages, a directory per language
+named by its code (default output: lang beside the rom directory; a build
+with the disk images writes them next to the executable, in in/lang, from
+the patch named by V2_TRANSLATION_PATCH when it is there):
+
+| Directory | Content |
+|---|---|
+| ja | the texts of the original game, read from the disk images |
+| en | the texts of the English translation patch (--patch, the IPS file of disk 1), applied in memory |
+| README.txt | the format of the files, and how to make a new language |
+
+A language has language.txt (its name and credits) and al1.txt, the
+texts of the main program: its menus, the window asking for a disk, the
+messages printed over the action, the equipment screen and the developer
+menu, each an identifier and quoted lines, with the places of their windows
+(UTF-8; the comment above each text tells where it shows and what fits). The
+patch packs its English into VAL1.Z (HLZD, see 	ools/lang/hlzd.h): an
+archive of the original main program, its changes, code of its own and the
+English scripts; the tool unpacks it as the patch's loader does, checks that
+the archive's program is the original one and reads the texts where the
+patched program has them. Neither the language files nor the native code are
+versioned: they hold the game's texts and the translators' work.
+
+alis2 --lang CODE (default en) takes the language from the lang
+directory next to the executable (or --lang-dir DIR); a missing language, or
+a text it leaves out, is the original Japanese. The texts a language changes
+are put together in an area of main memory the game never uses ($110000, 2
+MiB of memory needed), where the rewritten routines take them (`src/lang/texts.c`:
+the catalogue of the texts, their kinds and the original places);
+the translated code keeps the original's, so a language needs the rewrites
+running (--rewrites run, the default). With --lang ja, or any language
+whose texts are the original's, nothing changes: the game runs to the cycle as
+before. The language of the texts is kept with a recording (option lang).
 ## Running
 
 ```
-valis2 [--rom DIR] [--patch FILE] [--fast-disk] [--no-sound] [--volume N]
+valis2 [--rom DIR] [--patch FILE] [--lang CODE] [--lang-dir DIR] [--fast-disk]
+       [--no-sound] [--volume N]
        [--skip-opening] [--stage N] [--dev-menu] [--music-mode]
        [--interpreter] [--native-check]
        [--rewrites run|run-check|check|probe|off]
@@ -569,12 +609,14 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/video/` | The video output: text, graphic, sprite and BG layers drawn line by line, priorities, display geometry |
 | `src/sound/` | The sound output: OPM synthesis (ymfm behind a C interface) and ADPCM voice, mixed from the machine's timed sound events |
 | `src/font/` | The character ROM image: BDF font reader, ROM layout, Shift-JIS codes |
+| `src/lang/` | Languages: the language files, Shift-JIS and UTF-8 conversions (a table of JIS X 0208 kept in the sources), the texts of the main program a language replaces |
 | `src/hle/` | The system software in C: IOCS and DOS calls, processes and memory, virtual floppy drives, boot, start options of the game's programs, execution trace |
 | `src/frontend/` | Host layer: entry point, window, audio output, keyboard, gamepads, raw video memory view |
 | `tools/extract/` | The disk image extractor |
 | `tools/disasm/` | The program analyser and source generator, coverage of the analysis by execution traces |
 | `tools/reasm/` | The program rebuilder |
 | `tools/recomp/` | The recompiler: functions, C code of each instruction, tables, test corpus |
+| `tools/lang/` | The language files tool: the packed files of the English translation patch, the writing of the languages; the generator of the Shift-JIS table |
 | `tools/common/` | Shared by the tools: running another program |
 | `tests/` | Unit tests; `tests/cpu/` holds the sources of the 68000 test programs |
 | `third_party/` | Locally provided third-party packages (not versioned) |
