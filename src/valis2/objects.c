@@ -420,14 +420,16 @@ void event_spawn(v2r_ctx *r)
 }
 
 #define O(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
+/* An enemy's status bar gauge of no segment draws 65536 of them: a larger budget. */
+#define HUGE(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 1500000000u, false}
 
 const v2r_routine v2_objects_table[] = {
     O(0x082BCE, event_spawn),          O(0x082BF2, event_spawn_object),
     O(0x082BF6, event_remove),         O(0x082C0A, object_spawn_after),
     O(0x082C3C, object_spawn),         O(0x082D00, object_copy_parent),
-    O(0x082D24, objects_clear),        O(0x082E2A, objects_run),
-    O(0x082E58, objects_hide_sprites), O(0x082F10, object_run),
-    O(0x083092, object_locate_step),   O(0x08311E, object_command),
+    O(0x082D24, objects_clear),        HUGE(0x082E2A, objects_run),
+    O(0x082E58, objects_hide_sprites), HUGE(0x082F10, object_run),
+    O(0x083092, object_locate_step),   HUGE(0x08311E, object_command),
     O(0x083146, object_action),        O(0x08316E, object_step_next),
     O(0x08317A, object_step_again),    O(0x083304, object_free_shot),
     O(0x083718, object_numbers_clear), O(0x084DCA, object_ends),

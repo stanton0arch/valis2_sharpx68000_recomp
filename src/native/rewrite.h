@@ -18,7 +18,9 @@
  *    the status register's system byte;
  *  - every byte of main memory and every word of video memory either of them
  *    wrote, except what lies below the stack pointers the routine started
- *    with (its pushes: saved registers, return addresses, exception frames);
+ *    with (its pushes: saved registers, return addresses, exception frames)
+ *    and the exception frames either pushed elsewhere (on the system's stack,
+ *    after going back to user mode);
  *  - in order, the device register writes, the reads of the frame register
  *    (below) and the system calls of each, a system call with the registers
  *    it takes.
@@ -29,7 +31,9 @@
  * What the runs may do (v2_native_set_shadow tells the runtime about the
  * machine and the system software):
  *  - read and write main memory, and the memories outside it that behave as
- *    memory (video memory, palettes, sprites);
+ *    memory (video memory, palettes, sprites); text VRAM written to several
+ *    planes at once or through its bit mask (CRTC R21, R23, themselves
+ *    written in the run and noted) lands as it would;
  *  - write device registers: each write is noted, not made; a later read of
  *    a register whose reads give back what was written gets the value noted
  *    (where reads reach another register, a status, they read that one);
@@ -45,7 +49,8 @@
  *    to supervisor mode, reading the keys, the font address...): the call is
  *    completed as the system would, its effects (if any) not made; a disk
  *    read is made at once, its data written through the run's own bus (so
- *    noted, compared and undone).
+ *    noted, compared and undone), and so is the text the console prints
+ *    (each run starting from the system's cursor and colour).
  * A comparison is skipped (and counted) when the translated routine goes
  * further: another exception or system call, a register that changes how
  * video memory behaves, a register read back after a write when its reads

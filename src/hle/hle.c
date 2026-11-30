@@ -758,6 +758,11 @@ static bool hle_hook(void *context, v2_m68k_cpu *cpu, uint32_t pc)
     return true;
 }
 
+void v2_hle_shadow_begin(v2_hle *h)
+{
+    h->shadow_console = h->console;
+}
+
 bool v2_hle_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, uint32_t pc, uint32_t *service,
                         uint16_t *inputs)
 {

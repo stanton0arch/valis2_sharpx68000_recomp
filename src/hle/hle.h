@@ -118,10 +118,13 @@ void v2_hle_set_program_observer(v2_hle *h, v2_hle_program_observer observer, vo
  * program, 0 for the return from such a routine) and inputs = the registers
  * the call takes (bit n for Dn, 8 + n for An). Nothing else changes: no
  * statistics, no log. False for any other call, which must not run in such
- * a run.
+ * a run. The console's output (_B_PRINT, _B_PUTC) is drawn through the CPU's
+ * bus, the cursor and colour being those of the run (v2_hle_shadow_begin).
  */
 bool v2_hle_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, uint32_t pc, uint32_t *service,
                         uint16_t *inputs);
+/* A run alone begins: its console starts as the system's is now. */
+void v2_hle_shadow_begin(v2_hle *h);
 
 /*
  * The handler of the frame interrupt (IOCS _VDISPST: MFP timer A counting the

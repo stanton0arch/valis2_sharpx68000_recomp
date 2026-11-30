@@ -47,7 +47,9 @@ enum {
     SPIN_JUMPS = 64,              /* jumps a wait may take to come back to the same state */
     FRAME_LEVEL = 6,              /* the frame interrupt's level (the MFP's) */
     FRAME_INTERRUPT_CYCLES = 44,  /* what taking it costs the CPU */
-    FRAME_INTERRUPTS_MAX = 100000 /* frame interrupts a run may get */
+    FRAME_INTERRUPTS_MAX = 100000, /* frame interrupts a run may get */
+    FRAMES_KEPT = 64,              /* exception frames of a run left out of the comparison */
+    EXCEPTION_FRAME = 6
 };
 
 #define ADDRESS_MASK UINT32_C(0x00FFFFFF)
@@ -129,6 +131,8 @@ typedef struct change_log {
     size_t event_capacity;
     bool frame_read;    /* the frame register was read in the run */
     uint8_t frame_bits; /* its frame bits as the last read gave them */
+    uint32_t frames[FRAMES_KEPT]; /* where the run's exception frames went (6 bytes each) */
+    size_t frame_count;
 } change_log;
 
 struct v2r_ctx {
@@ -229,6 +233,33 @@ static void log_clear(change_log *l)
     l->count = 0;
     l->event_count = 0;
     l->frame_read = false;
+    l->frame_count = 0;
+}
+
+/*
+ * An exception frame pushed in the run (A7 on it, in supervisor mode): its
+ * bytes are the return address and status of the exception, never a result
+ * (the translated code's return address differs from the one a rewrite's
+ * system call or interrupt leaves). Most frames lie below the stack pointers
+ * the routine started with; these do not when the routine switched stacks
+ * (back to user mode, the system's stack taken for supervisor mode).
+ */
+static void note_frame(change_log *l, uint32_t a7)
+{
+    if (l != NULL && l->frame_count < FRAMES_KEPT) {
+        l->frames[l->frame_count++] = a7 & ADDRESS_MASK;
+    }
+}
+
+static bool in_frames(const change_log *l, const change *e)
+{
+    for (size_t i = 0; i < l->frame_count; ++i) {
+        if (!e->device && e->address >= l->frames[i] &&
+            e->address < l->frames[i] + EXCEPTION_FRAME) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -304,10 +335,31 @@ static bool memory_like(const v2_native_rewrites *rs, uint32_t address, bool wri
            s->is_memory(s->context, address, write);
 }
 
+/* Whether an address is in the memory whose writes land as two registers say (text VRAM). */
+static bool in_text(const v2_native_rewrites *rs, uint32_t address)
+{
+    const v2_native_shadow *s = &rs->n->shadow;
+
+    return s->text_targets != NULL && address >= s->text_base &&
+           address - s->text_base < s->text_size;
+}
+
+/* Whether a byte belongs to one of these two registers. */
+static bool text_register(const v2_native_rewrites *rs, uint32_t address)
+{
+    const v2_native_shadow *s = &rs->n->shadow;
+
+    return s->text_targets != NULL &&
+           ((address & ~1u) == s->text_control || (address & ~1u) == s->text_mask);
+}
+
 static unsigned register_kind(const v2_native_rewrites *rs, uint32_t address)
 {
     const v2_native_shadow *s = &rs->n->shadow;
 
+    if (text_register(rs, address)) {
+        return V2_NATIVE_REGISTER_STORED; /* the run's writes to text VRAM follow them */
+    }
     return s->register_kind != NULL ? s->register_kind(s->context, address) : V2_NATIVE_REGISTER;
 }
 
@@ -420,6 +472,45 @@ static void device_write(v2_native_rewrites *rs, uint32_t a, unsigned size, uint
     }
 }
 
+/* A word register of the text VRAM as the run left it: what it wrote there, else its value. */
+static uint16_t text_register_value(v2_native_rewrites *rs, uint32_t address)
+{
+    const v2_native_shadow *s = &rs->n->shadow;
+    uint16_t value = s->read_register != NULL ? s->read_register(s->context, address, 2) : 0;
+    uint8_t written;
+
+    if (written_byte(rs->current, address, &written)) {
+        value = (uint16_t)((value & 0x00FFu) | (unsigned)written << 8);
+    }
+    if (written_byte(rs->current, address + 1u, &written)) {
+        value = (uint16_t)((value & 0xFF00u) | written);
+    }
+    return value;
+}
+
+/*
+ * A write to text VRAM: it lands on the planes and bits the run's text
+ * registers choose, each word noted before it changes. The memory is written
+ * directly (the real bus would follow the registers as they are outside the
+ * run).
+ */
+static void text_write(v2_native_rewrites *rs, uint32_t a, uint16_t value, uint16_t lanes)
+{
+    const v2_native_shadow *s = &rs->n->shadow;
+    const uint16_t control = text_register_value(rs, s->text_control);
+    const uint16_t mask = text_register_value(rs, s->text_mask);
+    uint32_t planes[4];
+    uint16_t bits;
+    const unsigned count = s->text_targets(a - s->text_base, control, mask, lanes, planes, &bits);
+
+    for (unsigned i = 0; i < count && !rs->aborted; ++i) {
+        uint8_t *p = s->text_memory + planes[i];
+
+        note(rs, s->text_base + planes[i], true);
+        v2_write_be16(p, (uint16_t)((v2_read_be16(p) & ~bits) | (value & bits)));
+    }
+}
+
 static uint8_t shadow_read8(void *context, uint32_t a)
 {
     v2_native_rewrites *rs = context;
@@ -456,6 +547,10 @@ static void shadow_write8(void *context, uint32_t a, uint8_t v)
         rs->ram[a] = v;
         return;
     }
+    if (in_text(rs, a)) {
+        text_write(rs, a, (a & 1u) ? v : (uint16_t)((unsigned)v << 8), (a & 1u) ? 0x00FF : 0xFF00);
+        return;
+    }
     if (!memory_like(rs, a, true)) {
         device_write(rs, a, 1, v);
         return;
@@ -473,6 +568,10 @@ static void shadow_write16(void *context, uint32_t a, uint16_t v)
         note(rs, a, false);
         note(rs, a + 1, false);
         v2_write_be16(rs->ram + a, v);
+        return;
+    }
+    if (in_text(rs, a)) {
+        text_write(rs, a, v, 0xFFFF);
         return;
     }
     if (!memory_like(rs, a, true)) {
@@ -514,9 +613,9 @@ static void shadow_exception(void *context, v2_m68k_cpu *cpu, unsigned vector, u
 {
     v2_native_rewrites *rs = context;
 
-    (void)cpu;
     (void)pc;
     if ((vector >= V2_VEC_TRAP && vector < V2_VEC_TRAP + 16) || vector == V2_VEC_LINE_F) {
+        note_frame(rs->current, cpu->a[7]);
         return;
     }
     shadow_abort(rs, SKIP_EXCEPTION, vector);
@@ -530,6 +629,9 @@ static void shadow_enter(v2_native_rewrites *rs, change_log *log)
 
     rs->frame_handler = s->frame_handler != NULL ? s->frame_handler(s->context) : 0;
     rs->frame_interrupts_run = 0;
+    if (s->run_begins != NULL) {
+        s->run_begins(s->context);
+    }
     rs->real_bus = c->bus;
     rs->real_write_size = c->fast_write_size;
     rs->real_observer = c->on_exception;
@@ -580,15 +682,18 @@ static void log_finals(v2_native_rewrites *rs, change_log *l)
     }
 }
 
-/* Puts back what a run changed (real bus back). */
+/* Puts back what a run changed (real bus back; text VRAM directly, as text_write wrote it). */
 static void log_undo(v2_native_rewrites *rs, const change_log *l)
 {
     const v2_m68k_bus *bus = &rs->cpu->bus;
+    const v2_native_shadow *s = &rs->n->shadow;
 
     for (size_t i = l->count; i-- > 0;) {
         const change *e = &l->e[i];
 
-        if (e->device) {
+        if (e->device && in_text(rs, e->address)) {
+            v2_write_be16(s->text_memory + (e->address - s->text_base), e->old);
+        } else if (e->device) {
             bus->write16(bus->context, e->address, e->old);
         } else {
             rs->ram[e->address] = (uint8_t)e->old;
@@ -654,6 +759,7 @@ static bool frame_interrupt(v2_native_rewrites *rs, uint32_t return_pc)
         c, (uint16_t)(((old | V2_SR_S) & ~(V2_SR_T | V2_SR_IPL)) | (uint16_t)(FRAME_LEVEL << 8)));
     v2_m68k_push32(c, return_pc);
     v2_m68k_push16(c, old);
+    note_frame(rs->current, c->a[7]);
     c->cycles += FRAME_INTERRUPT_CYCLES;
     c->pc = rs->frame_handler;
     return true;
@@ -971,7 +1077,7 @@ static bool same_results(const v2_native_rewrites *rs, const v2r_routine *routin
         const change *e = &rs->translated.e[i];
         uint16_t now;
 
-        if (in_zones(&zones, e)) {
+        if (in_zones(&zones, e) || in_frames(&rs->translated, e) || in_frames(&rs->rewritten, e)) {
             continue;
         }
         now = current_value(rs, e);
@@ -986,7 +1092,8 @@ static bool same_results(const v2_native_rewrites *rs, const v2r_routine *routin
                                         : ram_changed(&rs->translated, e->address);
         uint16_t now;
 
-        if (compared || in_zones(&zones, e)) {
+        if (compared || in_zones(&zones, e) || in_frames(&rs->translated, e) ||
+            in_frames(&rs->rewritten, e)) {
             continue;
         }
         now = current_value(rs, e);

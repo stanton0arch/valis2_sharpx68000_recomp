@@ -927,35 +927,37 @@ static void gvram_write(v2_machine *m, uint32_t address, uint16_t value)
     io_note(m, address & 0xFFF000u, true, 2, value, IO_UNHANDLED);
 }
 
-static void tvram_write_plane(v2_machine *m, unsigned plane, uint32_t offset, uint16_t value,
-                              uint16_t mask)
+unsigned v2_machine_text_targets(uint32_t offset, uint16_t r21, uint16_t r23, uint16_t lanes,
+                                 uint32_t planes[4], uint16_t *bits)
 {
-    uint8_t *p = m->tvram + plane * 0x20000u + offset;
-    const uint16_t old = v2_read_be16(p);
+    const uint32_t in_plane = offset & 0x1FFFEu;
+    unsigned count = 0;
 
-    v2_write_be16(p, (uint16_t)((old & ~mask) | (value & mask)));
+    *bits = (r21 & 0x0200) ? (uint16_t)(lanes & ~r23) : lanes;
+    if (r21 & 0x0100) {
+        for (unsigned p = 0; p < 4; ++p) {
+            if (r21 & (0x10u << p)) {
+                planes[count++] = p * 0x20000u + in_plane;
+            }
+        }
+    } else {
+        planes[count++] = offset & 0x7FFFEu;
+    }
+    return count;
 }
 
 /* Text VRAM write through CRTC R21: simultaneous-plane writes (bit 8) and bit mask R23 (bit 9). */
 static void tvram_write(v2_machine *m, uint32_t address, uint16_t value, uint16_t lanes)
 {
-    const uint32_t offset = (address - 0xE00000u) & ~1u;
-    const unsigned plane = offset >> 17;
-    const uint32_t in_plane = offset & 0x1FFFFu;
-    const uint16_t r21 = m->crtc[21];
-    uint16_t mask = lanes;
+    uint32_t planes[4];
+    uint16_t bits;
+    const unsigned count =
+        v2_machine_text_targets(address - 0xE00000u, m->crtc[21], m->crtc[23], lanes, planes, &bits);
 
-    if (r21 & 0x0200) {
-        mask &= (uint16_t)~m->crtc[23];
-    }
-    if (r21 & 0x0100) {
-        for (unsigned p = 0; p < 4; ++p) {
-            if (r21 & (0x10u << p)) {
-                tvram_write_plane(m, p, in_plane, value, mask);
-            }
-        }
-    } else {
-        tvram_write_plane(m, plane, in_plane, value, mask);
+    for (unsigned i = 0; i < count; ++i) {
+        uint8_t *p = m->tvram + planes[i];
+
+        v2_write_be16(p, (uint16_t)((v2_read_be16(p) & ~bits) | (value & bits)));
     }
 }
 

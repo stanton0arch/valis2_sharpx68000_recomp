@@ -725,6 +725,8 @@ static void cmd_nothing(v2r_ctx *r)
 }
 
 #define C(entry, run) {"VAL1", entry, run, "object_" #run, NULL, 0, false, 0, false}
+/* The status bar reset: an enemy gauge of no segment draws 65536 of them. */
+#define HUGE(entry, run) {"VAL1", entry, run, "object_" #run, NULL, 0, false, 1500000000u, false}
 
 const v2r_routine v2_object_commands[] = {
     C(0x0832A2, cmd_kind),
@@ -738,7 +740,7 @@ const v2r_routine v2_object_commands[] = {
     C(0x0833D8, cmd_dying),
     C(0x0833E4, cmd_health),
     C(0x0833F8, cmd_position),
-    C(0x083410, cmd_status_reset),
+    HUGE(0x083410, cmd_status_reset),
     C(0x083428, cmd_immune),
     C(0x083434, cmd_duration_entry),
     C(0x083448, cmd_sound),

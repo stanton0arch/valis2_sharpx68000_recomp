@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "valis2/act.h"
 #include "valis2/objects.h"
 #include "valis2/routines.h"
 #include "valis2/scenery.h"
@@ -50,6 +51,14 @@ static const table k_tables[] = {
     {v2_visual_act3_table, &v2_visual_act3_table_count},
     {v2_visual_act4_table, &v2_visual_act4_table_count},
     {v2_visual_act5_table, &v2_visual_act5_table_count},
+    {v2_file_system_table, &v2_file_system_table_count},
+    {v2_file_loading_table, &v2_file_loading_table_count},
+    {v2_status_bar_table, &v2_status_bar_table_count},
+    {v2_act_frame_table, &v2_act_frame_table_count},
+    {v2_map_objects_table, &v2_map_objects_table_count},
+    {v2_equipment_table, &v2_equipment_table_count},
+    {v2_yuko_death_table, &v2_yuko_death_table_count},
+    {v2_act_loading_table, &v2_act_loading_table_count},
 };
 
 const v2r_routine *v2_valis2_routines(size_t *count)

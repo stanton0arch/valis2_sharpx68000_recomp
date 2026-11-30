@@ -151,7 +151,17 @@ typedef struct v2_native_call {
  *    waits doing nothing (a loop that comes back to the very same state
  *    without writing, reading a device or calling the system), the handler
  *    is run once, as the interrupt would run it, and so on each time; a
- *    rewrite that waits does the same (v2r_wait_for_frame_interrupt).
+ *    rewrite that waits does the same (v2r_wait_for_frame_interrupt);
+ *  - text_memory: a memory (text_size bytes seen from text_base) where a
+ *    write lands as two word registers say (text_control, text_mask: which
+ *    planes at once, which bits kept). Writes of these registers are then
+ *    noted as any other (and read back), not skipped, and the comparison's
+ *    writes to that memory land as text_targets says (the planes reached,
+ *    offsets from text_base, and the bits changed) with the values the
+ *    comparison wrote to them, else those they had before it. NULL: writing
+ *    these registers skips the comparison;
+ *  - run_begins: called as each run of a comparison begins (the system
+ *    software keeps for the runs a state of its own: the console's cursor).
  */
 typedef struct v2_native_shadow {
     void *context;
@@ -163,6 +173,14 @@ typedef struct v2_native_shadow {
     uint8_t frame_bits;
     uint32_t (*frame_handler)(void *context);
     uint32_t frame_service;
+    uint8_t *text_memory;
+    uint32_t text_base;
+    uint32_t text_size;
+    uint32_t text_control;
+    uint32_t text_mask;
+    unsigned (*text_targets)(uint32_t offset, uint16_t control, uint16_t mask, uint16_t lanes,
+                             uint32_t planes[4], uint16_t *bits);
+    void (*run_begins)(void *context);
 } v2_native_shadow;
 void v2_native_set_shadow(v2_native *n, const v2_native_shadow *shadow);
 

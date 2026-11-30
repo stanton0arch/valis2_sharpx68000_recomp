@@ -255,8 +255,8 @@ static void log_text(v2_hle *h, const char *what, const char *text)
     char printable[512];
 
     hle_printable(text, printable, sizeof printable);
-    V2_LOGI(LOG_TAG, "%s at (%u,%u) colour %u, frame %llu: \"%s\"", what, h->text_x, h->text_y,
-            h->text_color, (unsigned long long)h->m->raster.frame, printable);
+    V2_LOGI(LOG_TAG, "%s at (%u,%u) colour %u, frame %llu: \"%s\"", what, h->console.x,
+            h->console.y, h->console.color, (unsigned long long)h->m->raster.frame, printable);
 }
 
 static bool sjis_lead_byte(unsigned c)
@@ -264,11 +264,31 @@ static bool sjis_lead_byte(unsigned c)
     return (c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xEF);
 }
 
-static void console_newline(v2_hle *h)
+/*
+ * Where console output goes: the console's state, and text VRAM, written
+ * directly, or through the bus of a CPU (cpu set: in a run alone, where the
+ * writes are noted and undone).
+ */
+typedef struct console_out {
+    v2_hle *h;
+    hle_console *c;
+    v2_m68k_cpu *cpu;
+} console_out;
+
+static void console_newline(hle_console *c)
 {
-    h->text_x = 0;
-    if (h->text_y + 1 < CONSOLE_ROWS) {
-        ++h->text_y;
+    c->x = 0;
+    if (c->y + 1 < CONSOLE_ROWS) {
+        ++c->y;
+    }
+}
+
+static void console_write8(const console_out *out, uint32_t offset, uint8_t value)
+{
+    if (out->cpu != NULL) {
+        v2_m68k_write8(out->cpu, 0xE00000u + offset, value);
+    } else {
+        out->h->m->tvram[offset] = value;
     }
 }
 
@@ -277,19 +297,20 @@ static void console_newline(v2_hle *h)
  * _B_COLOR gives the colour (bits 0-1: the planes that receive the glyph),
  * bold (bit 2) and reverse (bit 3).
  */
-static void console_draw(v2_hle *h, unsigned code)
+static void console_draw(const console_out *out, unsigned code)
 {
+    hle_console *c = out->c;
     const v2_font_location where = v2_cgrom_locate16(code);
-    const uint8_t *glyph = h->m->cgrom + where.offset;
-    const unsigned attribute = h->text_color;
+    const uint8_t *glyph = out->h->m->cgrom + where.offset;
+    const unsigned attribute = c->color;
     const unsigned width = where.bytes_per_row;
 
-    if (h->text_x + width > CONSOLE_COLUMNS) {
-        console_newline(h);
+    if (c->x + width > CONSOLE_COLUMNS) {
+        console_newline(c);
     }
     for (unsigned row = 0; row < 16; ++row) {
         unsigned bits = width == 2 ? v2_read_be16(glyph + row * 2u) : glyph[row];
-        const uint32_t offset = ((h->text_y * 16u + row) * 128u + h->text_x) & 0x1FFFFu;
+        const uint32_t offset = ((c->y * 16u + row) * 128u + c->x) & 0x1FFFFu;
 
         if (attribute & 4u) {
             bits |= bits >> 1;
@@ -298,52 +319,98 @@ static void console_draw(v2_hle *h, unsigned code)
             bits = ~bits;
         }
         for (unsigned plane = 0; plane < 2; ++plane) {
-            uint8_t *p = h->m->tvram + plane * 0x20000u + offset;
+            const uint32_t at = plane * 0x20000u + offset;
             const unsigned value = (attribute & (1u << plane)) ? bits : 0u;
 
             if (width == 2) {
-                p[0] = (uint8_t)(value >> 8);
-                p[1] = (uint8_t)value;
+                console_write8(out, at, (uint8_t)(value >> 8));
+                console_write8(out, at + 1u, (uint8_t)value);
             } else {
-                p[0] = (uint8_t)value;
+                console_write8(out, at, (uint8_t)value);
             }
         }
     }
-    h->text_x += width;
+    c->x += width;
 }
 
 /* Handles one byte of console output (Shift-JIS characters come in two bytes). */
-static void console_byte(v2_hle *h, unsigned byte)
+static void console_byte(const console_out *out, unsigned byte)
 {
-    if (h->text_lead != 0) {
-        const unsigned code = h->text_lead << 8 | byte;
+    hle_console *c = out->c;
 
-        h->text_lead = 0;
-        console_draw(h, code);
+    if (c->lead != 0) {
+        const unsigned code = c->lead << 8 | byte;
+
+        c->lead = 0;
+        console_draw(out, code);
         return;
     }
     if (sjis_lead_byte(byte)) {
-        h->text_lead = byte;
+        c->lead = byte;
         return;
     }
     switch (byte) {
     case 0x0D:
-        h->text_x = 0;
+        c->x = 0;
         break;
     case 0x0A:
-        console_newline(h);
+        console_newline(c);
         break;
     case 0x08:
-        if (h->text_x > 0) {
-            --h->text_x;
+        if (c->x > 0) {
+            --c->x;
         }
         break;
     default:
         if (byte >= 0x20) {
-            console_draw(h, byte);
+            console_draw(out, byte);
         }
         break;
     }
+}
+
+/* _B_PUTC (D1.W: one byte, or a whole Shift-JIS code); D0 the cursor after it. */
+static uint32_t console_putc(const console_out *out, unsigned code)
+{
+    if (code > 0xFF) {
+        out->c->lead = 0;
+        console_draw(out, code);
+    } else {
+        console_byte(out, code);
+    }
+    return (uint32_t)out->c->x << 16 | out->c->y;
+}
+
+/* _B_PRINT of the length bytes of text; D0 the cursor after it. */
+static uint32_t console_print(const console_out *out, const char *text, size_t length)
+{
+    for (size_t i = 0; i < length; ++i) {
+        console_byte(out, (unsigned char)text[i]);
+    }
+    return (uint32_t)out->c->x << 16 | out->c->y;
+}
+
+/* _B_COLOR: D1 the attribute (negative: unchanged); D0 the attribute before. */
+static uint32_t console_color(hle_console *c, uint32_t d1)
+{
+    const unsigned previous = c->color;
+
+    if ((int32_t)d1 >= 0) {
+        c->color = d1 & 0xFFu;
+    }
+    return previous;
+}
+
+/* _B_LOCATE: D1, D2 the column and row (D1 = -1: unchanged); D0 the cursor before. */
+static uint32_t console_locate(hle_console *c, uint32_t d1, uint32_t d2)
+{
+    const uint32_t previous = (uint32_t)c->x << 16 | c->y;
+
+    if (d1 != 0xFFFFFFFFu) {
+        c->x = d1 & 0xFFu;
+        c->y = d2 & 0xFFu;
+    }
+    return previous;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -841,53 +908,35 @@ bool iocs_call(v2_hle *h, unsigned number)
         break;
     case 0x20: { /* _B_PUTC: D1.W character (one byte, or a whole Shift-JIS code) */
         const unsigned code = cpu->d[1] & 0xFFFFu;
+        const console_out out = {h, &h->console, NULL};
         char text[3] = {0, 0, 0};
 
         if (code > 0xFF) {
             text[0] = (char)(code >> 8);
             text[1] = (char)code;
-            log_text(h, "_B_PUTC", text);
-            h->text_lead = 0;
-            console_draw(h, code);
         } else {
             text[0] = (char)code;
-            log_text(h, "_B_PUTC", text);
-            console_byte(h, code);
         }
-        set_d0(h, (uint32_t)h->text_x << 16 | h->text_y);
+        log_text(h, "_B_PUTC", text);
+        set_d0(h, console_putc(&out, code));
         break;
     }
     case 0x21: { /* _B_PRINT */
+        const console_out out = {h, &h->console, NULL};
         char text[256];
         const size_t length = hle_read_string(h, cpu->a[1], text, sizeof text);
 
         log_text(h, "_B_PRINT", text);
-        for (size_t i = 0; i < length; ++i) {
-            console_byte(h, (unsigned char)text[i]);
-        }
+        set_d0(h, console_print(&out, text, length));
         cpu->a[1] += (uint32_t)length + 1u;
-        set_d0(h, (uint32_t)h->text_x << 16 | h->text_y);
         break;
     }
-    case 0x22: { /* _B_COLOR */
-        const unsigned previous = h->text_color;
-
-        if ((int32_t)cpu->d[1] >= 0) {
-            h->text_color = cpu->d[1] & 0xFFu;
-        }
-        set_d0(h, previous);
+    case 0x22: /* _B_COLOR */
+        set_d0(h, console_color(&h->console, cpu->d[1]));
         break;
-    }
-    case 0x23: { /* _B_LOCATE */
-        const uint32_t previous = (uint32_t)h->text_x << 16 | h->text_y;
-
-        if (cpu->d[1] != 0xFFFFFFFFu) {
-            h->text_x = cpu->d[1] & 0xFFu;
-            h->text_y = cpu->d[2] & 0xFFu;
-        }
-        set_d0(h, previous);
+    case 0x23: /* _B_LOCATE */
+        set_d0(h, console_locate(&h->console, cpu->d[1], cpu->d[2]));
         break;
-    }
     case 0x3B: /* _JOYGET */
         set_d0(h, m->joystick[cpu->d[1] & 1u]);
         break;
@@ -1234,12 +1283,29 @@ bool iocs_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, unsigned number, uint16_t *in
         cpu->d[0] = 0;
         *inputs = 0;
         return true;
-    case 0x22: /* _B_COLOR */
-        cpu->d[0] = h->text_color;
+    case 0x20: { /* _B_PUTC: drawn through the CPU's bus, on the console of the run */
+        const console_out out = {h, &h->shadow_console, cpu};
+
+        cpu->d[0] = console_putc(&out, cpu->d[1] & 0xFFFFu);
         *inputs = IN_D1;
         return true;
-    case 0x23: /* _B_LOCATE */
-        cpu->d[0] = (uint32_t)h->text_x << 16 | h->text_y;
+    }
+    case 0x21: { /* _B_PRINT: likewise */
+        const console_out out = {h, &h->shadow_console, cpu};
+        char text[256];
+        const size_t length = hle_read_string(h, cpu->a[1], text, sizeof text);
+
+        cpu->d[0] = console_print(&out, text, length);
+        *inputs = IN_A1;
+        cpu->a[1] += (uint32_t)length + 1u;
+        return true;
+    }
+    case 0x22: /* _B_COLOR, on the console of the run */
+        cpu->d[0] = console_color(&h->shadow_console, cpu->d[1]);
+        *inputs = IN_D1;
+        return true;
+    case 0x23: /* _B_LOCATE, likewise */
+        cpu->d[0] = console_locate(&h->shadow_console, cpu->d[1], cpu->d[2]);
         *inputs = IN_D1 | IN_D2;
         return true;
     case 0x3B: /* _JOYGET */
@@ -1291,10 +1357,11 @@ bool iocs_shadow_call(v2_hle *h, v2_m68k_cpu *cpu, unsigned number, uint16_t *in
 
 void iocs_init(v2_hle *h)
 {
-    h->text_x = 0;
-    h->text_y = 0;
-    h->text_color = 3;
-    h->text_lead = 0;
+    h->console.x = 0;
+    h->console.y = 0;
+    h->console.color = 3;
+    h->console.lead = 0;
+    h->shadow_console = h->console;
     h->cursor_on = true;
     h->apage = 0;
     memset(h->keys, 0, sizeof h->keys);

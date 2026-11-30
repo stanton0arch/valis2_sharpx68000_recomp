@@ -247,6 +247,15 @@ enum {
 };
 unsigned v2_machine_register_kind(const v2_machine *m, uint32_t address);
 
+/*
+ * Where a write to text VRAM lands, given CRTC R21 and R23: the planes it
+ * reaches (byte offsets of the words from the start of text VRAM; offset is
+ * that of the address written) and the bits of each word it changes (lanes:
+ * $FF00 or $00FF for a byte, $FFFF for a word). Returns how many planes.
+ */
+unsigned v2_machine_text_targets(uint32_t offset, uint16_t r21, uint16_t r23, uint16_t lanes,
+                                 uint32_t planes[4], uint16_t *bits);
+
 /* Bus accesses as the CPU makes them (I/O side effects included), for the system services. */
 uint8_t v2_bus_read8(v2_machine *m, uint32_t address);
 uint16_t v2_bus_read16(v2_machine *m, uint32_t address);

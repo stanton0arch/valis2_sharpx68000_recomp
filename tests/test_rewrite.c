@@ -27,13 +27,19 @@ enum {
     STACK = 0x8000,
     RETURN = 0x3000,
     SPAN = 0x1000,                         /* the toy module: $2000-$2FFF */
-    SYSTEM = 0xFE0000,                     /* the system software's entry points */
-    TRAP15_ENTRY = SYSTEM + 0x200 + 2 * 47 /* where TRAP #15 goes */
+    SYSTEM = 0xFE0000,                      /* the system software's entry points */
+    TRAP15_ENTRY = SYSTEM + 0x200 + 2 * 47, /* where TRAP #15 goes */
+    TEXT = 0xE00000,                        /* a text memory of four planes ($40 bytes each) */
+    TEXT_PLANE = 0x40,
+    TEXT_SIZE = 4 * TEXT_PLANE,
+    TEXT_MASK = 0xE8002E /* with MAPPING, the registers of the text memory */
 };
 
 typedef struct toy_memory {
     uint8_t ram[RAM];
     uint8_t video[VIDEO_SIZE];
+    uint8_t text[TEXT_SIZE];
+    uint16_t text_control; /* MAPPING as written */
     uint8_t stored[8];
     unsigned device_reads;
     unsigned device_writes;
@@ -56,7 +62,50 @@ static uint8_t t_value8(const toy_memory *m, uint32_t a)
     if (a >= STORED && a < STORED + 8) {
         return m->stored[a - STORED];
     }
+    if (a >= TEXT && a < TEXT + TEXT_SIZE) {
+        return m->text[a - TEXT];
+    }
+    if ((a & ~1u) == MAPPING) {
+        return (uint8_t)((a & 1u) ? m->text_control : m->text_control >> 8);
+    }
     return 0xFF;
+}
+
+/*
+ * Where a write to the text memory lands: with MAPPING bit 8 set, on the
+ * planes of its bits 4-7 at once (no bit mask in this toy).
+ */
+static unsigned t_text_targets(uint32_t offset, uint16_t control, uint16_t mask, uint16_t lanes,
+                               uint32_t planes[4], uint16_t *bits)
+{
+    unsigned count = 0;
+
+    (void)mask;
+    *bits = lanes;
+    if ((control & 0x100u) == 0) {
+        planes[count++] = offset & ~1u;
+        return count;
+    }
+    for (unsigned p = 0; p < 4; ++p) {
+        if (control & (0x10u << p)) {
+            planes[count++] = p * TEXT_PLANE + (offset & (TEXT_PLANE - 2u));
+        }
+    }
+    return count;
+}
+
+static void t_text_write(toy_memory *m, uint32_t a, uint16_t value, uint16_t lanes)
+{
+    uint32_t planes[4];
+    uint16_t bits;
+    const unsigned count = t_text_targets(a - TEXT, m->text_control, 0, lanes, planes, &bits);
+
+    for (unsigned i = 0; i < count; ++i) {
+        uint8_t *p = m->text + planes[i];
+        const uint16_t old = v2_read_be16(p);
+
+        v2_write_be16(p, (uint16_t)((old & ~bits) | (value & bits)));
+    }
 }
 
 static uint8_t t_read8(void *context, uint32_t a)
@@ -82,6 +131,15 @@ static void t_write8(void *context, uint32_t a, uint8_t v)
 {
     toy_memory *m = context;
 
+    if (a >= TEXT && a < TEXT + TEXT_SIZE) {
+        t_text_write(m, a, (a & 1u) ? v : (uint16_t)(v << 8), (a & 1u) ? 0x00FF : 0xFF00);
+        return;
+    }
+    if ((a & ~1u) == MAPPING) {
+        m->text_control = (a & 1u) ? (uint16_t)((m->text_control & 0xFF00u) | v)
+                                   : (uint16_t)((m->text_control & 0x00FFu) | (unsigned)v << 8);
+        return;
+    }
     if (a < RAM) {
         m->ram[a] = v;
     } else if (a >= VIDEO && a < VIDEO + VIDEO_SIZE) {
@@ -95,6 +153,10 @@ static void t_write8(void *context, uint32_t a, uint8_t v)
 
 static void t_write16(void *context, uint32_t a, uint16_t v)
 {
+    if (a >= TEXT && a < TEXT + TEXT_SIZE) {
+        t_text_write(context, a, v, 0xFFFF);
+        return;
+    }
     t_write8(context, a, (uint8_t)(v >> 8));
     t_write8(context, a + 1, (uint8_t)v);
 }
@@ -110,8 +172,7 @@ static size_t t_fetch(void *context, uint32_t a, uint8_t *out, size_t capacity)
 static bool t_is_memory(void *context, uint32_t a, bool write)
 {
     (void)context;
-    (void)write;
-    return a >= VIDEO && a < VIDEO + VIDEO_SIZE;
+    return (a >= VIDEO && a < VIDEO + VIDEO_SIZE) || (!write && a >= TEXT && a < TEXT + TEXT_SIZE);
 }
 
 /* The machine and system services of the comparisons (v2_native_set_shadow). */
@@ -190,13 +251,14 @@ enum {
     TOY_MASK,
     TOY_WAIT,
     TOY_TICK,
+    TOY_TEXT,
     TOY_COUNT
 };
 
 static v2_native_rewrite *g_toy_rewrites[TOY_COUNT];
 static const uint32_t g_toy_entries[TOY_COUNT] = {
     0x2000, 0x2100, 0x2200, 0x2300, 0x2400, 0x2500, 0x2600, 0x2700, 0x2800, 0x2802,
-    0x2900, 0x2A00, 0x2A06, 0x2B00, 0x2B02, 0x2C00, 0x2D00, 0x2E00, 0x2F00, 0x2F80};
+    0x2900, 0x2A00, 0x2A06, 0x2B00, 0x2B02, 0x2C00, 0x2D00, 0x2E00, 0x2F00, 0x2F80, 0x2FC0};
 /* One per word of the module, filled by make_toy_entries(). */
 static v2_native_entry g_toy_entry_table[SPAN / 2];
 
@@ -402,11 +464,24 @@ static void toy_tick(v2_m68k_cpu *c)
     v2_m68k_return_from_exception(c);
 }
 
+/* MAPPING: planes 0 and 1 at once; D0.w to the text memory (+$10); MAPPING back to 0; D3 read from plane 1. */
+static void toy_text(v2_m68k_cpu *c)
+{
+    TOY_HOOK(TOY_TEXT, toy_text);
+    v2n_wr16(c, MAPPING, 0x130);
+    v2n_wr16(c, TEXT + 0x10, c->d[0]);
+    v2n_wr16(c, MAPPING, 0);
+    c->d[3] = v2n_rd16(c, TEXT + TEXT_PLANE + 0x10);
+    c->cycles += 40;
+    c->pc = v2n_pop32(c);
+}
+
 static const v2_native_fn g_toy_functions[TOY_COUNT] = {
     toy_store,     toy_video,    toy_device,       toy_trap,  toy_loop,
     toy_registers, toy_readback, toy_mapping,      toy_trap0, toy_trap0_after,
     toy_handler,   toy_caller,   toy_caller_after, toy_iocs,  toy_iocs_after,
-    toy_status,    toy_frame,    toy_mask,         toy_wait,  toy_tick};
+    toy_status,    toy_frame,    toy_mask,         toy_wait,  toy_tick,
+    toy_text};
 
 static const v2_native_module g_toy = {"TOY",
                                        0,
@@ -708,6 +783,23 @@ static void rw_wait_any(v2r_ctx *r)
     v2r_wr16(r, AFTER_COUNT, (uint16_t)v2r_d(r, 0));
 }
 
+static void rw_text(v2r_ctx *r)
+{
+    v2r_wr16(r, MAPPING, 0x130);
+    v2r_wr16(r, TEXT + 0x10, (uint16_t)v2r_d(r, 0));
+    v2r_wr16(r, MAPPING, 0);
+    v2r_set_d(r, 3, v2r_rd16(r, TEXT + TEXT_PLANE + 0x10));
+}
+
+/* Plane 0 alone: plane 1 keeps its word, D3 reads it. */
+static void rw_text_one_plane(v2r_ctx *r)
+{
+    v2r_wr16(r, MAPPING, 0x110);
+    v2r_wr16(r, TEXT + 0x10, (uint16_t)v2r_d(r, 0));
+    v2r_wr16(r, MAPPING, 0);
+    v2r_set_d(r, 3, v2r_rd16(r, TEXT + TEXT_PLANE + 0x10));
+}
+
 static uint32_t g_relocated[2];
 
 static void rw_reloc(v2r_ctx *r)
@@ -767,6 +859,8 @@ static void reset_memory(void)
 
 /* With the services of v2_native_set_shadow (else the memory map only), and D4 for the call. */
 static bool g_full_shadow;
+/* With the text memory described to the comparisons (its writes follow MAPPING). */
+static bool g_text_shadow;
 static uint32_t g_d4;
 /* The status register of the call; entered as an exception, with this SR in the frame. */
 static uint16_t g_sr = V2_SR_S | 0x0700;
@@ -795,9 +889,24 @@ static void call(const v2_native_module *module, v2_native_fn f, uint32_t entry,
         v2_native_program_loaded(n, module->name, module->text, module->text_size, 0);
     }
     if (g_full_shadow) {
-        const v2_native_shadow shadow = {NULL,  t_is_memory, t_peek,          t_kind, t_system_call,
-                                         FRAME, 0x10,        t_frame_handler, 0};
+        v2_native_shadow shadow;
 
+        memset(&shadow, 0, sizeof shadow);
+        shadow.is_memory = t_is_memory;
+        shadow.read_register = t_peek;
+        shadow.register_kind = t_kind;
+        shadow.system_call = t_system_call;
+        shadow.frame_register = FRAME;
+        shadow.frame_bits = 0x10;
+        shadow.frame_handler = t_frame_handler;
+        if (g_text_shadow) {
+            shadow.text_memory = g_mem.text;
+            shadow.text_base = TEXT;
+            shadow.text_size = TEXT_SIZE;
+            shadow.text_control = MAPPING;
+            shadow.text_mask = TEXT_MASK;
+            shadow.text_targets = t_text_targets;
+        }
         v2_native_set_shadow(n, &shadow);
         cpu.hook = t_hook;
         cpu.hook_start = SYSTEM;
@@ -840,6 +949,8 @@ static bool same_machine(const outcome *a, const outcome *b)
            a->cpu.sr == b->cpu.sr && a->cpu.cycles == b->cpu.cycles &&
            memcmp(a->memory.ram, b->memory.ram, sizeof a->memory.ram) == 0 &&
            memcmp(a->memory.video, b->memory.video, sizeof a->memory.video) == 0 &&
+           memcmp(a->memory.text, b->memory.text, sizeof a->memory.text) == 0 &&
+           a->memory.text_control == b->memory.text_control &&
            memcmp(a->memory.stored, b->memory.stored, sizeof a->memory.stored) == 0 &&
            a->memory.device_reads == b->memory.device_reads &&
            a->memory.device_writes == b->memory.device_writes &&
@@ -1100,6 +1211,28 @@ static void test_handlers(void)
  * doing nothing, and each time the rewrite says it waits for it. The real
  * run gets no interrupt and waits up to its stop.
  */
+/* Writes to the text memory through several planes at once, MAPPING written in the run. */
+static void test_text_memory(void)
+{
+    const v2r_routine right = ROUTINE(0x2FC0, rw_text, 0, false);
+    const v2r_routine wrong = ROUTINE(0x2FC0, rw_text_one_plane, 0, false);
+    outcome alone;
+
+    g_full_shadow = true;
+    g_text_shadow = true;
+    call(&g_toy, toy_text, 0x2FC0, NULL, &alone);
+    CHECK(v2_read_be16(alone.memory.text + 0x10) == 0x3344);
+    CHECK(v2_read_be16(alone.memory.text + TEXT_PLANE + 0x10) == 0x3344);
+    CHECK(v2_read_be16(alone.memory.text + 2 * TEXT_PLANE + 0x10) == 0);
+    CHECK(alone.cpu.d[3] == 0x3344 && alone.memory.text_control == 0);
+    expect(toy_text, 0x2FC0, &right, 1, 0, 0);
+    expect(toy_text, 0x2FC0, &wrong, 0, 1, 0);
+    /* Without the text memory described, MAPPING changes how memory behaves: skipped. */
+    g_text_shadow = false;
+    expect(toy_text, 0x2FC0, &right, 0, 0, 1);
+    g_full_shadow = false;
+}
+
 static void test_frame_interrupt(void)
 {
     v2r_routine right = ROUTINE(0x2F00, rw_wait, 0, false);
@@ -1179,6 +1312,7 @@ void test_rewrite(void)
     test_frame_wait();
     test_handlers();
     test_frame_interrupt();
+    test_text_memory();
     test_attachment();
     test_relocation();
 }

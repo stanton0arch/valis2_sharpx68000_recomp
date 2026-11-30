@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "test.h"
+#include "valis2/act.h"
 #include "valis2/scenery.h"
 #include "valis2/valis2.h"
 #include "valis2/visual.h"
@@ -102,6 +103,36 @@ void test_valis2(void)
         }
         CHECK(handlers == 10);      /* the frame interrupts, left by RTE */
         CHECK(handlers_act5 == 15); /* those of ACT5 */
+    }
+    /* The act and its screens. */
+    {
+        static const struct {
+            const v2r_routine *table;
+            const size_t *count;
+            size_t expected;
+        } act[] = {
+            {v2_file_system_table, &v2_file_system_table_count, 18},
+            {v2_file_loading_table, &v2_file_loading_table_count, 15},
+            {v2_status_bar_table, &v2_status_bar_table_count, 28},
+            {v2_act_loading_table, &v2_act_loading_table_count, 30},
+            {v2_yuko_death_table, &v2_yuko_death_table_count, 17},
+            {v2_equipment_table, &v2_equipment_table_count, 90},
+            {v2_map_objects_table, &v2_map_objects_table_count, 16},
+            {v2_act_frame_table, &v2_act_frame_table_count, 59},
+        };
+        size_t total = 0;
+        unsigned handlers_act = 0;
+
+        for (size_t t = 0; t < sizeof act / sizeof act[0]; ++t) {
+            CHECK(*act[t].count == act[t].expected);
+            CHECK(holds(all, count, act[t].table, *act[t].count));
+            total += *act[t].count;
+            for (size_t i = 0; i < *act[t].count; ++i) {
+                handlers_act += act[t].table[i].handler ? 1u : 0u;
+            }
+        }
+        CHECK(total == 273);
+        CHECK(handlers_act == 2); /* the equipment screen's palette, the frame counter */
     }
     /* The same table comes back on a second call. */
     {

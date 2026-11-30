@@ -253,7 +253,12 @@ IOCS calls that install an interrupt handler (`_OPMINTST`, `_TIMERDST`,
 registers. A disk read (`_B_READ`) is completed at once: the sectors are read
 from the disk image and written through the processor's bus, so that they are
 compared and undone like the run's own writes (the drive's timing is not
-touched).
+touched); so is the text the console prints (`_B_PRINT`, `_B_PUTC`), each run
+starting from the system's cursor and colour (`_B_LOCATE` and `_B_COLOR` move
+the run's own). Text VRAM written to several planes at once or through its bit
+mask (CRTC R21 and R23, themselves written in the run and noted) lands as it
+would on the machine. The exception frames a run pushes are never compared,
+including those that go to the system's stack after a return to user mode.
 
 Rewritten so far:
 
@@ -294,6 +299,14 @@ Rewritten so far:
 | `visual_act3.c` | The scene of act 3: its script steps, its 14 effects (flip-books, scrolls and flashing by frame interrupt), its 18 set pieces (pictures put up, files loaded, animations chosen), its 5 frame interrupts (17 routines, 7 set pieces compared within the steps) |
 | `visual_act4.c` | The scene of act 4: its script steps (with a palette shown after a delay), its 7 effects, its 23 set pieces (one in a 256-dot wide mode), its 5 frame interrupts (15 routines, 14 set pieces compared within the steps) |
 | `visual_act5.c` | The scene of act 5: its script steps (waits after a character set by the script, animations stopped), its 19 effects (files read and kept packed, scrolls, flashes and pictures in turn by frame interrupt, the waits for them, a fade to white), its 61 set pieces (pictures put up, flip-books, a lightning, a dissolve a point of each 4x4 cell at a time, three in a 256-dot wide mode), its 15 frame interrupts and the 25 routines they call (78 routines, 25 set pieces compared within the steps) |
+| `file_system.c` | VAL1's second file reader: a copy of each floppy drive's root directory and FAT (unpacked from 12 bits to words), a file found and read sector after sector, the disk in a drive told by its DISKNO.TXT, a window asking for the right one (18 routines) |
+| `file_loading.c` | Files read by number (the list of names gives their name, disk and drive); pictures made of several files (packed, unpacked or packed by runs; 256- or 16-colour palettes), drawn a byte or a nibble a dot, at once or in eight steps, or kept in text VRAM (15 routines) |
+| `status_bar.c` | The status bar in text VRAM: its pictures read at start, the weapon, its level, the magic, the counter, Yuko's health and an enemy's on two gauges (an enemy's of no segment draws 65536 of them, as the game does) (28 routines) |
+| `act_loading.c` | The files of an act and what is made of them: Yuko's patterns for her suit, the weapons' patterns, palettes and scripts, the scripts of the objects, the maps of the scene, the objects' patterns and palettes, the map's blocks as BG cells; the messages printed by the console (30 routines) |
+| `yuko_death.c` | The scene played when Yuko dies: two figures of six sprites moved along lists of steps or toward points, a step every few frames (17 routines) |
+| `equipment.c` | The equipment screen: its three menus and their cursor (keys, or the mouse), the weapon, suit and magic chosen (a suit refused under the health lost), the suit's numbers, its pictures, palettes turned by a frame interrupt, the CRTC and screen set up and back (90 routines) |
+| `map_objects.c` | The objects placed on the map of a scene: the blocks that come into view at the edges looked at by the scanners of the scene, the objects found spawned (16 routines) |
+| `act_frame.c` | The act around its frame loop: a scene prepared (music, scroll margins, maps, objects, the screen faded in), the end of a frame (the scene's end, the developer keys, the wait for the frame, the scroll registers, the points), the pause, the way to and from the equipment screen, the HELP key's two modes, the sequence when Yuko dies (59 routines; the frame loop itself stays translated) |
 
 ## Running
 

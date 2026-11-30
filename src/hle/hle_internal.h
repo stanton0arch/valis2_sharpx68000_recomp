@@ -90,6 +90,13 @@ typedef struct hle_wait {
     uint64_t until;  /* CPU cycle at which the call completes */
 } hle_wait;
 
+/* The console's cursor and colour (IOCS _B_LOCATE, _B_COLOR, _B_PRINT...). */
+typedef struct hle_console {
+    unsigned x, y;
+    unsigned color;
+    unsigned lead; /* first byte of a Shift-JIS character being output, or 0 */
+} hle_console;
+
 struct v2_hle {
     v2_machine *m;
     v2_disk_set *disks;
@@ -110,9 +117,8 @@ struct v2_hle {
     uint32_t dos_caller; /* address of the DOS call being served */
 
     /* IOCS */
-    unsigned text_x, text_y;
-    unsigned text_color;
-    unsigned text_lead; /* first byte of a Shift-JIS character being output, or 0 */
+    hle_console console;
+    hle_console shadow_console; /* that of the runs alone (v2_hle_shadow_begin) */
     bool cursor_on;
     bool font_size_warned;
     unsigned apage;

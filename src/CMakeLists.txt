@@ -100,12 +100,18 @@ target_link_libraries(v2_native PUBLIC v2_m68k v2_base PRIVATE v2_options)
 
 # The game's code rewritten in C, routine by routine (checked against the translated code).
 add_library(v2_valis2 STATIC
+    valis2/act_frame.c
+    valis2/act_loading.c
     valis2/collisions.c
     valis2/controls.c
     valis2/display_libraries.c
+    valis2/equipment.c
+    valis2/file_loading.c
+    valis2/file_system.c
     valis2/files.c
     valis2/items.c
     valis2/lzss.c
+    valis2/map_objects.c
     valis2/object_actions.c
     valis2/object_commands.c
     valis2/object_motion.c
@@ -124,6 +130,7 @@ add_library(v2_valis2 STATIC
     valis2/sound_driver.c
     valis2/sound_drivers.c
     valis2/sound_glang.c
+    valis2/status_bar.c
     valis2/text.c
     valis2/visual_act3.c
     valis2/visual_act4.c
@@ -133,6 +140,7 @@ add_library(v2_valis2 STATIC
     valis2/valis2.c
     valis2/yuko.c
     valis2/yuko_commands.c
+    valis2/yuko_death.c
     valis2/yuko_magic.c
     valis2/yuko_scenery.c
     valis2/yuko_state.c)

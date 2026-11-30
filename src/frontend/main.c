@@ -1098,6 +1098,13 @@ static uint32_t shadow_frame_handler(void *context)
     return v2_hle_frame_handler(s->hle);
 }
 
+static void shadow_run_begins(void *context)
+{
+    session *s = context;
+
+    v2_hle_shadow_begin(s->hle);
+}
+
 /*
  * The native code of the game's programs, unless the game is to be
  * interpreted: on request, without native code in this build, or for a
@@ -1146,6 +1153,15 @@ static bool start_native(session *s, char *message, size_t capacity)
         /* The frame interrupt of IOCS _VDISPST (service $100 + its number, see the HLE). */
         shadow.frame_handler = shadow_frame_handler;
         shadow.frame_service = 0x100u + 0x6Cu;
+        /* Text VRAM: simultaneous planes and bit mask by CRTC R21 and R23. */
+        shadow.text_memory = s->machine.tvram;
+        shadow.text_base = 0xE00000u;
+        shadow.text_size = V2_TVRAM_SIZE;
+        shadow.text_control = 0xE8002Au;
+        shadow.text_mask = 0xE8002Eu;
+        shadow.text_targets = v2_machine_text_targets;
+        /* The console's cursor and colour, kept for each run by the system software. */
+        shadow.run_begins = shadow_run_begins;
         v2_native_set_shadow(s->native, &shadow);
         v2_native_attach_rewrites(s->native, routines, count);
     } else {
