@@ -134,10 +134,13 @@ static void object_copy_pattern(v2r_ctx *r)
         (o_rd32(r, V_PCG_SOURCE) + (uint32_t)o_rd8(r, V_PCG_FRAME) * PATTERN_SIZE) & 0xFFFFFFu;
     const uint32_t offset = (uint32_t)o_rd16(r, V_PCG_PATTERN) * PATTERN_SIZE;
     const uint32_t to = (PCG + offset) & 0xFFFFFFu;
+    /* Longs moved from one to the other in a row: about 5 cycles a word. */
+    const unsigned cost = v2r_access_cost(r, 5);
 
     for (uint32_t i = 0; i < PATTERN_SIZE; i += 4) {
         o_wr32(r, to + i, o_rd32(r, from + i));
     }
+    v2r_access_cost(r, cost);
     v2r_set_d(r, 0, offset);
     v2r_set_a(r, 0, from + PATTERN_SIZE);
     v2r_set_a(r, 1, to + PATTERN_SIZE);

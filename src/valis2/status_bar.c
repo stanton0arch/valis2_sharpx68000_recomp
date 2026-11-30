@@ -102,6 +102,8 @@ static void status_draw(v2r_ctx *r)
     uint32_t d3 = 0;
     uint32_t d4 = 0;
     uint32_t d5 = v2r_d(r, 5);
+    /* Each byte of the picture split into four planes bit by bit: much work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 92);
 
     status_address(r);
     from = rd32(r, V_BAR_SOURCE);
@@ -162,6 +164,7 @@ static void status_draw(v2r_ctx *r)
     v2r_set_d(r, 5, d5);
     v2r_set_d(r, 6, 0xFFFF);
     v2r_set_d16(r, 7, 0xFFFF);
+    v2r_access_cost(r, cost);
 }
 
 /* A picture of the bar drawn: place, picture, lines and width (in bytes of a plane). */

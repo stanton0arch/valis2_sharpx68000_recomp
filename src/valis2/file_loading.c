@@ -281,10 +281,13 @@ static void unpack_glang(v2r_ctx *r, const picture_copy *c, uint32_t stack)
     uint8_t flags = 0;
     uint8_t bit = 0x80;
 
+    unsigned cost;
+
     if (rd16(r, c->unpack_flag) == 0) {
         v2r_call(r, G_UNPACK);
         return;
     }
+    cost = v2r_access_cost(r, 35); /* a bit tested, the end tested, at each byte */
     wr32(r, G_UNPACK_STACK, stack - 60u); /* below the 15 registers saved */
     in = rd32(r, c->unpack_from) + 4u;
     size = rd32(r, in);
@@ -361,6 +364,7 @@ static void unpack_glang(v2r_ctx *r, const picture_copy *c, uint32_t stack)
         }
     }
     v2r_set_a(r, 0, out);
+    v2r_access_cost(r, cost);
 }
 
 /*

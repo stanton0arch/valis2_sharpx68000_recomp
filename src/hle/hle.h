@@ -106,6 +106,15 @@ typedef void (*v2_hle_program_observer)(void *context, const char *name, uint32_
 void v2_hle_set_program_observer(v2_hle *h, v2_hle_program_observer observer, void *context);
 
 /*
+ * The return address a call to the system stacked, as the game's code would
+ * have it (the game's routines rewritten in C stack addresses of their own,
+ * see v2_native_return_site): the system recognises some of the game's calls
+ * by where they are made. Optional; without it, the address as stacked.
+ */
+typedef uint32_t (*v2_hle_return_site)(void *context, uint32_t address);
+void v2_hle_set_return_site(v2_hle *h, v2_hle_return_site site, void *context);
+
+/*
  * For runs of the game's code that are undone afterwards (comparisons of
  * rewritten routines): the CPU reached pc in the system's entry points.
  * When the call there needs nothing but the CPU's registers to complete

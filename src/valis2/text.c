@@ -17,6 +17,7 @@
  * one, up to ENDSM, run only for that character) and may keep it from being
  * drawn; ENDSEI then draws it (unless kept) and goes on with the next one.
  */
+#include "valis2/delays.h"
 #include "valis2/display.h"
 #include "valis2/routines.h"
 
@@ -138,6 +139,7 @@ static void text_pause(v2r_ctx *r, const display_library *d)
             return;
         }
     }
+    v2r_delay(r, delay_count_down(0xA000)); /* about 74 ms */
     v2r_set_d(r, 0, 0);
 }
 
@@ -454,6 +456,7 @@ static void command_moji(v2r_ctx *r)
         delay = arg(r, s, SCRIPT_ARG5);
         v2r_set_d16(r, 1, delay);
         if (delay != 0) {
+            v2r_delay(r, delay_nop_loops(delay, 0xFFFF));
             v2r_set_d16(r, 0, 0xFFFF);
             v2r_set_d16(r, 1, 0xFFFF);
         }

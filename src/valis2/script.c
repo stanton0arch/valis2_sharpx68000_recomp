@@ -82,7 +82,7 @@ void script_read_word(v2r_ctx *r, const script_engine *s)
  * when found; else D0.w = 7 minus the place of the last difference, A0 on
  * the word, A1 past that difference, A2 past the last entry tried.
  */
-void script_find_word(v2r_ctx *r, const script_engine *s, uint32_t table)
+static void find_word(v2r_ctx *r, const script_engine *s, uint32_t table)
 {
     uint32_t entry = table;
     uint16_t index = 0;
@@ -112,6 +112,15 @@ void script_find_word(v2r_ctx *r, const script_engine *s, uint32_t table)
         }
         entry += ENTRY_SIZE;
     }
+}
+
+void script_find_word(v2r_ctx *r, const script_engine *s, uint32_t table)
+{
+    /* Its loops over the letters and the entries: much work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 38);
+
+    find_word(r, s, table);
+    v2r_access_cost(r, cost);
 }
 
 /* The first word of the line being compiled, looked up among the keywords. */
@@ -587,6 +596,7 @@ void script_skip_past(v2r_ctx *r, uint32_t pattern)
 {
     uint32_t text = v2r_a(r, 0);
     uint32_t at = pattern;
+    const unsigned cost = v2r_access_cost(r, 16); /* (the pattern's byte read once by the game) */
 
     while (v2r_rd8(r, at) != 0) {
         const uint8_t expected = v2r_rd8(r, at++);
@@ -597,6 +607,7 @@ void script_skip_past(v2r_ctx *r, uint32_t pattern)
     }
     v2r_set_a(r, 0, text);
     v2r_set_a(r, 2, at);
+    v2r_access_cost(r, cost);
 }
 
 /* The routine: the pattern in A1. */

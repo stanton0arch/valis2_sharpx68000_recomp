@@ -328,6 +328,8 @@ static void fs_unpack_fat(v2r_ctx *r, const fs_copy *c)
     uint32_t to = rd32(r, c->fat_table);
     uint32_t d2 = 0;
     uint32_t d3 = 0;
+    /* Rotations and masks of each entry: much work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 56);
 
     for (unsigned group = 0; group < FAT_GROUPS; ++group) {
         /* Entry 0: the first byte, and the low half of the second. */
@@ -360,6 +362,7 @@ static void fs_unpack_fat(v2r_ctx *r, const fs_copy *c)
     v2r_set_d(r, 3, d3);
     v2r_set_d16(r, 4, 0x10);
     v2r_set_d(r, 5, 0);
+    v2r_access_cost(r, cost);
 }
 
 /* A drive's directory and FAT read and unpacked. */

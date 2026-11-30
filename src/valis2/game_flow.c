@@ -1,10 +1,11 @@
 /*
- * The game's flow in VAL1 (game.h): its start, the sequence of the scenes,
- * the save, the windows between the acts, the sound effects loaded.
+ * The game's flow in VAL1 (game.h): the program's main loop, its start, the
+ * sequence of the scenes, the save, the windows between the acts, the sound
+ * effects loaded.
  *
- * The program's main loop ($080000) and the act's frame loop stay
- * translated: they run for the whole game or a whole scene, which no
- * comparison can follow.
+ * The main loop ($080000) runs for the whole game: no comparison can follow
+ * it (it is skipped, over its budget); it runs only in place of the
+ * translated code (native/rewrite.h).
  */
 #include "valis2/game.h"
 
@@ -81,7 +82,19 @@ enum {
     FS_SIZE = 0x08C83C,
     FS_NAME = 0x08CA38,
     FS_TO = 0x08CC78,
-    HANG = 0x080168 /* nop; bra: the program stops there */
+    HANG = 0x080168, /* nop; bra: the program stops there */
+    MODE_8_CLEARED = 0x08C26C,
+    DRIVE_A = 0x08C1D6, /* a drive's directory and FAT read (file_system.c) */
+    DRIVE_B = 0x08C210,
+    NAMES_LOAD = 0x090D70, /* HNAME.TXT (file_loading.c) */
+    STAGE_MUSIC = 0x080DA4,
+    STAGE_MESSAGE = 0x081792,
+    ACT_SETUP = 0x080DE4,
+    ACT_LOOP = 0x080ED2, /* the act's frame loop, up to the scene's end (act_frame.c) */
+    DEATH_SEQUENCE = 0x0801DE,
+    V_YUKO_DEAD = 0x098F70,
+    WATCH_KEY_TESTS = 0x0801A2, /* watched by the system: its start options (hle_watch.h) */
+    WATCH_KEYS_READ = 0x0801AE
 };
 
 static uint16_t rd16(v2r_ctx *r, uint32_t address)
@@ -422,14 +435,20 @@ static void stage_from_command_line(v2r_ctx *r)
     wr16(r, V_STAGE, d0);
 }
 
-/* SHIFT and W held at the start: the developer menu (unless a scene was given). */
+/*
+ * SHIFT and W held at the start: the developer menu (unless a scene was
+ * given). The system software watches the routine's start and the place
+ * after its key tests (it holds keys for the start options meanwhile).
+ */
 static void check_developer_menu(v2r_ctx *r)
 {
+    v2r_watch(r, WATCH_KEY_TESTS);
     v2r_call(r, SHIFT_HELD);
     if ((uint16_t)v2r_d(r, 0) == 0) {
         return;
     }
     developer_shift_w(r);
+    v2r_watch(r, WATCH_KEYS_READ);
     if ((uint16_t)v2r_d(r, 0) == 0) {
         return;
     }
@@ -920,17 +939,69 @@ static void kysmp_stop(v2r_ctx *r)
     kysmp_switch(r, 0, 0, true);
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * The main loop
+ */
+
+/*
+ * VAL1's entry point, for the whole game: the screen and the drives made
+ * ready (the registers the system gave kept: A2 holds the command line), the
+ * start (checks, music mode, command line, developer menu, start screen, the
+ * first scene), then the scenes one after the other. A scene: Yuko's suit,
+ * the status bar, the music, the message, Yuko herself, the act prepared and
+ * played to its end; when she died, its death sequence and the game again
+ * from the state kept at the scene's start; else what follows the scene (a
+ * cutscene, a visual scene, the save menu), and the next scene.
+ */
+static void val1_main(v2r_ctx *r)
+{
+    const game_registers kept = game_keep(r);
+
+    v2r_call(r, MODE_8_CLEARED);
+    v2r_call(r, TEXT_PALETTE_INIT);
+    v2r_call(r, DRIVE_A);
+    v2r_call(r, DRIVE_B);
+    v2r_call(r, NAMES_LOAD);
+    nothing(r);
+    game_restore(r, &kept, GAME_ALL_D, GAME_ALL_A);
+    game_start_checks(r);
+    read_command_line(r);
+    check_developer_menu(r);
+    start_screen(r);
+    stage_from_command_line(r);
+    first_scene(r);
+    state_keep(r);
+    v2r_call(r, PALETTE_CLEARED_BG_OFF);
+    for (;;) {
+        state_back(r);
+        new_game(r);
+        for (;;) {
+            stage_suit(r);
+            stage_status(r);
+            v2r_call(r, STAGE_MUSIC);
+            v2r_call(r, STAGE_MESSAGE);
+            stage_yuko(r);
+            v2r_call(r, ACT_SETUP);
+            v2r_call(r, ACT_LOOP);
+            if (rd16(r, V_YUKO_DEAD) != 0) {
+                v2r_call(r, DEATH_SEQUENCE);
+                break; /* the scene again, from the state kept */
+            }
+            scene_over(r);
+            stage_kept(r);
+            wr16(r, V_STAGE, (uint16_t)(rd16(r, V_STAGE) + 1u));
+        }
+    }
+}
+
 #define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
 #define F(entry, run) {"VAL1", entry, run, #run, NULL, 0, true, 0, false}
 /* Long busy loops, files read, a whole cutscene or overlay: a larger budget. */
 #define LONG(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 300000000u, false}
 
-/*
- * Not rewritten: the main loop ($080000) and the act's frame loop ($080ED2),
- * which run for the whole game or scene; $082ABE, which calls code kept in
- * the data (a DOS call of KYSMP.DAT).
- */
+/* Not rewritten: $082ABE, which calls code kept in the data (a DOS call of KYSMP.DAT). */
 const v2r_routine v2_game_flow_table[] = {
+    S(0x080000, val1_main),
     S(0x08008E, stage_kept),
     LONG(0x0800BC, game_start_checks),
     S(0x080152, read_command_line),

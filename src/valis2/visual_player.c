@@ -450,6 +450,8 @@ static void fade_mix(v2r_ctx *r, const visual_player *p)
     const uint16_t step = (uint16_t)v2r_d(r, 7);
     uint32_t product = v2r_d(r, 0);
     uint16_t c[3] = {0, 0, 0};
+    /* A multiplication for each component: much work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 52);
 
     for (unsigned i = 0; i < COLOURS; ++i) {
         for (unsigned k = 0; k < 3; ++k) {
@@ -471,6 +473,7 @@ static void fade_mix(v2r_ctx *r, const visual_player *p)
     v2r_set_a(r, 0, p->fade_out + 2u * COLOURS);
     v2r_set_a(r, 1, p->fade_from + 6u * COLOURS);
     v2r_set_a(r, 2, p->fade_to + 6u * COLOURS);
+    v2r_access_cost(r, cost);
 }
 
 /* ---------------------------------------------------------------------------------------------

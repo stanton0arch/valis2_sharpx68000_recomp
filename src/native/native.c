@@ -603,6 +603,7 @@ void v2_native_program_loaded(v2_native *n, const char *name, uint32_t text, uin
 
         if (s->active && overlaps(s->text, s->m->text_size + s->m->data_size, text, size)) {
             s->active = false;
+            v2_native_rewrites_program_gone(n, s->m);
             V2_LOGD(LOG_TAG, "%s replaces %s: its native code is off", name, s->m->name);
         }
     }

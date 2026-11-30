@@ -119,7 +119,7 @@ void test_valis2(void)
             {v2_yuko_death_table, &v2_yuko_death_table_count, 17},
             {v2_equipment_table, &v2_equipment_table_count, 90},
             {v2_map_objects_table, &v2_map_objects_table_count, 16},
-            {v2_act_frame_table, &v2_act_frame_table_count, 59},
+            {v2_act_frame_table, &v2_act_frame_table_count, 60}, /* the frame loop included */
         };
         size_t total = 0;
         unsigned handlers_act = 0;
@@ -132,7 +132,7 @@ void test_valis2(void)
                 handlers_act += act[t].table[i].handler ? 1u : 0u;
             }
         }
-        CHECK(total == 240);
+        CHECK(total == 241);
         /* The readers of files and pictures, made at run time: VAL1's and the opening's. */
         CHECK(v2_file_system_routines(NULL) == 13 * 2 + 5);
         CHECK(v2_file_loading_routines(NULL) == 11 * 2 + 4 + 2);
@@ -146,7 +146,7 @@ void test_valis2(void)
             const size_t *count;
             size_t expected;
         } flow[] = {
-            {v2_game_flow_table, &v2_game_flow_table_count, 49},
+            {v2_game_flow_table, &v2_game_flow_table_count, 50}, /* the main loop included */
             {v2_developer_menu_table, &v2_developer_menu_table_count, 20},
             {v2_overlays_table, &v2_overlays_table_count, 87},
             {v2_boot_table, &v2_boot_table_count, 7},
@@ -168,9 +168,13 @@ void test_valis2(void)
     CHECK(holds(all, count, v2_opening_table, v2_opening_table_count));
     CHECK(v2_ending_table_count == 26);
     CHECK(holds(all, count, v2_ending_table, v2_ending_table_count));
+    /* The main loops: VAL1's, the act's frame loop (above), the music mode's. */
+    CHECK(v2_music_mode_table_count == 1);
+    CHECK(holds(all, count, v2_music_mode_table, v2_music_mode_table_count));
     /* 10.11, then the opening's copies of the readers (13 + 11), its decoder (2), its own (4),
-     * its script runner and start (2), the sound driver's switches (2), the ending (26). */
-    CHECK(count == 1416 + 13 + 11 + 2 + 4 + 2 + 2 + 26);
+     * its script runner and start (2), the sound driver's switches (2), the ending (26), the
+     * main loops (3). */
+    CHECK(count == 1416 + 13 + 11 + 2 + 4 + 2 + 2 + 26 + 3);
     /* The rewrites compared by probes only: named, with a function, never attached. */
     {
         size_t probes = 0;

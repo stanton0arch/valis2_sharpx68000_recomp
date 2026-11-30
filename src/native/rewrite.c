@@ -20,6 +20,13 @@
  * nothing (it comes back to the very same state, registers included, without
  * writing or touching a device), that handler is run as the interrupt would
  * run it; a rewrite gets it the same way when it says it waits for it.
+ *
+ * When the rewrites run in place of the translated code (v2_native_run_rewrites,
+ * last section of this file), each routine entered from the translated code
+ * runs on a fiber of its own; its accesses go through the real bus and take
+ * time, and it hands the thread back to the run loop (its resume address in
+ * the PC) at the end of each slice of time, so that the devices and the
+ * interrupts go on as with the translated code.
  */
 #include "native/rewrite.h"
 
@@ -29,6 +36,7 @@
 
 #include "base/bytes.h"
 #include "base/log.h"
+#include "native/fiber.h"
 #include "native/native.h"
 #include "native/native_internal.h"
 #include "native/native_rt.h"
@@ -92,6 +100,17 @@ typedef struct tally {
     uint64_t differed;
     uint64_t events;           /* device writes and system calls in the identical comparisons */
     uint64_t frame_interrupts; /* those the translated routine waited for, likewise */
+    /*
+     * Likewise, for the time a rewrite should take: the cycles the translated
+     * routine took beyond those of what the rewrite ran itself (translated
+     * code it called, system calls, frame interrupts), and the rewrite's own
+     * memory accesses and the delays it says it makes (v2r_delay).
+     */
+    int64_t own_cycles;
+    uint64_t accesses;
+    uint64_t sequential; /* of the accesses, those next to one just made (access_sequential) */
+    uint64_t delays;
+    uint64_t model;      /* the cycles the rewrite would take running (accesses and delays) */
     uint64_t skipped[SKIP_COUNT];
     uint32_t skip_address[SKIP_COUNT]; /* the address involved, last time */
 } tally;
@@ -103,6 +122,8 @@ struct v2_native_rewrite {
     v2_native_rewrites *owner;
     tally called; /* at the game's calls */
     tally probed; /* by probes (v2_native_probe_rewrites) */
+    uint64_t ran; /* times run in place of the translated code */
+    bool problem_logged;
 };
 
 /* Entries of a module's attached routines, counted for the probes. */
@@ -157,10 +178,55 @@ typedef struct change_log {
     size_t frame_count;
 } change_log;
 
+typedef struct run_slot run_slot;
+
 struct v2r_ctx {
     v2_native_rewrites *rs;
     v2_native_rewrite *rw;
     v2_m68k_cpu *cpu;
+    run_slot *slot;        /* running in place of the translated code: its fiber; NULL: compared */
+    uint32_t entry;        /* where the routine was entered */
+    bool entry_watched;    /* the watcher of the entry ran already (v2r_watch) */
+    unsigned access_cost;  /* v2r_access_cost: cycles per access, 0 for the usual model */
+};
+
+/*
+ * A fiber that runs rewrites in place of the translated code, one routine
+ * entered from the translated code (and all it calls in C) at a time. While
+ * the routine is under way, the PC holds the slot's resume address whenever
+ * the fiber hands the thread back to the run loop for a while.
+ */
+struct run_slot {
+    v2_fiber *fiber;
+    v2_native_rewrites *rs;
+    uint32_t address; /* its resume address */
+    bool busy;        /* a routine is under way */
+    bool done;        /* it has returned */
+    v2r_ctx ctx;
+    uint32_t sp;      /* the stack pointer it was entered with */
+    uint32_t site;    /* v2r_site: the return address its call stands for, 0: none */
+};
+
+enum {
+    RUN_BASE = 0xFE0800, /* resume addresses: in the system's ROM, past its entry points */
+    RUN_SLOTS_MAX = 256,
+    RUN_STACK = 1024 * 1024, /* bytes of stack of each fiber (reserved, committed as used) */
+    /*
+     * The time a rewrite takes: cycles per memory access, less for one next
+     * to an access just made (a copy, a table walked through: the 68000's
+     * address registers step through them) than for one elsewhere (the
+     * instruction pays for an absolute or computed address). Fitted on the
+     * witness sessions (cycles of each translated routine against the
+     * accesses of its rewrite, relative error): 12.3 and 30.9. Busy waits
+     * apart: those say how long they wait (v2r_delay), to the cycle; and a
+     * routine whose instructions do much more (or less) between two accesses
+     * says what its accesses cost (v2r_access_cost).
+     */
+    RUN_SEQUENTIAL_CYCLES = 12,
+    RUN_SCATTERED_CYCLES = 31,
+    RUN_RETURN_CYCLES = 16, /* RTS */
+    RUN_CALL_CYCLES = 20,   /* JSR (xxx).L */
+    RUN_PROBLEMS_LOGGED = 20
 };
 
 /* Memory below the stack pointers a routine started with: its own pushes, never compared. */
@@ -198,12 +264,22 @@ struct v2_native_rewrites {
     uint32_t frame_handler;        /* the run's frame interrupt handler, 0: none */
     uint32_t frame_interrupts_run; /* frame interrupts the run took */
     uint64_t rewrite_accesses;     /* memory accesses of the rewrite run */
+    uint64_t rewrite_sequential;   /* of which, next to one just made */
+    uint64_t rewrite_delays;       /* cycles of delay the rewrite run said it made */
+    uint64_t rewrite_model;        /* cycles the rewrite would take running (accesses, delays) */
+    uint32_t recent[4];            /* the last places accessed (access_kind) */
+    unsigned recent_next;
 
     uint64_t identical;
     uint64_t differed;
     uint64_t skipped;
     uint64_t events;
     uint64_t frame_interrupts;
+    int64_t own_cycles;
+    uint64_t accesses;
+    uint64_t sequential;
+    uint64_t delays;
+    uint64_t model;
     unsigned logged;
 
     /* Probes. */
@@ -216,6 +292,24 @@ struct v2_native_rewrites {
     uint64_t probe_identical;
     uint64_t probe_differed;
     uint64_t probe_skipped;
+
+    /* Running in place of the translated code (v2_native_run_rewrites). */
+    bool run;          /* the rewrites run */
+    bool run_compared; /* each one compared first, as usual */
+    v2_fiber *thread;  /* the run loop's fiber */
+    run_slot *slots[RUN_SLOTS_MAX];
+    size_t slot_count;
+    run_slot *running; /* the slot whose fiber runs now, NULL: the run loop's */
+    v2_m68k_hook system_hook; /* the system software's hook, called for its own addresses */
+    void *system_context;
+    uint32_t system_start;
+    uint32_t system_end;
+    uint64_t run_entries;   /* routines entered */
+    uint64_t run_yields;    /* times a fiber handed the thread back */
+    uint64_t run_cycles;    /* cycles the rewrites took (accesses and delays) */
+    uint64_t run_delays;    /* of which, delays */
+    uint64_t run_reclaimed; /* slots taken back with their program */
+    unsigned run_problems;
 };
 
 /* ---------------------------------------------------------------------------------------------
@@ -1277,8 +1371,15 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     ctx.rs = rs;
     ctx.rw = rw;
     ctx.cpu = c;
+    ctx.slot = NULL;
+    ctx.entry = c->pc & ADDRESS_MASK;
+    ctx.entry_watched = false;
+    ctx.access_cost = 0;
     rs->ctx = &ctx;
     rs->rewrite_accesses = 0;
+    rs->rewrite_sequential = 0;
+    rs->rewrite_delays = 0;
+    rs->rewrite_model = 0;
     shadow_enter(rs, &rs->rewritten);
     completed = v2_m68k_call_guarded(c, run_rewrite);
     shadow_leave(rs);
@@ -1295,15 +1396,28 @@ static void verify(v2_native_rewrites *rs, v2_native_rewrite *rw, v2_native_fn s
     }
     rs->real_bus = c->bus;
     if (same_results(rs, routine, &before, &translated, &rewritten, &d)) {
+        const int64_t own = (int64_t)(translated.cycles - before.cycles) -
+                            (int64_t)(rewritten.cycles - before.cycles);
+
         ++t->identical;
         t->events += rs->translated.event_count;
         t->frame_interrupts += waited;
+        t->own_cycles += own;
+        t->accesses += rs->rewrite_accesses;
+        t->sequential += rs->rewrite_sequential;
+        t->delays += rs->rewrite_delays;
+        t->model += rs->rewrite_model;
         if (rs->probing) {
             ++rs->probe_identical;
         } else {
             ++rs->identical;
             rs->events += rs->translated.event_count;
             rs->frame_interrupts += waited;
+            rs->own_cycles += own;
+            rs->accesses += rs->rewrite_accesses;
+            rs->sequential += rs->rewrite_sequential;
+            rs->delays += rs->rewrite_delays;
+            rs->model += rs->rewrite_model;
         }
     } else {
         ++t->differed;
@@ -1401,6 +1515,8 @@ static void probe_module(v2_native_rewrites *rs, const v2_native_module *m)
     }
 }
 
+static bool run_enter(v2_native_rewrites *rs, v2_native_rewrite *rw, uint32_t pc);
+
 bool v2_native_rewrite_hook(v2_m68k_cpu *c, v2_native_rewrite *rw, v2_native_fn self, uint32_t pc)
 {
     v2_native_rewrites *rs = rw->owner;
@@ -1409,11 +1525,371 @@ bool v2_native_rewrite_hook(v2_m68k_cpu *c, v2_native_rewrite *rw, v2_native_fn 
         return false; /* inside a shadow run: the translated code alone */
     }
     c->pc = pc;
+    if (rs->run) {
+        if (rs->run_compared) {
+            /* The comparison leaves the time model as it found it (the places last accessed). */
+            uint32_t recent[4];
+            const unsigned recent_next = rs->recent_next;
+
+            memcpy(recent, rs->recent, sizeof recent);
+            verify(rs, rw, self);
+            memcpy(rs->recent, recent, sizeof recent);
+            rs->recent_next = recent_next;
+        }
+        return run_enter(rs, rw, pc);
+    }
     verify(rs, rw, self);
     if (rs->probes) {
         probe_module(rs, rw->module);
     }
     return false;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Running in place of the translated code
+ *
+ * A routine entered from the translated code (at its hook) runs on a fiber
+ * of a slot: the hook switches to it, and it runs the rewrite until the
+ * rewrite returns or hands the thread back; the generated code then returns
+ * to the run loop, the PC on the return address (after the RTS or RTE the
+ * runtime makes for the rewrite) or on the slot's resume address. The run
+ * loop takes the interrupts due and lets the devices go on to the end of its
+ * slice; reaching the resume address (added to the hook range, the system's
+ * own addresses passed on to it) switches to the fiber again. Translated
+ * code a rewrite calls runs from the run loop too, its return address being
+ * the slot's resume address.
+ */
+
+static void run_problem(v2_native_rewrites *rs, v2_native_rewrite *rw, const char *what,
+                        uint32_t address)
+{
+    if (rw != NULL) {
+        if (rw->problem_logged) {
+            return;
+        }
+        rw->problem_logged = true;
+    }
+    if (rs->run_problems++ >= RUN_PROBLEMS_LOGGED) {
+        return;
+    }
+    if (rw != NULL) {
+        V2_LOGW(LOG_TAG, "%s $%06X %s: %s ($%06X)", rw->routine->module,
+                (unsigned)rw->routine->entry, rw->routine->name, what, (unsigned)address);
+    } else {
+        V2_LOGW(LOG_TAG, "%s ($%06X)", what, (unsigned)address);
+    }
+}
+
+/* From the slot's fiber: the thread back to the run loop, until the slot is resumed. */
+static void run_yield(run_slot *slot)
+{
+    ++slot->rs->run_yields;
+    v2_fiber_switch(slot->fiber, slot->rs->thread);
+}
+
+/* From the slot's fiber: the run loop goes on (interrupts, devices), then the rewrite. */
+static void run_pause(run_slot *slot)
+{
+    slot->ctx.cpu->pc = slot->address;
+    run_yield(slot);
+}
+
+/* The time an access takes; at the end of the slice, the run loop goes on first. */
+static void run_spend(run_slot *slot, uint32_t cycles)
+{
+    v2_m68k_cpu *c = slot->ctx.cpu;
+
+    c->cycles += cycles;
+    slot->rs->run_cycles += cycles;
+    if (c->cycles >= c->stop_cycle) {
+        run_pause(slot);
+    }
+}
+
+/* A long time (a busy wait), spent slice by slice. */
+static void run_delay(run_slot *slot, uint64_t cycles)
+{
+    v2_m68k_cpu *c = slot->ctx.cpu;
+
+    slot->rs->run_cycles += cycles;
+    slot->rs->run_delays += cycles;
+    while (cycles > 0) {
+        uint64_t step;
+
+        if (c->cycles >= c->stop_cycle) {
+            run_pause(slot);
+            continue;
+        }
+        step = c->stop_cycle - c->cycles;
+        step = cycles < step ? cycles : step;
+        c->cycles += step;
+        cycles -= step;
+    }
+    if (c->cycles >= c->stop_cycle) {
+        run_pause(slot);
+    }
+}
+
+/* A wait for an interrupt: the CPU idles to the end of the slice (sooner for one due). */
+static void run_idle(run_slot *slot)
+{
+    v2_m68k_cpu *c = slot->ctx.cpu;
+    const uint64_t until = c->stop_cycle < c->run_end ? c->stop_cycle : c->run_end;
+    const uint64_t to = until > c->cycles ? until : c->cycles + 4u;
+
+    slot->rs->run_cycles += to - c->cycles;
+    c->cycles = to;
+    run_pause(slot);
+}
+
+/* Each fiber: the rewrite of its slot, then back to the run loop, which resumes it for the next. */
+static void run_fiber(void *param)
+{
+    run_slot *slot = param;
+
+    for (;;) {
+        slot->ctx.rw->routine->run(&slot->ctx);
+        slot->done = true;
+        v2_fiber_switch(slot->fiber, slot->rs->thread);
+    }
+}
+
+/* A free slot (its fiber made when needed), or NULL. */
+static run_slot *run_take_slot(v2_native_rewrites *rs)
+{
+    run_slot *slot = NULL;
+
+    for (size_t i = 0; i < rs->slot_count && slot == NULL; ++i) {
+        if (!rs->slots[i]->busy) {
+            slot = rs->slots[i];
+        }
+    }
+    if (slot == NULL) {
+        if (rs->slot_count == RUN_SLOTS_MAX) {
+            return NULL;
+        }
+        slot = calloc(1, sizeof *slot);
+        if (slot == NULL) {
+            return NULL;
+        }
+        slot->rs = rs;
+        slot->address = RUN_BASE + 2u * (uint32_t)rs->slot_count;
+        rs->slots[rs->slot_count++] = slot;
+    }
+    if (slot->fiber == NULL) {
+        slot->fiber = v2_fiber_create(RUN_STACK, run_fiber, slot);
+        if (slot->fiber == NULL) {
+            return NULL;
+        }
+    }
+    return slot;
+}
+
+/*
+ * The slot's fiber run until it hands the thread back; when its rewrite has
+ * returned, the return made as the routine's RTS (or RTE) makes it.
+ */
+static void run_resume(v2_native_rewrites *rs, run_slot *slot)
+{
+    v2_m68k_cpu *c = rs->cpu;
+    v2_native_rewrite *rw;
+
+    rs->running = slot;
+    v2_fiber_switch(rs->thread, slot->fiber);
+    rs->running = NULL;
+    if (!slot->done) {
+        return;
+    }
+    rw = slot->ctx.rw;
+    slot->busy = false;
+    if (c->a[7] != slot->sp || (c->a[7] & 1u) != 0) {
+        run_problem(rs, rw, "returned with the stack pointer moved", c->a[7]);
+    }
+    if (rw->routine->handler) {
+        v2_m68k_return_from_exception(c);
+        c->cycles += 8; /* RTE: 20 in all */
+    } else {
+        c->pc = v2_m68k_pop32(c);
+        c->cycles += RUN_RETURN_CYCLES - 8u;
+    }
+}
+
+static bool run_hook(void *context, v2_m68k_cpu *cpu, uint32_t pc);
+
+/* The run loop's fiber, and the resume addresses added to the CPU's hook. */
+static bool run_ready(v2_native_rewrites *rs)
+{
+    v2_m68k_cpu *c = rs->cpu;
+
+    if (rs->thread == NULL) {
+        rs->thread = v2_fiber_thread();
+        if (rs->thread == NULL) {
+            return false;
+        }
+    }
+    if (c->hook != run_hook) {
+        rs->system_hook = c->hook;
+        rs->system_context = c->hook_context;
+        rs->system_start = c->hook_start;
+        rs->system_end = c->hook != NULL ? c->hook_end : 0;
+        if (c->hook == NULL || c->hook_start > RUN_BASE) {
+            c->hook_start = RUN_BASE;
+        }
+        c->hook = run_hook;
+        c->hook_context = rs;
+        c->hook_end = RUN_BASE + 2u * RUN_SLOTS_MAX;
+    }
+    return true;
+}
+
+static bool watched(const v2_m68k_cpu *c, uint32_t address)
+{
+    for (unsigned i = 0; i < c->watch_count; ++i) {
+        if (c->watch[i] == address) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* At the hook of an attached routine: its rewrite run in its place. False: the translated code runs. */
+static bool run_enter(v2_native_rewrites *rs, v2_native_rewrite *rw, uint32_t pc)
+{
+    v2_m68k_cpu *c = rs->cpu;
+    const uint32_t sp = c->a[7];
+    const bool handler = rw->routine->handler;
+    run_slot *slot;
+
+    if ((sp & 1u) != 0 || (sp & ADDRESS_MASK) + (handler ? 6u : 4u) > rs->ram_size ||
+        (handler && (c->sr & V2_SR_S) == 0)) {
+        run_problem(rs, rw, "stack pointer outside main memory: the translated code runs", sp);
+        return false;
+    }
+    if (rs->running != NULL || !run_ready(rs)) {
+        run_problem(rs, rw, "no fiber to run it on: the translated code runs", pc);
+        return false;
+    }
+    slot = run_take_slot(rs);
+    if (slot == NULL) {
+        run_problem(rs, rw, "no fiber left: the translated code runs", pc);
+        return false;
+    }
+    slot->busy = true;
+    slot->done = false;
+    slot->sp = sp;
+    slot->site = 0;
+    slot->ctx.rs = rs;
+    slot->ctx.rw = rw;
+    slot->ctx.cpu = c;
+    slot->ctx.slot = slot;
+    slot->ctx.entry = pc & ADDRESS_MASK;
+    slot->ctx.entry_watched = watched(c, pc & ADDRESS_MASK); /* its watcher ran before the hook */
+    slot->ctx.access_cost = 0;
+    ++rw->ran;
+    ++rs->run_entries;
+    run_resume(rs, slot);
+    return true;
+}
+
+/* The CPU's hook while the rewrites run: the resume addresses, else the system software's. */
+static bool run_hook(void *context, v2_m68k_cpu *cpu, uint32_t pc)
+{
+    v2_native_rewrites *rs = context;
+
+    if (pc >= RUN_BASE && pc < RUN_BASE + 2u * RUN_SLOTS_MAX) {
+        const size_t index = (pc - RUN_BASE) / 2u;
+        run_slot *slot = index < rs->slot_count ? rs->slots[index] : NULL;
+
+        if (slot == NULL || !slot->busy || slot->fiber == NULL || (pc & 1u) != 0 ||
+            rs->running != NULL) {
+            run_problem(rs, NULL, "execution reached the resume address of no rewrite under way",
+                        pc);
+            return false;
+        }
+        cpu->stop_cycle = cpu->run_end; /* an interrupt due was taken before this */
+        run_resume(rs, slot);
+        return true;
+    }
+    if (rs->system_hook != NULL && pc < rs->system_end) {
+        return rs->system_hook(rs->system_context, cpu, pc);
+    }
+    run_problem(rs, NULL, "execution reached the system's ROM", pc);
+    return false;
+}
+
+bool v2_native_run_rewrites(v2_native *n, bool compared)
+{
+    v2_native_rewrites *rs = n->rewrites;
+
+    if (rs == NULL || rs->probes) {
+        return false;
+    }
+    rs->run = true;
+    rs->run_compared = compared;
+    V2_LOGI(LOG_TAG,
+            "the rewritten routines run in place of the translated code%s; time: %u cycles per "
+            "memory access next to the last ones, %u elsewhere, busy waits as long as the "
+            "routines' own",
+            compared ? " (each one compared with it first)" : "", (unsigned)RUN_SEQUENTIAL_CYCLES,
+            (unsigned)RUN_SCATTERED_CYCLES);
+    return true;
+}
+
+uint32_t v2_native_return_site(const v2_native *n, uint32_t address)
+{
+    const v2_native_rewrites *rs = n != NULL ? n->rewrites : NULL;
+
+    address &= ADDRESS_MASK;
+    if (rs != NULL && rs->run && address >= RUN_BASE && address < RUN_BASE + 2u * RUN_SLOTS_MAX) {
+        const size_t index = (address - RUN_BASE) / 2u;
+        const run_slot *slot = index < rs->slot_count ? rs->slots[index] : NULL;
+
+        if (slot != NULL && slot->busy) {
+            return slot->site != 0 ? slot->site : slot->ctx.entry;
+        }
+    }
+    return address;
+}
+
+void v2_native_rewrites_program_gone(v2_native *n, const v2_native_module *m)
+{
+    v2_native_rewrites *rs = n->rewrites;
+
+    if (rs == NULL || !rs->run) {
+        return;
+    }
+    /* Routines of the program left under way for good (it ended without returning to them). */
+    for (size_t i = 0; i < rs->slot_count; ++i) {
+        run_slot *slot = rs->slots[i];
+
+        if (slot->busy && slot != rs->running && slot->ctx.rw->module == m) {
+            v2_fiber_destroy(slot->fiber);
+            slot->fiber = NULL;
+            slot->busy = false;
+            ++rs->run_reclaimed;
+        }
+    }
+}
+
+static void run_free(v2_native_rewrites *rs)
+{
+    v2_m68k_cpu *c = rs->cpu;
+
+    for (size_t i = 0; i < rs->slot_count; ++i) {
+        v2_fiber_destroy(rs->slots[i]->fiber);
+        free(rs->slots[i]);
+    }
+    rs->slot_count = 0;
+    if (c->hook == run_hook) {
+        c->hook = rs->system_hook;
+        c->hook_context = rs->system_context;
+        c->hook_start = rs->system_start;
+        c->hook_end = rs->system_end;
+    }
+    if (rs->thread != NULL) {
+        v2_fiber_thread_done();
+        rs->thread = NULL;
+    }
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1483,11 +1959,21 @@ uint16_t v2r_sr(const v2r_ctx *r)
 
 void v2r_set_sr(v2r_ctx *r, uint16_t sr)
 {
-    v2_m68k_set_sr(r->cpu, sr);
+    v2_m68k_cpu *c = r->cpu;
+
+    v2_m68k_set_sr(c, sr);
+    if (r->slot != NULL && c->irq_level != 0 &&
+        (c->irq_level == 7 || c->irq_level > ((sr >> 8) & 7u))) {
+        c->stop_cycle = 0; /* an interrupt the mask held back: taken at the next access */
+    }
 }
 
 void v2r_wait_for_interrupt(v2r_ctx *r)
 {
+    if (r->slot != NULL) {
+        run_idle(r->slot);
+        return;
+    }
     shadow_abort(r->rs, SKIP_WAIT, r->cpu->pc);
 }
 
@@ -1495,6 +1981,10 @@ void v2r_wait_for_frame_interrupt(v2r_ctx *r)
 {
     v2_native_rewrites *rs = r->rs;
 
+    if (r->slot != NULL) {
+        run_idle(r->slot);
+        return;
+    }
     if (!frame_interrupt(rs, SENTINEL)) {
         shadow_abort(rs, SKIP_WAIT, r->cpu->pc);
         return;
@@ -1502,22 +1992,130 @@ void v2r_wait_for_frame_interrupt(v2r_ctx *r)
     shadow_execute(rs, SENTINEL);
 }
 
+void v2r_delay(v2r_ctx *r, uint64_t cycles)
+{
+    if (r->slot != NULL) {
+        run_delay(r->slot, cycles);
+        return;
+    }
+    r->rs->rewrite_delays += cycles; /* compared: counted only, for the time model */
+    r->rs->rewrite_model += cycles;
+}
+
+void v2r_watch(v2r_ctx *r, uint32_t listing)
+{
+    v2_m68k_cpu *c = r->cpu;
+    const uint32_t address = v2r_address(r, listing) & ADDRESS_MASK;
+    const uint32_t pc = c->pc;
+
+    if (r->slot == NULL || c->watcher == NULL || !watched(c, address)) {
+        return; /* compared: a watched address ends the translated run anyway */
+    }
+    if (address == r->entry && r->entry_watched) {
+        r->entry_watched = false; /* called before the hook already */
+        return;
+    }
+    c->watcher(c->watch_context, c, address);
+    c->pc = pc;
+}
+
+void v2r_site(v2r_ctx *r, uint32_t listing)
+{
+    if (r->slot != NULL) {
+        r->slot->site = v2r_address(r, listing) & ADDRESS_MASK;
+    }
+}
+
+/*
+ * Whether an access continues one of the last few (the same place or one
+ * next to it: a copy, a fill, a table walked through, cheap on the 68000 with
+ * its address registers) rather than going elsewhere (an absolute or computed
+ * address, which the instruction pays for).
+ */
+static bool access_sequential(v2_native_rewrites *rs, uint32_t address)
+{
+    for (unsigned i = 0; i < 4; ++i) {
+        if (address - rs->recent[i] + 4u <= 8u) {
+            rs->recent[i] = address;
+            return true;
+        }
+    }
+    rs->recent[rs->recent_next] = address;
+    rs->recent_next = (rs->recent_next + 1u) & 3u;
+    return false;
+}
+
+/* The cycles an access of the rewrite takes (the time model, see RUN_SEQUENTIAL_CYCLES). */
+static unsigned access_cycles(v2r_ctx *r, uint32_t address)
+{
+    const bool sequential = access_sequential(r->rs, address & ADDRESS_MASK);
+
+    if (sequential) {
+        ++r->rs->rewrite_sequential;
+    }
+    if (r->access_cost != 0) {
+        return r->access_cost;
+    }
+    return sequential ? RUN_SEQUENTIAL_CYCLES : RUN_SCATTERED_CYCLES;
+}
+
 /* A memory access of the rewrite, counted: past the limit, it is taken to loop for ever. */
 static void rewrite_access(v2r_ctx *r, uint32_t address)
 {
+    r->rs->rewrite_model += access_cycles(r, address);
     if (++r->rs->rewrite_accesses > REWRITE_ACCESSES_MAX) {
         shadow_abort(r->rs, SKIP_REWRITE, address);
     }
 }
 
+/*
+ * Running: an access (of words words, 1 or 2: a long) takes its time first;
+ * a word at an odd address is made at the even one.
+ */
+static uint32_t run_address(v2r_ctx *r, uint32_t address, unsigned words)
+{
+    unsigned cycles = access_cycles(r, address);
+
+    if (words == 2) {
+        cycles += access_cycles(r, address + 2u);
+    }
+    run_spend(r->slot, cycles);
+    if (words != 0 && (address & 1u) != 0) {
+        run_problem(r->rs, r->rw, "word access at an odd address, made at the even one", address);
+        address &= ~1u;
+    }
+    return address & ADDRESS_MASK;
+}
+
+unsigned v2r_access_cost(v2r_ctx *r, unsigned cycles)
+{
+    const unsigned before = r->access_cost;
+
+    r->access_cost = cycles;
+    return before;
+}
+
 uint8_t v2r_rd8(v2r_ctx *r, uint32_t address)
 {
+    if (r->slot != NULL) {
+        const v2_m68k_cpu *c = r->cpu;
+        const uint32_t a = run_address(r, address, 0);
+
+        return a < c->fast_read_size ? c->fast_ram[a] : c->bus.read8(c->bus.context, a);
+    }
     rewrite_access(r, address);
     return shadow_read8(r->rs, address & ADDRESS_MASK);
 }
 
 uint16_t v2r_rd16(v2r_ctx *r, uint32_t address)
 {
+    if (r->slot != NULL) {
+        const v2_m68k_cpu *c = r->cpu;
+        const uint32_t a = run_address(r, address, 1);
+
+        return a + 1u < c->fast_read_size ? v2_read_be16(c->fast_ram + a)
+                                          : c->bus.read16(c->bus.context, a);
+    }
     rewrite_access(r, address);
     if (address & 1u) {
         shadow_abort(r->rs, SKIP_REWRITE, address);
@@ -1527,19 +2125,53 @@ uint16_t v2r_rd16(v2r_ctx *r, uint32_t address)
 
 uint32_t v2r_rd32(v2r_ctx *r, uint32_t address)
 {
-    const uint32_t high = v2r_rd16(r, address);
+    uint32_t high;
 
+    if (r->slot != NULL) {
+        /* Both words at once, as an instruction reads them (no interrupt in between). */
+        const v2_m68k_cpu *c = r->cpu;
+        const uint32_t a = run_address(r, address, 2);
+
+        if (a + 3u < c->fast_read_size) {
+            return v2_read_be32(c->fast_ram + a);
+        }
+        high = c->bus.read16(c->bus.context, a);
+        return high << 16 | c->bus.read16(c->bus.context, (a + 2u) & ADDRESS_MASK);
+    }
+    high = v2r_rd16(r, address);
     return high << 16 | v2r_rd16(r, address + 2u);
 }
 
 void v2r_wr8(v2r_ctx *r, uint32_t address, uint8_t value)
 {
+    if (r->slot != NULL) {
+        v2_m68k_cpu *c = r->cpu;
+        const uint32_t a = run_address(r, address, 0);
+
+        if (a < c->fast_write_size) {
+            c->fast_ram[a] = value;
+        } else {
+            c->bus.write8(c->bus.context, a, value);
+        }
+        return;
+    }
     rewrite_access(r, address);
     shadow_write8(r->rs, address & ADDRESS_MASK, value);
 }
 
 void v2r_wr16(v2r_ctx *r, uint32_t address, uint16_t value)
 {
+    if (r->slot != NULL) {
+        v2_m68k_cpu *c = r->cpu;
+        const uint32_t a = run_address(r, address, 1);
+
+        if (a + 1u < c->fast_write_size) {
+            v2_write_be16(c->fast_ram + a, value);
+        } else {
+            c->bus.write16(c->bus.context, a, value);
+        }
+        return;
+    }
     rewrite_access(r, address);
     if (address & 1u) {
         shadow_abort(r->rs, SKIP_REWRITE, address);
@@ -1549,6 +2181,19 @@ void v2r_wr16(v2r_ctx *r, uint32_t address, uint16_t value)
 
 void v2r_wr32(v2r_ctx *r, uint32_t address, uint32_t value)
 {
+    if (r->slot != NULL) {
+        /* Both words at once, as an instruction writes them (no interrupt in between). */
+        v2_m68k_cpu *c = r->cpu;
+        const uint32_t a = run_address(r, address, 2);
+
+        if (a + 3u < c->fast_write_size) {
+            v2_write_be32(c->fast_ram + a, value);
+        } else {
+            c->bus.write16(c->bus.context, a, (uint16_t)(value >> 16));
+            c->bus.write16(c->bus.context, (a + 2u) & ADDRESS_MASK, (uint16_t)value);
+        }
+        return;
+    }
     v2r_wr16(r, address, (uint16_t)(value >> 16));
     v2r_wr16(r, address + 2u, (uint16_t)value);
 }
@@ -1559,6 +2204,22 @@ void v2r_call(v2r_ctx *r, uint32_t listing)
     v2_m68k_cpu *c = r->cpu;
     const uint32_t sp = c->a[7];
 
+    if (r->slot != NULL) {
+        /* Run from the run loop, back to the slot's resume address. */
+        if ((sp & 1u) != 0) {
+            run_problem(rs, r->rw, "call with the stack pointer at an odd address: not made", sp);
+            return;
+        }
+        v2_m68k_push32(c, r->slot->address);
+        c->cycles += RUN_CALL_CYCLES - 8u;
+        c->pc = v2r_address(r, listing);
+        run_yield(r->slot);
+        r->slot->site = 0;
+        if (c->a[7] != sp) {
+            run_problem(rs, r->rw, "translated code called did not return as called", c->a[7]);
+        }
+        return;
+    }
     if ((sp & 1u) != 0) {
         shadow_abort(rs, SKIP_REWRITE, sp);
         return;
@@ -1575,6 +2236,18 @@ void v2r_call(v2r_ctx *r, uint32_t listing)
 
 void v2r_trap(v2r_ctx *r, unsigned n)
 {
+    if (r->slot != NULL) {
+        /* The handler (or the system software) run from the run loop, back with its RTE. */
+        if ((v2_m68k_get_ssp(r->cpu) & 1u) != 0) {
+            run_problem(r->rs, r->rw, "TRAP with the system stack at an odd address: not made",
+                        v2_m68k_get_ssp(r->cpu));
+            return;
+        }
+        v2_m68k_exception(r->cpu, V2_VEC_TRAP + (n & 15u), r->slot->address);
+        run_yield(r->slot);
+        r->slot->site = 0;
+        return;
+    }
     v2_m68k_exception(r->cpu, V2_VEC_TRAP + (n & 15u), SENTINEL);
     shadow_execute(r->rs, SENTINEL);
 }
@@ -1733,6 +2406,7 @@ void v2_native_rewrites_free(v2_native *n)
     if (rs == NULL) {
         return;
     }
+    run_free(rs);
     for (size_t i = 0; i < rs->count; ++i) {
         const v2_native_rewrite *rw = &rs->records[i];
 
@@ -1777,6 +2451,18 @@ static void log_tally(const v2_native_rewrite *rw, const tally *t, const char *w
                                    ", %llu frame interrupts waited for",
                                    (unsigned long long)t->frame_interrupts);
     }
+    if (t->identical != 0) {
+        length += (size_t)snprintf(extra + length, sizeof extra - length,
+                                   ", %lld cycles for %llu accesses (%llu sequential)",
+                                   (long long)t->own_cycles, (unsigned long long)t->accesses,
+                                   (unsigned long long)t->sequential);
+        if (t->delays != 0) {
+            length += (size_t)snprintf(extra + length, sizeof extra - length, " and %llu of delay",
+                                       (unsigned long long)t->delays);
+        }
+        length += (size_t)snprintf(extra + length, sizeof extra - length, ", running %llu",
+                                   (unsigned long long)t->model);
+    }
     for (unsigned k = 0; k < SKIP_COUNT; ++k) {
         if (t->skipped[k] != 0 && length + 100 < sizeof extra) {
             length += (size_t)snprintf(
@@ -1804,7 +2490,27 @@ void v2_native_rewrites_log(const v2_native *n)
     if (rs == NULL) {
         return;
     }
-    if (rs->differed == 0) {
+    if (rs->run) {
+        size_t fibers = 0;
+
+        for (size_t i = 0; i < rs->slot_count; ++i) {
+            fibers += rs->slots[i]->fiber != NULL ? 1u : 0u;
+        }
+        V2_LOGI(LOG_TAG,
+                "rewritten routines run in place of the translated code: entered %llu times from "
+                "it, the thread handed back to the run loop %llu times, %llu cycles taken (%llu of "
+                "them busy waits), %zu fibers%s",
+                (unsigned long long)rs->run_entries, (unsigned long long)rs->run_yields,
+                (unsigned long long)rs->run_cycles, (unsigned long long)rs->run_delays, fibers,
+                rs->run_problems != 0 ? "; problems above" : "");
+        if (rs->run_reclaimed != 0) {
+            V2_LOGI(LOG_TAG, "  %llu routines left under way by a program that ended",
+                    (unsigned long long)rs->run_reclaimed);
+        }
+    }
+    if (rs->run && !rs->run_compared) {
+        /* No comparison to report. */
+    } else if (rs->differed == 0) {
         V2_LOGI(LOG_TAG,
                 "rewritten routines: %llu calls, %llu compared, all identical to the translated "
                 "code, %llu skipped; %llu device accesses and system calls compared",
@@ -1820,6 +2526,16 @@ void v2_native_rewrites_log(const v2_native *n)
     if (rs->frame_interrupts != 0) {
         V2_LOGI(LOG_TAG, "frame interrupts waited for in the identical comparisons: %llu",
                 (unsigned long long)rs->frame_interrupts);
+    }
+    if (rs->accesses != 0) {
+        V2_LOGI(LOG_TAG,
+                "time of the identical comparisons: %lld cycles of translated code, for %llu "
+                "memory accesses of the rewrites (%llu next to the last ones) and %llu cycles of "
+                "their delays; the rewrites running would take %llu (%.1f %%)",
+                (long long)rs->own_cycles, (unsigned long long)rs->accesses,
+                (unsigned long long)rs->sequential, (unsigned long long)rs->delays,
+                (unsigned long long)rs->model,
+                rs->own_cycles > 0 ? 100.0 * (double)rs->model / (double)rs->own_cycles : 0.0);
     }
     if (rs->probes) {
         const uint64_t probes = rs->probe_identical + rs->probe_differed + rs->probe_skipped;
@@ -1843,5 +2559,9 @@ void v2_native_rewrites_log(const v2_native *n)
 
         log_tally(rw, &rw->called, "calls");
         log_tally(rw, &rw->probed, "probes");
+        if (rw->ran != 0) {
+            V2_LOGI(LOG_TAG, "  %-8s $%06X %-24s %8llu runs", rw->routine->module,
+                    (unsigned)rw->routine->entry, rw->routine->name, (unsigned long long)rw->ran);
+        }
     }
 }

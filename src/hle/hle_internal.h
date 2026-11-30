@@ -105,6 +105,8 @@ struct v2_hle {
     bool trace_ready;
     v2_hle_program_observer program_observer;
     void *program_context;
+    v2_hle_return_site return_site;
+    void *return_site_context;
 
     /* DOS */
     dos_block block[DOS_MAX_BLOCKS];
@@ -212,6 +214,8 @@ void hle_program_loaded(v2_hle *h, const char *name, uint32_t text, uint32_t siz
  * known; caller_pc is the return address of the _B_EJECT call.
  */
 unsigned hle_wanted_disk(v2_hle *h, unsigned drive, uint32_t caller_pc);
+/* A return address stacked for the system, as the game's code would have it (v2_hle_set_return_site). */
+uint32_t hle_return_site(const v2_hle *h, uint32_t address);
 
 /* IOCS call n with the registers of the caller; returns false to retry later (waiting). */
 bool iocs_call(v2_hle *h, unsigned number);

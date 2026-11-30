@@ -194,6 +194,8 @@ static void fill_plane(v2r_ctx *r, const display_library *d, bool set)
     uint32_t line = first;
     uint32_t at = first;
     uint8_t last = 0;
+    /* A byte written, a count down and a branch each turn: more than the usual copy. */
+    const unsigned cost = v2r_access_cost(r, 23);
 
     do {
         uint16_t bytes = width;
@@ -218,6 +220,7 @@ static void fill_plane(v2r_ctx *r, const display_library *d, bool set)
         v2r_set_d16(r, 0, (uint16_t)(0xFF00u | last));
         v2r_set_d8(r, 1, (uint8_t)~right);
     }
+    v2r_access_cost(r, cost);
 }
 
 static void fill_clear(v2r_ctx *r)

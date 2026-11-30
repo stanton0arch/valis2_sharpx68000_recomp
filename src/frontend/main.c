@@ -110,6 +110,8 @@ typedef struct options {
     bool native_check;   /* --native-check: native code compared with the interpreter */
     bool rewrites;       /* --rewrites check (default): rewritten routines compared */
     bool probes;         /* --rewrites probe: and those not called, from states of the game */
+    bool run_rewrites;   /* --rewrites run: they run in place of the translated code */
+    bool run_compared;   /* --rewrites run-check: and each one is compared with it first */
 } options;
 
 typedef enum parse_result { PARSE_OK, PARSE_EXIT, PARSE_ERROR } parse_result;
@@ -148,7 +150,9 @@ static void print_usage(void)
         "  --wav FILE         record the sound to a WAV file (62500 Hz, 16-bit stereo),\n"
         "                     with or without a window\n"
         "  --record FILE      record the inputs of the session (keys, joysticks), with a\n"
-        "                     hash of the machine state every %d frames\n"
+        "                     hash of the machine state every %d frames; with --replay,\n"
+        "                     the inputs replayed, with the hashes of this session (a\n"
+        "                     reference for another way of running the game)\n"
         "  --replay FILE      replay recorded inputs (same disk images and options);\n"
         "                     the live inputs take over at the end of the recording;\n"
         "                     the state hashes are checked (exit code %d without a window\n"
@@ -158,11 +162,13 @@ static void print_usage(void)
         "  --native-check     run the native code and the interpreter on every stretch\n"
         "                     of code and compare them (several times slower; the\n"
         "                     differences are logged)\n"
-        "  --rewrites MODE    check (default): compare the game's routines rewritten in C\n"
-        "                     with their translated code at every call (the translated\n"
-        "                     code keeps running); probe: also compare, from states of\n"
-        "                     the game, those it has not called yet (a development\n"
-        "                     tool, slower); off: do not\n"
+        "  --rewrites MODE    run-check (default): the game's routines rewritten in C run\n"
+        "                     in place of their translated code, each one compared with\n"
+        "                     it first; run: they run, not compared; check: they are\n"
+        "                     compared at every call, the translated code keeps running\n"
+        "                     (the game as translated, to the cycle); probe: check, and\n"
+        "                     also those the game has not called yet, from states of the\n"
+        "                     game (a development tool, slower); off: neither\n"
         "  --ram MB           main memory size, 1 to 12 MiB (default: 2)\n",
         V2_PROJECT_TITLE, V2_VERSION_STRING, CHECKPOINT_PERIOD, EXIT_REPLAY_DIVERGED);
     printf(
@@ -309,11 +315,14 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                 opt->wav_path = value;
             } else if (strcmp(arg, "--rewrites") == 0) {
                 if (strcmp(value, "check") == 0 || strcmp(value, "probe") == 0 ||
+                    strcmp(value, "run") == 0 || strcmp(value, "run-check") == 0 ||
                     strcmp(value, "off") == 0) {
                     opt->rewrites = strcmp(value, "off") != 0;
                     opt->probes = strcmp(value, "probe") == 0;
+                    opt->run_rewrites = strncmp(value, "run", 3) == 0;
+                    opt->run_compared = strcmp(value, "run-check") == 0;
                 } else {
-                    fprintf(stderr, "error: --rewrites takes check, probe or off\n");
+                    fprintf(stderr, "error: --rewrites takes check, probe, run, run-check or off\n");
                     return PARSE_ERROR;
                 }
             } else if (strcmp(arg, "--layers") == 0) {
@@ -420,10 +429,6 @@ static parse_result parse_options(int argc, char **argv, options *opt)
     }
     if (!opt->window && opt->max_frames == 0 && opt->replay_path == NULL) {
         fprintf(stderr, "error: --no-window needs --frames N (or --replay FILE)\n");
-        return PARSE_ERROR;
-    }
-    if (opt->record_path != NULL && opt->replay_path != NULL) {
-        fprintf(stderr, "error: --record and --replay cannot be used together\n");
         return PARSE_ERROR;
     }
     if (opt->stage != 0 && opt->developer_menu) {
@@ -1110,6 +1115,11 @@ static void shadow_run_begins(void *context)
     v2_hle_shadow_begin(s->hle);
 }
 
+static uint32_t native_return_site(void *context, uint32_t address)
+{
+    return v2_native_return_site(context, address);
+}
+
 /*
  * The native code of the game's programs, unless the game is to be
  * interpreted: on request, without native code in this build, or for a
@@ -1169,6 +1179,10 @@ static bool start_native(session *s, char *message, size_t capacity)
         shadow.run_begins = shadow_run_begins;
         v2_native_set_shadow(s->native, &shadow);
         v2_native_attach_rewrites(s->native, routines, count);
+        if (opt->run_rewrites) {
+            v2_native_run_rewrites(s->native, opt->run_compared);
+            v2_hle_set_return_site(s->hle, native_return_site, s->native);
+        }
         if (opt->probes) {
             size_t probe_count = 0;
             const v2r_routine *probes = v2_valis2_probe_routines(&probe_count);
@@ -1176,7 +1190,7 @@ static bool start_native(session *s, char *message, size_t capacity)
             v2_native_probe_rewrites(s->native, probes, probe_count);
         }
     } else {
-        V2_LOGI(LOG_TAG, "rewritten routines: not compared (%s)",
+        V2_LOGI(LOG_TAG, "rewritten routines: neither run nor compared (%s)",
                 opt->native_check ? "--native-check" : "--rewrites off");
     }
     return true;
@@ -1685,6 +1699,8 @@ int main(int argc, char *argv[])
     opt.sound = true;
     opt.volume = 100;
     opt.rewrites = true;
+    opt.run_rewrites = true; /* --rewrites run-check */
+    opt.run_compared = true;
     switch (parse_options(argc, argv, &opt)) {
     case PARSE_EXIT:
         return 0;

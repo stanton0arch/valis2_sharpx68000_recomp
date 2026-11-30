@@ -11,6 +11,7 @@
  * the keys (or the mouse, never used).
  */
 #include "valis2/act.h"
+#include "valis2/delays.h"
 
 enum {
     V_WINDOW_KIND = 0x09035C, /* word: which of the display services' windows */
@@ -353,7 +354,8 @@ static void menu_select(v2r_ctx *r)
         if (rd16(r, V_MENU_MOUSE) == 0) {
             uint8_t direction;
 
-            v2r_set_d(r, 0, 0); /* a delay of $A000 turns */
+            v2r_delay(r, delay_count_down(0xA000)); /* about 74 ms between two looks */
+            v2r_set_d(r, 0, 0);
             v2r_call(r, SUPER_ENTER);
             v2r_set_a(r, 0, CONTROLS_READ);
             v2r_call(r, CONTROLS_READ);
@@ -868,9 +870,10 @@ static void stats_labels(v2r_ctx *r)
     write_text(r, 0xFF, 0xFF, NO_COLOUR, 1, 0xFF);
 }
 
-/* A short delay ($1F41 turns of a loop). */
+/* A short delay ($1F41 turns of a nop loop). */
 static void short_delay(v2r_ctx *r)
 {
+    v2r_delay(r, T_MOVE_W_IMM + delay_nop_dbra(0x1F40) + T_RTS);
     v2r_set_d16(r, 0, 0xFFFF);
 }
 

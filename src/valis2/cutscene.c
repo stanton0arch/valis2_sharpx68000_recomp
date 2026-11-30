@@ -25,6 +25,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "valis2/delays.h"
 #include "valis2/display.h"
 #include "valis2/game.h"
 #include "valis2/routines.h"
@@ -129,6 +130,8 @@ enum {
     E_CENTRE = 0x20
 };
 
+enum { KEYS_RTS = 0x4E }; /* the keys' RTS, from their entry (both copies) */
+
 static const cutscene_copy *copy_of(const v2r_ctx *r)
 {
     return v2r_data(r);
@@ -219,16 +222,17 @@ static void text_cleared(v2r_ctx *r, const cutscene_copy *c)
     super_leave(r, c);
 }
 
-/* A busy wait of 4 x $8001 turns. */
+/* A busy wait of 4 nop loops of $8001 turns. */
 static void delay(v2r_ctx *r, const cutscene_copy *c)
 {
     (void)c;
+    v2r_delay(r, T_MOVE_W_IMM + delay_nop_loops(3, 0x8000) + T_RTS);
     v2r_set_d16(r, 0, 0xFFFF);
     v2r_set_d16(r, 1, 0xFFFF);
 }
 
 /* The keys: the magic key stops the script; F5 too, asking for the music mode. */
-static void keys(v2r_ctx *r, const cutscene_copy *c)
+static void read_keys(v2r_ctx *r, const cutscene_copy *c)
 {
     wr16(r, c->skip, 0);
     super_enter(r, c);
@@ -245,6 +249,17 @@ static void keys(v2r_ctx *r, const cutscene_copy *c)
         wr16(r, c->skip, 0xFF);
         wr16(r, V_DEVELOPER, 0xFFFF);
     }
+}
+
+/*
+ * The system software watches GLANG's copy (hle_watch.h): its start, where
+ * it holds the keys of the start options, and its RTS, where it lets them go.
+ */
+static void keys(v2r_ctx *r, const cutscene_copy *c)
+{
+    v2r_watch(r, c->code.keys);
+    read_keys(r, c);
+    v2r_watch(r, c->code.keys + KEYS_RTS);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -704,9 +719,11 @@ static void dissolve_four(v2r_ctx *r, const cutscene_copy *c)
     dissolve_4(r, c);
 }
 
+/* A nop loop of $401 turns. */
 static void dissolve_wait(v2r_ctx *r, const cutscene_copy *c)
 {
     (void)c;
+    v2r_delay(r, T_MOVE_W_IMM + delay_nop_dbra(0x400) + T_RTS);
     v2r_set_d16(r, 0, 0xFFFF);
 }
 
@@ -903,6 +920,11 @@ static void zoom_run(v2r_ctx *r, const cutscene_copy *c, uint32_t args)
     uint32_t step_at = c->zoom_steps;
     uint32_t row_at = c->zoom_rows;
     uint32_t row_start;
+    /*
+     * One instruction a column in the game (its step written into it): the
+     * step read here as an access is part of that instruction there.
+     */
+    const unsigned cost = v2r_access_cost(r, 7);
 
     d0 = (uint32_t)((int32_t)d0 >> 8);
     d2 = (cx - d0) << 1;
@@ -965,6 +987,7 @@ static void zoom_run(v2r_ctx *r, const cutscene_copy *c, uint32_t args)
         v2r_set_a(r, 6, rows_at);
     }
     (void)error;
+    v2r_access_cost(r, cost);
 }
 
 static void zoom(v2r_ctx *r, const cutscene_copy *c)
@@ -1179,6 +1202,8 @@ static void colour_cycle(v2r_ctx *r, const cutscene_copy *c)
     for (unsigned n = 0; n < 0x20u; ++n) {
         v2r_wr16(r, 0xE82214, colour);
         colour = (uint16_t)(colour + 0x40u);
+        /* add.w #$40,d0; a count down from $4000; subq.w #1,d1; bne.s */
+        v2r_delay(r, 8u + delay_count_down(0x4000) + T_SUBQ_W + T_BCC_BACK);
     }
     v2r_set_d(r, 0, colour);
     v2r_set_d16(r, 1, 0);

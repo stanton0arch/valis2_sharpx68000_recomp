@@ -208,6 +208,20 @@ size_t v2_native_probe_rewrites(v2_native *n, const struct v2r_routine *extra, s
 /* Comparisons of rewritten routines: identical, different, skipped. */
 void v2_native_rewrite_counts(const v2_native *n, uint64_t *identical, uint64_t *differed,
                               uint64_t *skipped);
+/*
+ * From now on the attached rewrites run in place of the translated code (see
+ * native/rewrite.h), each one compared with it first when compared is set
+ * (the game is then the rewrites', each routine still checked). Not with the
+ * probes. False when there are no rewrites.
+ */
+bool v2_native_run_rewrites(v2_native *n, bool compared);
+/*
+ * The return address a system call stacked, as the game's code would have
+ * it: while the rewrites run, a resume address of the runtime stands for the
+ * place in the routine the rewrite said (v2r_site), else for the routine's
+ * entry; any other is unchanged.
+ */
+uint32_t v2_native_return_site(const v2_native *n, uint32_t address);
 
 /* Logs what ran natively, module by module, and the comparisons made. */
 void v2_native_log_summary(const v2_native *n);

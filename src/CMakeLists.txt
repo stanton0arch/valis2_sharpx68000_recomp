@@ -94,6 +94,7 @@ target_link_libraries(v2_hle PUBLIC v2_machine v2_game v2_disk v2_formats v2_fon
 # Native code runtime: active modules, lookup from the run loop, comparison with the interpreter,
 # comparison of the routines rewritten in C with the translated code.
 add_library(v2_native STATIC
+    native/fiber.c
     native/native.c
     native/rewrite.c)
 target_link_libraries(v2_native PUBLIC v2_m68k v2_base PRIVATE v2_options)
@@ -117,6 +118,7 @@ add_library(v2_valis2 STATIC
     valis2/items.c
     valis2/lzss.c
     valis2/map_objects.c
+    valis2/music_mode.c
     valis2/object_actions.c
     valis2/object_commands.c
     valis2/object_motion.c

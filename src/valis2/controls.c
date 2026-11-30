@@ -46,6 +46,8 @@ static void flag_if(v2r_ctx *r, uint8_t keys, unsigned bit, uint32_t address)
 static void controls_read_keys(v2r_ctx *r)
 {
     uint8_t keys;
+    /* A bit tested and a branch for each flag: much work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 58);
 
     for (uint32_t address = V_KEY_AT; address <= V_HELD_9; address += 2) {
         wr16(r, address, 0);
@@ -80,6 +82,7 @@ static void controls_read_keys(v2r_ctx *r)
     flag_if(r, keys, 3, V_HELD_6);
     flag_if(r, keys, 6, V_MAGIC_KEY);  /* trigger B */
     flag_if(r, keys, 5, V_ATTACK_KEY); /* trigger A */
+    v2r_access_cost(r, cost);
 }
 
 /* Both keys held. */

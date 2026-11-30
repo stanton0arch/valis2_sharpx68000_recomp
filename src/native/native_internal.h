@@ -73,5 +73,7 @@ struct v2_native {
 void v2_native_rewrites_free(v2_native *n);
 /* rewrite.c: logs the comparisons of the rewritten routines. */
 void v2_native_rewrites_log(const v2_native *n);
+/* rewrite.c: a program's code is gone (another loaded over it): its rewrites under way end. */
+void v2_native_rewrites_program_gone(v2_native *n, const v2_native_module *m);
 
 #endif

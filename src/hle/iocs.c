@@ -808,7 +808,7 @@ static void log_first_call(v2_hle *h, unsigned number, bool implemented)
 /* Return address of the TRAP #15 being served (the caller's next instruction). */
 static uint32_t caller_pc(v2_hle *h)
 {
-    return hle_read32(h, cpu_of(h)->a[7] + 2u);
+    return hle_return_site(h, hle_read32(h, cpu_of(h)->a[7] + 2u));
 }
 
 bool iocs_call(v2_hle *h, unsigned number)

@@ -9,6 +9,7 @@
  * components at a time, and the palettes are written to the video
  * controller at the start of a vertical blank.
  */
+#include "valis2/delays.h"
 #include "valis2/display.h"
 #include "valis2/routines.h"
 
@@ -206,6 +207,8 @@ static void fade_colours(v2r_ctx *r, const display_library *d, uint32_t kept, ui
     uint16_t y = 0;
     uint16_t left = 0;
     uint32_t at = 0;
+    /* Three components compared and moved for each colour: much work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 53);
 
     for (unsigned i = 0; i < count; ++i) {
         uint16_t colour;
@@ -236,6 +239,7 @@ static void fade_colours(v2r_ctx *r, const display_library *d, uint32_t kept, ui
     if (counted) {
         v2r_set_d16(r, 4, left);
     }
+    v2r_access_cost(r, cost);
 }
 
 /*
@@ -308,6 +312,7 @@ static void command_wait(v2r_ctx *r)
     count = rd16(r, d->script->args + SCRIPT_ARG5);
     v2r_set_d16(r, 0, count);
     if (count != 0) {
+        v2r_delay(r, delay_script_wait(count));
         v2r_set_d16(r, 0, 0);
         v2r_set_d8(r, 1, 0);
     }

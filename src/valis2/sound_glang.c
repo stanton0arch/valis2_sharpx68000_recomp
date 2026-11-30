@@ -35,6 +35,7 @@
  * The routines reach the chips in supervisor mode, entered and left by
  * _B_SUPER with the status register and stacks kept in memory.
  */
+#include "valis2/delays.h"
 #include "valis2/script.h"
 #include "valis2/sound.h"
 
@@ -378,11 +379,14 @@ static void adpcm_start(v2r_ctx *r)
     if ((int16_t)request >= 0) {
         const uint32_t from = v2r_a(r, 6);
         const uint32_t to = v2r_a(r, 0);
+        /* The delay by rate: so many times `moveq #$34,d0; dbra d0,*`. */
+        const uint16_t turns = rd16(r, G_DELAYS + ((request >> 7) & 0xEu));
 
         wr8(r, to, rd8(r, from));
         v2r_set_a(r, 6, from + 1);
         v2r_set_a(r, 0, to + 1);
-        v2r_set_d(r, 0, 0xFFFF); /* (the delay loop) */
+        v2r_delay(r, (uint64_t)(turns + 1u) * (T_MOVEQ + delay_dbra(0x34)) + delay_dbra(turns));
+        v2r_set_d(r, 0, 0xFFFF);
     }
     request &= 0x7FFFu;
     wr8(r, G_ADPCM_BUSY, 0x22);
@@ -983,6 +987,8 @@ static void fade_step(v2r_ctx *r)
 static void tick(v2r_ctx *r)
 {
     const registers kept = keep(r);
+    /* The tracks decoded and the OPM written register by register: much work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 39);
 
     fade_step(r);
     for (unsigned number = 0; number < TRACK_COUNT; ++number) {
@@ -992,6 +998,7 @@ static void tick(v2r_ctx *r)
     }
     opm_write(r, OPM_TIMERS, TIMERS_RUN);
     put_back(r, &kept, ALL_REGISTERS);
+    v2r_access_cost(r, cost);
 }
 
 /* ---------------------------------------------------------------------------------------------

@@ -198,10 +198,14 @@ several copies of a routine (one per program), one C function serves them all,
 with a table of what each copy works on. The interface is
 `src/native/rewrite.h`.
 
-The translated code stays the code that runs. Every function the recompiler
-writes starts with a check of whether a rewrite is attached to it (attaching
-needs no new translation). Each time the game enters a routine that has one,
-the runtime runs, from that very state, the translated routine up to its return
+Every function the recompiler writes starts with a check of whether a rewrite
+is attached to it (attaching needs no new translation). The rewrites either run
+in place of the translated code (see [Running the rewrites](#running-the-rewrites)
+below), or are only compared with it while the translated code keeps running.
+
+In the comparison (`--rewrites check`, and before each run with `--rewrites
+run-check`), each time the game enters a routine that has a rewrite, the
+runtime runs, from that very state, the translated routine up to its return
 and then the rewrite, each alone (no interrupt) and undone afterwards, and
 compares what they did: the data and address registers (except those the
 rewrite declares scratch: changed, but read by no caller), the condition codes
@@ -209,10 +213,11 @@ when they are a result, the stack pointers and the mode, every byte of main
 memory and every word of video memory either one wrote (what lies below the
 stack pointers the routine started with aside: its own pushes), and, in order,
 the device register writes and the system calls of each. Then the routine runs
-as usual. The game is thus exactly the same with or without rewrites (a
-recording replays with the same state hashes either way), and the
-end-of-session log tells, routine by routine, how many calls were compared and
-whether they all agreed; the first differences are detailed.
+as usual (with `--rewrites check`, the translated routine: the game is then
+exactly the same with or without rewrites, and a recording replays with the
+same state hashes either way). The end-of-session log tells, routine by
+routine, how many calls were compared and whether they all agreed; the first
+differences are detailed.
 
 In these runs, a device register write is noted and not made; a read gets the
 register's value without the read's side effects (or, for the registers whose
@@ -277,6 +282,58 @@ written to several planes at once or through its bit mask (CRTC R21 and R23,
 themselves written in the run and noted) lands as it would on the machine. The exception frames a run pushes are never compared,
 including those that go to the system's stack after a return to user mode.
 
+### Running the rewrites
+
+With `--rewrites run` (and `run-check`, the default, which compares each
+routine first as above), the rewrites run in place of the translated code:
+each routine entered from the translated code runs its rewrite instead, and
+what it calls in C runs with it. The game then runs on the C: the translated
+code that remains is what has no rewrite (the DOS calls, the two-instruction
+waits for the frame, the main programs of the act overlays' players, see the
+project's notes) and what the rewrites call explicitly.
+
+A rewrite runs on a stack of its own (a fiber, `src/native/fiber.c`: the
+system's fibers on Windows, `ucontext` elsewhere). Its accesses go through the
+machine's bus as the processor's do, and take time; at the end of each slice of
+time (a line of the raster) it hands the thread back to the run loop, the PC
+on a resume address of the runtime (in the hook range, past the system's own
+entry points), so that the devices go on and the interrupts due are taken, as
+they would be between two instructions; reaching that address again resumes
+it. Translated code a rewrite calls (`v2r_call`, `v2r_trap`, `v2r_iocs`) runs
+from the run loop too, its return address being the resume address. A wait
+for an interrupt idles to the end of the slice; a routine of two long accesses
+takes them without an interrupt in between, as an instruction does. Where the
+system software watches the game's code (`hle_watch.h`), the rewrite says when
+it gets there (`v2r_watch`); where the system recognises a call by its return
+address (the disk VAL1 asks for), the rewrite says which (`v2r_site`).
+
+The time a rewrite takes is a model of the translated routine's:
+
+- an access costs 12 cycles when it is next to one of the last four (a copy, a
+  table walked through), 31 elsewhere (an absolute or computed address): the
+  costs fitted on the witness sessions, the cycles of each translated routine
+  against the accesses of its rewrite (`--rewrites check` logs both, routine by
+  routine, and what the model gives);
+- the busy waits of the game (loops that only let time pass: the scripts'
+  WAIT, the delays of the menus, of the text writer, of the sound drivers...)
+  are said by their rewrites (`v2r_delay`), to the cycle, as the 68000 takes
+  them (`src/valis2/delays.h`);
+- the routines whose instructions do much more, or much less, between two
+  accesses than most (the decoders, the status bar's bits, the copies of
+  patterns, the zoom) say what their accesses cost (`v2r_access_cost`),
+  measured on the translated routine.
+
+Over the witness sessions the model gives 86 to 104 % of the translated code's
+time (97 % in all, 9 % of error routine by routine); the opening keeps the
+translated code's pace to about 1 % (its events within 40 frames after a
+minute), and a walk through the whole game reaches the overlays and the ending
+within 15 frames of it.
+The game no longer runs to the cycle as the translated code does: a recording
+made one way does not replay the other way (the course of the game is the same,
+the phase of the inputs against the frames is not). A recording made with the
+rewrites running replays exactly with them, compared or not (`--record` with
+`--replay` makes such a reference from an older recording's inputs).
+
 Rewritten so far:
 
 | File | Routines |
@@ -323,13 +380,15 @@ Rewritten so far:
 | `yuko_death.c` | The scene played when Yuko dies: two figures of six sprites moved along lists of steps or toward points, a step every few frames (17 routines) |
 | `equipment.c` | The equipment screen: its three menus and their cursor (keys, or the mouse), the weapon, suit and magic chosen (a suit refused under the health lost), the suit's numbers, its pictures, palettes turned by a frame interrupt, the CRTC and screen set up and back (90 routines) |
 | `map_objects.c` | The objects placed on the map of a scene: the blocks that come into view at the edges looked at by the scanners of the scene, the objects found spawned (16 routines) |
-| `act_frame.c` | The act around its frame loop: a scene prepared (music, scroll margins, maps, objects, the screen faded in), the end of a frame (the scene's end, the developer keys, the wait for the frame, the scroll registers, the points), the pause, the way to and from the equipment screen, the HELP key's two modes, the sequence when Yuko dies (59 routines; the frame loop itself stays translated) |
-| `game_flow.c` | VAL1's start (the command line, the developer menu asked for, the disks, the sound effects loaded, the music mode asked for by the opening), the sequence of the scenes (a scene replayed after a death, what follows an act: its disks, its cutscene or its overlay), the save (the boot sector of disk B) and its menus, a check of the program's own data (49 routines; the main loop stays translated) |
+| `act_frame.c` | The act around its frame loop: a scene prepared (music, scroll margins, maps, objects, the screen faded in), the end of a frame (the scene's end, the developer keys, the wait for the frame, the scroll registers, the points), the pause, the way to and from the equipment screen, the HELP key's two modes, the sequence when Yuko dies; the frame loop itself (three starting frames, then the controls, F1, ESC and HELP, Yuko, the scroll, the objects, until the scene ends: run only, never compared) (60 routines) |
+| `game_flow.c` | VAL1's main loop (the screen and drives made ready, the start, then the scenes one after the other: run only, never compared), its start (the command line, the developer menu asked for, the disks, the sound effects loaded, the music mode asked for by the opening), the sequence of the scenes (a scene replayed after a death, what follows an act: its disks, its cutscene or its overlay), the save (the boot sector of disk B) and its menus, a check of the program's own data (50 routines) |
 | `developer_menu.c` | The developer menu (the scene to start from with its equipment, GAME-SKIP, VISUAL-SKIP, MUTEKI, written with the console) and the developer equipment (20 routines) |
 | `overlays.c` | An overlay loaded and run by VAL1; the disk reader that VAL1 and each overlay carry (the FAT and directory of a drive, a file read cluster after cluster, the disk asked for again after a read error: 6 copies); the start shared by ACT3, ACT4, ACT5 and MMODE (vectors, video, palettes, the 31 kHz mode); the overlays' exception handlers (87 routines) |
 | `cutscene.c` | VAL1's script runner (the script read, compiled, run up to its end or a key), the picture commands, MODE, the special effects of TOKUSHU (a picture unrolled, a dissolve of filled rectangles, pages scrolled, a zoom whose column steps are written into its own code, a sample), BGMASK, the window scrolled up a line, the wait for RETURN when a window is full; the opening's start (69 routines in GLANG, 77 in VAL1) |
 | `boot.c` | VBOOT: its exception handlers and its switches to supervisor mode, and the same switches in SND_XDRV (7 routines; their starts, made of DOS calls, stay translated) |
 | `opening.c` | The opening's own routines (GLANG): its script (SAMPLE1.TXT) and its settings (CONFIG.TXT) read, its controls (4 routines; the files of its driver, read through the DOS, stay translated) |
+| `music_mode.c` | The music mode's main program (MMODE): its picture read, unpacked and shown, then song after song its title (given by the driver) written in sprites, played on a trigger, never left (run only, never compared) (1 routine) |
+| `delays.h` | The busy waits of the game, timed as the 68000 takes them |
 | `ending.c` | The ending (ENDING): its body (the scenes, the cast over a scrolling picture, the contest screen and its ticker, never left), the interpreter of its scenes (E_PACHI.ADT: an instant and a command), their pictures, mouths and voices, the text of the cast and of the ticker, the frame interrupt that scrolls the BG; the copies of the visual scenes' decoder and fades (26 routines) |
 
 ## Running
@@ -337,7 +396,8 @@ Rewritten so far:
 ```
 valis2 [--rom DIR] [--patch FILE] [--fast-disk] [--no-sound] [--volume N]
        [--skip-opening] [--stage N] [--dev-menu] [--music-mode]
-       [--interpreter] [--native-check] [--rewrites check|probe|off]
+       [--interpreter] [--native-check]
+       [--rewrites run-check|run|check|probe|off]
        [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
        [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
        [--fullscreen] [--no-vsync] [--record FILE] [--replay FILE] [--frames N]
@@ -383,11 +443,19 @@ of native code, then the same instructions on the interpreter from the same
 state (the device accesses replayed, not repeated), compares registers, cycle
 count, memory writes and device accesses, keeps the interpreter's result and
 logs the first differences: a test of the translation, a few times slower.
-With native code the rewritten routines are compared with their translated
-code at every call (see [Rewritten routines](#rewritten-routines));
-`--rewrites probe` compares besides those not called yet, from states of the
-game (slower); `--rewrites off` turns the comparisons off (they are off with
-`--native-check`).
+With native code the rewritten routines run in place of their translated code,
+each one compared with it first (`--rewrites run-check`, the default; see
+[Rewritten routines](#rewritten-routines)); `--rewrites run` runs them without
+the comparisons; `--rewrites check` keeps the translated code running and only
+compares them (the game then runs to the cycle as translated, which the older
+recordings need); `--rewrites probe` compares besides those not called yet,
+from states of the game (slower); `--rewrites off` neither runs nor compares
+them (nor does `--native-check`). Without native code (`--interpreter`, a build
+without the disk images, the patched game) the translated code runs.
+
+`--record FILE` together with `--replay FILE` replays the inputs of a
+recording and records them again with the state hashes of this session: a
+reference for another way of running the game (the rewrites running, say).
 
 The character ROM image comes from `--cgrom FILE`, else from `CGROM.DAT` in
 the disk image directory or next to the executable, else from the BDF fonts of
@@ -491,7 +559,7 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/game/` | The game's programs: where each one is stored and how to read it; disk patches |
 | `src/input/` | Player input independent of the host: joystick port byte, input recording and replay |
 | `src/m68k/` | Motorola 68000 instruction decoder, Motorola-syntax formatter and interpreter; arithmetic and condition codes shared with the native code |
-| `src/native/` | Native code runtime: active modules, lookup, comparison with the interpreter; what the generated code is written with; comparison of the rewritten routines with the translated code and what they are written with |
+| `src/native/` | Native code runtime: active modules, lookup, comparison with the interpreter; what the generated code is written with; the rewritten routines compared with the translated code or run in its place (on fibers), and what they are written with |
 | `src/valis2/` | The game's code rewritten in C, routine by routine, one file per subject |
 | `src/x68k/` | Names of the X68000 system calls, exception vectors and I/O registers |
 | `src/machine/` | The emulated X68000: bus and memory map, video memories, MFP, OPM timers, DMAC, MSM6258 ADPCM voice, raster timing |

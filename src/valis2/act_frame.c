@@ -7,10 +7,12 @@
  * and the sequence when Yuko dies (a message, the scene of act_loading.c's
  * neighbour yuko_death.c, the screen faded out).
  *
- * The frame loop itself ($080ED2) stays translated: it runs for the whole
- * scene, which no comparison can follow.
+ * The frame loop itself ($080ED2) runs for the whole scene, which no
+ * comparison can follow (it is skipped, over its budget): it runs only in
+ * place of the translated code (native/rewrite.h).
  */
 #include "valis2/act.h"
+#include "valis2/delays.h"
 
 enum {
     V_MESSAGE = 0x099056,
@@ -136,11 +138,24 @@ static void bg_on(v2r_ctx *r)
     o_wr16(r, BG_CONTROL, (uint16_t)(o_rd16(r, BG_CONTROL) | 0x200u));
 }
 
-/* A delay of so many turns of a loop of $5001 (D0, D1 left at -1). */
-static void delay(v2r_ctx *r)
+/* A delay of so many turns of a nop loop of $5001 turns (D0, D1 left at -1). */
+static void delay(v2r_ctx *r, uint16_t turns)
 {
+    v2r_delay(r, T_MOVE_W_IMM + delay_nop_loops(turns - 1u, 0x5000) + T_RTS);
     v2r_set_d16(r, 0, 0xFFFF);
     v2r_set_d16(r, 1, 0xFFFF);
+}
+
+/* After Yuko's death: $81 turns (about 3.7 seconds). */
+static void long_delay(v2r_ctx *r)
+{
+    delay(r, 0x81);
+}
+
+/* Around the pause: $11 turns. */
+static void pause_delay(v2r_ctx *r)
+{
+    delay(r, 0x11);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -448,11 +463,11 @@ static void escape_held(v2r_ctx *r)
 static void game_pause(v2r_ctx *r)
 {
     pause_message(r);
-    delay(r);
+    pause_delay(r);
     do {
         escape_held(r);
     } while ((uint8_t)v2r_d(r, 0) == 0);
-    delay(r);
+    pause_delay(r);
     pause_message_off(r);
 }
 
@@ -787,8 +802,10 @@ static void act_setup(v2r_ctx *r)
  * The HELP key: 15 and 31 kHz
  */
 
+/* `dbra d0,*` from $FF. */
 static void short_wait(v2r_ctx *r)
 {
+    v2r_delay(r, T_MOVE_W_IMM + delay_dbra(0xFF) + T_RTS);
     v2r_set_d16(r, 0, 0xFFFF);
 }
 
@@ -825,8 +842,10 @@ static void mode_31khz(v2r_ctx *r)
     crtc_mode(r, crtc, 0x110, 0x28, 0x10, 0xA, 0xFF, false);
 }
 
+/* 4 nop loops of $F001 turns. */
 static void help_wait(v2r_ctx *r)
 {
+    v2r_delay(r, T_MOVE_W_IMM + delay_nop_loops(3, 0xF000) + T_RTS);
     v2r_set_d16(r, 0, 0xFFFF);
     v2r_set_d16(r, 1, 0xFFFF);
 }
@@ -895,7 +914,7 @@ static void death_sequence(v2r_ctx *r)
     palette_cleared_faded(r);
     sprites_and_objects_hidden(r);
     v2r_call(r, DEATH_SCENE);
-    delay(r);
+    long_delay(r);
     message(r, 0);
     v2r_call(r, SUPER_ENTER);
     bg_off(r);
@@ -903,6 +922,244 @@ static void death_sequence(v2r_ctx *r)
     palette_cleared_faded_5(r);
     v2r_call(r, PALETTES_FADE);
     wr16(r, V_SCENE_SHOWN, rd16(r, V_STAGE));
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The frame loop
+ */
+
+/* The routines of the frame loop rewritten in the other files of the act. */
+enum {
+    V_ACTS_SKIPPED = 0x097B18, /* word: GAME-SKIP of the developer menu (game.h's V_GAME_SKIP) */
+    MOVES_GRAVITY = 0x098144,  /* by direction: the action and the facing, with gravity */
+    MOVES_FLOATING = 0x098180, /* the same without */
+    YUKO_START_POSITION = 0x085B16,
+    OBJECTS_CLEAR = 0x082D24,
+    OBJECT_NUMBERS_CLEAR = 0x083718,
+    EVENT_REMOVE = 0x082BF6,
+    EVENT_SPAWN = 0x082BCE,
+    YUKO_AIR_DIRECTION = 0x0805AE,
+    YUKO_STROKE = 0x082276,
+    YUKO_LANDING = 0x08251A,
+    YUKO_FIRE = 0x0823E4,
+    YUKO_MAGIC = 0x0822B2,
+    OBJECTS_RUN = 0x082E2A,
+    SCROLL_FRAME = 0x0819E8,
+    CONTROLS_READ = 0x091C22,
+    EQUIPMENT_SCREEN = 0x087B7C,
+    YUKO_TIMERS = 0x081298,
+    YUKO_COUNTER_SPENT = 0x08125E,
+    YUKO_COMMAND = 0x08158A,
+    MAP_OBJECTS = 0x081B56,
+    ACT_CONTROLS = 0x0811EC,
+    YUKO_PUSHED = 0x0813F8,
+    KEYS_HELP = 0x10,  /* _BITSNS group $A */
+    KEYS_ESCAPE = 0x02 /* group 0 */
+};
+
+/*
+ * Yuko's action of a starting frame, from the direction D0 (the keypad's
+ * digit minus '1'): knocked back, the recoil's action; else the table's
+ * action and facing for the direction (A0, the table), a stroke of it. Then,
+ * when the event object runs, its landing may choose another; an action
+ * that holds (set by the action's script) is not interrupted. A new action
+ * replaces the event object (Yuko's) and may fire.
+ */
+static void starting_action(v2r_ctx *r)
+{
+    uint16_t d0;
+
+    v2r_call(r, YUKO_AIR_DIRECTION);
+    d0 = (uint16_t)v2r_d(r, 0);
+    wr16(r, V_LAST_DIRECTION, d0);
+    if (rd16(r, V_KNOCKED) != 0) {
+        const uint16_t left = (uint16_t)(rd16(r, V_KNOCKED_FRAMES) - 1u);
+        uint16_t facing;
+
+        wr16(r, V_KNOCKED_FRAMES, left);
+        if ((int16_t)left <= 0) {
+            wr16(r, V_KNOCKED, 0);
+            wr16(r, V_KNOCKED_FRAMES, 0);
+        }
+        facing = (uint16_t)(rd16(r, V_YUKO_FACING) - 1u);
+        v2r_set_d16(r, 1, facing);
+        v2r_set_d16(r, 0, facing == 0 ? 0x13 : 0x16);
+    } else {
+        /* adda.w: the offset sign-extended */
+        const uint32_t entry = plus_signed(v2r_a(r, 0), (uint16_t)(d0 << 2));
+        uint16_t facing;
+
+        d0 = rd16(r, entry);
+        if (rd16(r, entry + 2u) != 0) {
+            wr16(r, V_YUKO_FACING, rd16(r, entry + 2u));
+        }
+        v2r_set_a(r, 0, entry + 2u);
+        facing = (uint16_t)(rd16(r, V_YUKO_FACING) - 1u);
+        v2r_set_d16(r, 1, facing);
+        v2r_set_d16(r, 0, (uint16_t)(d0 + facing));
+        v2r_call(r, YUKO_STROKE);
+    }
+    d0 = (uint16_t)v2r_d(r, 0);
+    if (rd16(r, V_EVENT_RUNS) != 0) {
+        uint16_t action;
+        bool holdable;
+
+        wr16(r, V_LANDED, 0);
+        v2r_call(r, YUKO_LANDING);
+        d0 = (uint16_t)v2r_d(r, 0);
+        action = rd16(r, V_YUKO_ACTION);
+        if (d0 == action) {
+            return;
+        }
+        holdable = (action >= 5 && action <= 8) ||
+                   (rd16(r, V_GRAVITY) == 0 && (action == 0x1D || action == 0x1E)) ||
+                   (d0 >= 1 && d0 <= 4) || d0 == 0xD || d0 == 0xE;
+        if (holdable && o_rd8(r, V_ACTION_HOLDS) != 0) {
+            return;
+        }
+        v2r_call(r, EVENT_REMOVE);
+        d0 = (uint16_t)v2r_d(r, 0);
+    }
+    wr16(r, V_YUKO_ACTION, d0);
+    v2r_call(r, YUKO_FIRE);
+    v2r_call(r, EVENT_SPAWN);
+}
+
+/* What every frame of the act ends with: magic, the frame waited for, the objects, the scroll. */
+static void frame_objects(v2r_ctx *r)
+{
+    v2r_call(r, YUKO_MAGIC);
+    frame_wait(r);
+    wr16(r, V_BANK_MAIN, 0);
+    wr16(r, V_BANK_HIGH, 0);
+    wr16(r, V_BANK_TEXT, 0);
+    wr16(r, V_BANK_LOW, 0xFF);
+    wr16(r, V_STEPS_RESET, 0);
+    wr16(r, V_SPRITES_SHOWN, 0);
+    v2r_call(r, OBJECTS_RUN);
+    scene_end_test(r);
+    v2r_call(r, SCROLL_FRAME);
+}
+
+/*
+ * One of the three frames the act starts with: Yuko's action chosen from the
+ * direction held (its table by gravity), unless she is in the air, falling,
+ * the direction still that of the frame before and upwards (keypad 7, 8 or
+ * 9); then the end of a frame.
+ */
+static void starting_frame(v2r_ctx *r)
+{
+    uint16_t direction;
+
+    wr16(r, V_PUSH_X, 0);
+    wr16(r, V_PUSH_Y, 0);
+    v2r_set_a(r, 0, rd16(r, V_GRAVITY) != 0 ? MOVES_GRAVITY : MOVES_FLOATING);
+    direction = (uint16_t)(rd16(r, V_DIRECTION_KEY) - 0x31u);
+    if ((int16_t)direction < 0 || direction >= 10) {
+        direction = 4; /* none held: '5' */
+    }
+    v2r_set_d16(r, 0, direction);
+    if (!(rd16(r, V_EVENT_RUNS) != 0 && rd16(r, V_GRAVITY) != 0 && rd16(r, V_ON_GROUND) == 0 &&
+          direction == rd16(r, V_LAST_DIRECTION) &&
+          (direction == 7 || direction == 6 || direction == 8))) {
+        starting_action(r);
+    }
+    frame_objects(r);
+    wr16(r, V_FRAMES_COUNTED, 0);
+    wr16(r, V_DIRECTION_KEY, 0);
+}
+
+/*
+ * A frame of the act: HELP (the other screen mode), else the controls read,
+ * F1 (the equipment screen) or ESC (the pause); Yuko's timers, her counter,
+ * the scene's flags, her command; the scroll, the objects of the map, her
+ * controls and the objects; when she was pushed against an object, a frame
+ * more for it; the end of the frame.
+ */
+static void act_frame(v2r_ctx *r)
+{
+    v2r_set_d16(r, 1, 0xA);
+    v2r_iocs(r, 0x04); /* _BITSNS */
+    if ((v2r_d(r, 0) & KEYS_HELP) != 0) {
+        help_key(r);
+    } else {
+        v2r_set_a(r, 0, CONTROLS_READ);
+        v2r_call(r, CONTROLS_READ);
+        if (rd16(r, V_EQUIPMENT_KEY) != 0) {
+            equipment_from_act(r);
+            v2r_call(r, EQUIPMENT_SCREEN);
+            equipment_to_act(r);
+        } else {
+            v2r_set_d16(r, 1, 0);
+            v2r_iocs(r, 0x04); /* _BITSNS */
+            if ((v2r_d(r, 0) & KEYS_ESCAPE) != 0) {
+                game_pause(r);
+            }
+        }
+    }
+    v2r_call(r, YUKO_TIMERS);
+    v2r_call(r, YUKO_COUNTER_SPENT);
+    stage_flags(r);
+    v2r_call(r, YUKO_COMMAND);
+    for (unsigned side = 0; side < 4; ++side) {
+        wr16(r, V_SIDES + 2u * side, 0);
+    }
+    v2r_call(r, SCROLL_FRAME);
+    v2r_call(r, MAP_OBJECTS);
+    wr16(r, V_YUKO_HURT, 0);
+    wr16(r, V_DAMAGE, 0);
+    v2r_call(r, ACT_CONTROLS);
+    objects_frame(r);
+    if (rd16(r, V_SIDES) != 0 || rd16(r, V_SIDES + 2u) != 0) {
+        frame_end(r);
+        v2r_call(r, YUKO_PUSHED);
+        v2r_call(r, SCROLL_FRAME);
+        objects_frame(r);
+    }
+    frame_end(r);
+}
+
+/*
+ * The act's frame loop, for a scene (unless GAME-SKIP): Yuko placed, the
+ * objects cleared, the scroll set up, the event object (Yuko's) made; in
+ * supervisor mode from then on, three starting frames, then a frame after
+ * the other until the scene ends.
+ */
+static void act_loop(v2r_ctx *r)
+{
+    uint32_t counter;
+
+    if (rd16(r, V_ACTS_SKIPPED) != 0) {
+        return;
+    }
+    v2r_call(r, YUKO_START_POSITION);
+    v2r_call(r, OBJECTS_CLEAR);
+    v2r_call(r, OBJECT_NUMBERS_CLEAR);
+    auto_scroll_setup(r);
+    scroll_margins(r);
+    frame_counter(r);
+    wr16(r, V_YUKO_ACTION, 1);
+    v2r_call(r, SUPER_ENTER);
+    v2r_call(r, EVENT_REMOVE);
+    v2r_call(r, EVENT_SPAWN);
+    v2r_call(r, SUPER_LEAVE);
+    v2r_call(r, SUPER_ENTER);
+    wr16(r, V_YUKO_HURT, 0);
+    wr16(r, V_DAMAGE, 0);
+    wr16(r, V_DIRECTION_KEY, '6');
+    /* The count of the starting frames in D0 (kept on the stack around each, DBRA). */
+    counter = (v2r_d(r, 0) & 0xFFFF0000u) | 2u;
+    do {
+        v2r_set_d(r, 0, counter);
+        starting_frame(r);
+        counter = (counter & 0xFFFF0000u) | (uint16_t)((uint16_t)counter - 1u);
+        v2r_set_d(r, 0, counter);
+    } while ((uint16_t)counter != 0xFFFF);
+    wr16(r, V_SPRITES_SHOWN, 0xFF);
+    do {
+        act_frame(r);
+    } while (rd16(r, V_FRAME_ENDS) == 0);
+    v2r_call(r, SUPER_LEAVE);
 }
 
 #define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false}
@@ -917,8 +1174,9 @@ static void death_sequence(v2r_ctx *r)
  * $082AF2), which the rewrites cannot make.
  */
 const v2r_routine v2_act_frame_table[] = {
+    S(0x080ED2, act_loop),
     LONG(0x0801DE, death_sequence),
-    LONG(0x08032E, delay),
+    LONG(0x08032E, long_delay),
     S(0x080342, sprites_and_objects_hidden),
     S(0x080354, sprites_hidden),
     S(0x080376, objects_frozen),
@@ -926,7 +1184,7 @@ const v2r_routine v2_act_frame_table[] = {
     S(0x080BAE, pause_message),
     S(0x080BBE, pause_message_off),
     S(0x080BCE, escape_held),
-    S(0x080BDE, delay),
+    S(0x080BDE, pause_delay),
     S(0x080BF2, equipment_from_act),
     S(0x080C0A, objects_equipment),
     S(0x080C48, equipment_to_act),

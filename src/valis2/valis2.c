@@ -65,6 +65,7 @@ static const table k_tables[] = {
     {v2_boot_table, &v2_boot_table_count},
     {v2_ending_table, &v2_ending_table_count},
     {v2_opening_table, &v2_opening_table_count},
+    {v2_music_mode_table, &v2_music_mode_table_count},
 };
 
 const v2r_routine *v2_valis2_routines(size_t *count)

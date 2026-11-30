@@ -26,7 +26,8 @@
  *  - boot.c: VBOOT, the boot program: its exception handlers and its
  *    switches to supervisor mode;
  *  - opening.c: the opening's own routines (GLANG): its script and its
- *    settings read, its controls.
+ *    settings read, its controls;
+ *  - music_mode.c: the music mode's main program (MMODE).
  *
  * Where a routine calls one not rewritten yet, the C calls the translated
  * code (v2r_call); the comparisons check what that code does as well.
@@ -129,6 +130,8 @@ extern const v2r_routine v2_boot_table[];
 extern const size_t v2_boot_table_count;
 extern const v2r_routine v2_opening_table[];
 extern const size_t v2_opening_table_count;
+extern const v2r_routine v2_music_mode_table[];
+extern const size_t v2_music_mode_table_count;
 size_t v2_valis2_cutscene_routines(v2r_routine *out);
 
 #endif

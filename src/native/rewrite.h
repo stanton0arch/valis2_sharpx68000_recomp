@@ -83,6 +83,29 @@
  * Addresses: a routine is named by its program and its entry as numbered in
  * the listings; v2r_address() turns the listing addresses of a relocatable
  * program (VBOOT, SND_XDRV) into those it runs at.
+ *
+ * Running in place of the translated code (v2_native_run_rewrites): each
+ * routine entered from the translated code runs its rewrite instead, on a
+ * stack of its own (a fiber), the RTS (or RTE) made for it afterwards; what
+ * it calls in C runs there too. Its accesses go through the machine's bus as
+ * the CPU's do, and take time, as the translated routines take it on average
+ * (RUN_SEQUENTIAL_CYCLES in rewrite.c; v2r_access_cost for the routines that
+ * differ much from the average); at the end of each slice of time the
+ * rewrite hands the thread back to the run loop, which takes the interrupts
+ * due and lets the devices go on, and resumes it (the CPU's PC on a resume
+ * address of the runtime in the meantime, as an interrupt stacks it). So:
+ *  - a wait (v2r_wait_for_interrupt, v2r_wait_for_frame_interrupt) idles to
+ *    the end of the slice, and the loop around it goes on as the routine's;
+ *  - a busy wait, a loop that only lets time pass, must say how long it takes
+ *    (v2r_delay), to the cycle as the routine's own instructions take it;
+ *  - translated code called (v2r_call, v2r_trap, v2r_iocs) runs from the run
+ *    loop, interrupts and all, and comes back to the rewrite at its return;
+ *  - where the system software watches the game's code (the CPU calls it
+ *    before the instruction there runs, see hle_watch.h), the rewrite says
+ *    when it gets there (v2r_watch); where the system recognises a call by
+ *    its return address, the rewrite says which (v2r_site).
+ * The game then no longer runs to the cycle as with the translated code: it
+ * is the same game, at much the same pace.
  */
 #ifndef V2_NATIVE_REWRITE_H
 #define V2_NATIVE_REWRITE_H
@@ -152,6 +175,33 @@ void v2r_set_sr(v2r_ctx *r, uint16_t sr);
 void v2r_wait_for_interrupt(v2r_ctx *r);
 /* Waits for the frame interrupt: in a run alone, its handler run once (skipped without one). */
 void v2r_wait_for_frame_interrupt(v2r_ctx *r);
+/*
+ * A busy wait of so many cycles (a loop that only lets time pass), as the
+ * routine's instructions take them: running, the time passes, interrupts and
+ * all; compared, nothing (the cycles are counted for the time model).
+ */
+void v2r_delay(v2r_ctx *r, uint64_t cycles);
+/*
+ * What each memory access of the routine costs from now on, in cycles (its
+ * instructions doing much more, or much less, between two accesses than
+ * most: a decoder, a copy), 0 for the usual model; returns the cost it
+ * replaces, to be put back when the routine returns. Running, the time the
+ * accesses take; compared, counted for the time model.
+ */
+unsigned v2r_access_cost(v2r_ctx *r, unsigned cycles);
+/*
+ * The routine gets to a listing address the system software may watch (the
+ * watcher is then called, as the CPU would before the instruction there);
+ * compared, nothing.
+ */
+void v2r_watch(v2r_ctx *r, uint32_t listing);
+/*
+ * The listing address the next call of translated code or of the system
+ * (v2r_call, v2r_trap, v2r_iocs) returns to in the routine: running, the
+ * system software sees it as the return address (it recognises some of the
+ * game's calls by where they are made); compared, nothing.
+ */
+void v2r_site(v2r_ctx *r, uint32_t listing);
 
 /* Memory, big-endian, addresses on 24 bits; words and longs at even addresses. */
 uint8_t v2r_rd8(v2r_ctx *r, uint32_t address);

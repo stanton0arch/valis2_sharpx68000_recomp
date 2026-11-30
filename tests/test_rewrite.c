@@ -1301,9 +1301,243 @@ static void test_relocation(void)
     CHECK(compared.memory.ram[0x5040] == 0x44);
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * Running in place of the translated code
+ */
+
+enum {
+    DONE = SYSTEM + 0x300, /* the return address of the runs: the system's hook stops the CPU */
+    FILLED = 0x9000,       /* rw_fill's words */
+    FILL_WORDS = 2000,
+    DELAYED = 0x5400
+};
+
+static v2_m68k_cpu *g_run_cpu;
+static unsigned g_watched;
+
+/* The system's hook of the runs: TRAP #15 completed (D0 = $1234 + A1), DONE stops the CPU. */
+static bool t_run_hook(void *context, v2_m68k_cpu *cpu, uint32_t pc)
+{
+    (void)context;
+    if (pc == TRAP15_ENTRY) {
+        cpu->d[0] = 0x1234u + cpu->a[1];
+        v2_m68k_return_from_exception(cpu);
+        return true;
+    }
+    cpu->halted = true;
+    return true;
+}
+
+/* The interrupt taken: its request cleared, the autovector used. */
+static int t_acknowledge(void *context, unsigned level)
+{
+    (void)context;
+    (void)level;
+    v2_m68k_set_irq(g_run_cpu, 0);
+    return V2_M68K_AUTOVECTOR;
+}
+
+static void t_watcher(void *context, v2_m68k_cpu *cpu, uint32_t pc)
+{
+    (void)context;
+    (void)cpu;
+    if (pc == 0x2000) {
+        ++g_watched;
+    }
+}
+
+/* A long rewrite: FILL_WORDS words written, then D5 = COUNT as it is then. */
+static void rw_fill(v2r_ctx *r)
+{
+    for (uint32_t i = 0; i < FILL_WORDS; ++i) {
+        v2r_wr16(r, FILLED + 2u * i, (uint16_t)i);
+    }
+    v2r_set_d(r, 5, v2r_rd16(r, COUNT));
+}
+
+static void rw_delay(v2r_ctx *r)
+{
+    v2r_delay(r, 50000);
+    v2r_wr16(r, DELAYED, (uint16_t)v2r_d(r, 0));
+}
+
+static void rw_watching(v2r_ctx *r)
+{
+    v2r_watch(r, 0x2000);
+    v2r_watch(r, 0x2002);
+}
+
+typedef struct run_outcome {
+    outcome o;
+    bool done;         /* back at DONE */
+    unsigned slices;   /* runs of the CPU it took */
+    uint64_t compared; /* comparisons made (run-check) */
+} run_outcome;
+
+/*
+ * Runs the routine at entry as called (DONE its return address), the
+ * rewrites running in place of the translated code (compared first when
+ * compared is set), in slices of `slice` cycles; between two slices, an
+ * interrupt of level 6 is asked for when interrupts is set (its handler is
+ * toy_tick, which counts them).
+ */
+static void run_call(uint32_t entry, const v2r_routine *routines, size_t count, bool compared,
+                     uint16_t sr, uint64_t slice, bool interrupts, run_outcome *out)
+{
+    const v2_native_module *modules[1] = {&g_toy};
+    v2_native_shadow shadow;
+    v2_m68k_cpu cpu;
+    v2_native *n;
+
+    memset(out, 0, sizeof *out);
+    reset_memory();
+    init_cpu(&cpu);
+    cpu.bus.acknowledge = t_acknowledge;
+    g_run_cpu = &cpu;
+    n = v2_native_create(&cpu, modules, 1);
+    CHECK(n != NULL);
+    if (n == NULL) {
+        return;
+    }
+    v2_native_program_loaded(n, "TOY", 0x2000, SPAN, 0);
+    memset(&shadow, 0, sizeof shadow);
+    shadow.is_memory = t_is_memory;
+    shadow.read_register = t_peek;
+    shadow.register_kind = t_kind;
+    shadow.system_call = t_system_call;
+    v2_native_set_shadow(n, &shadow);
+    cpu.hook = t_run_hook;
+    cpu.hook_start = SYSTEM;
+    cpu.hook_end = SYSTEM + 0x400;
+    cpu.watch[0] = 0x2000;
+    cpu.watch_count = 1;
+    cpu.watcher = t_watcher;
+    g_watched = 0;
+    CHECK(v2_native_attach_rewrites(n, routines, count) == count);
+    CHECK(v2_native_run_rewrites(n, compared));
+    v2_write_be32(g_mem.ram + STACK, DONE);
+    v2_write_be32(g_mem.ram + 4 * (V2_VEC_AUTOVECTOR + 6), 0x2F80); /* toy_tick */
+    v2_write_be16(g_mem.ram + COUNT, 1);
+    cpu.sr = sr;
+    cpu.a[7] = STACK;
+    cpu.a[0] = 0x4000;
+    cpu.d[0] = 0x11223344u;
+    cpu.d[1] = 0x0000BEEFu;
+    cpu.d[2] = 0xAAAA0000u;
+    cpu.d[4] = 0x81;
+    cpu.cycles = 1000;
+    cpu.pc = entry;
+    while (!cpu.halted && out->slices < 1000) {
+        if (interrupts && out->slices != 0) {
+            v2_m68k_set_irq(&cpu, 6);
+        }
+        v2_m68k_run(&cpu, slice);
+        ++out->slices;
+    }
+    out->done = cpu.halted && cpu.pc == DONE;
+    {
+        uint64_t differed;
+        uint64_t skipped;
+
+        v2_native_rewrite_counts(n, &out->compared, &differed, &skipped);
+        out->o.identical = out->compared;
+        out->o.differed = differed;
+        out->o.skipped = skipped;
+    }
+    out->o.cpu = cpu;
+    out->o.memory = g_mem;
+    v2_native_destroy(n);
+    v2_m68k_free(&cpu);
+    g_run_cpu = NULL;
+}
+
+static void test_running(void)
+{
+    const uint16_t masked = V2_SR_S | 0x0700;
+    const v2r_routine store = ROUTINE(0x2000, rw_store, 0, true);
+    const v2r_routine caller = ROUTINE(0x2A00, rw_caller, 0, false);
+    const v2r_routine iocs = ROUTINE(0x2B00, rw_iocs, 0, false);
+    const v2r_routine handler = {"TOY", 0x2900, rw_handler, "handler", NULL, 0, false, 0, true};
+    const v2r_routine wrong = ROUTINE(0x2000, rw_store_wrong_register, 0, false);
+    run_outcome out;
+
+    /* The rewrite instead of the routine: its effects, its time (two accesses, the RTS). */
+    run_call(0x2000, &store, 1, false, masked, 100000, false, &out);
+    CHECK(out.done);
+    CHECK(v2_read_be32(out.o.memory.ram + 0x4000) == 0x11223344u);
+    CHECK(out.o.cpu.d[1] == 0x11223345u && out.o.cpu.a[1] == 0x1234);
+    CHECK((out.o.cpu.sr & V2_SR_Z) != 0);
+    CHECK(out.o.cpu.a[7] == STACK + 4);
+    CHECK(out.o.cpu.cycles == 1000u + 31u + 12u + 16u);
+    /* The translated routine did not run: its push below the frame is not there. */
+    CHECK(out.o.memory.ram[STACK - 8] == pattern(STACK - 8));
+
+    /* Translated code called from a rewrite runs from the run loop and comes back to it. */
+    run_call(0x2A00, &caller, 1, false, masked, 100000, false, &out);
+    CHECK(out.done);
+    CHECK(v2_read_be32(out.o.memory.ram + 0x4000) == 0x11223344u);
+    CHECK(out.o.cpu.d[3] == 0x11223346u && out.o.cpu.a[7] == STACK + 4);
+    CHECK(v2_read_be32(out.o.memory.ram + STACK - 8) == 0xCAFEBABEu); /* toy_store's push */
+
+    /* A system call from a rewrite: made by the system's hook, back with RTE. */
+    run_call(0x2B00, &iocs, 1, false, masked, 100000, false, &out);
+    CHECK(out.done && out.o.cpu.d[2] == 0x1244u && out.o.cpu.a[1] == 0x10);
+
+    /* An exception handler's rewrite, ended with RTE (TRAP #0 from translated code). */
+    run_call(0x2800, &handler, 1, false, masked, 100000, false, &out);
+    CHECK(out.done && out.o.memory.ram[0x5200] == 0x44 && out.o.memory.device_writes == 1);
+    CHECK(out.o.cpu.d[1] == 7 && out.o.cpu.a[7] == STACK + 4 && out.o.cpu.sr == masked);
+
+    /* Compared first: the difference counted, the game the rewrite's. */
+    run_call(0x2000, &wrong, 1, true, masked, 100000, false, &out);
+    CHECK(out.done && out.o.differed == 1);
+    CHECK(out.o.cpu.d[1] == 0x11223346u);
+    run_call(0x2000, &store, 1, true, masked, 100000, false, &out);
+    CHECK(out.done && out.compared == 1 && out.o.differed == 0);
+}
+
+static void test_running_time(void)
+{
+    const v2r_routine fill = ROUTINE(0x2000, rw_fill, 0, false);
+    const v2r_routine wait = ROUTINE(0x2000, rw_wait_any, 0, false);
+    const v2r_routine delay = ROUTINE(0x2000, rw_delay, 0, false);
+    const v2r_routine watching = ROUTINE(0x2A00, rw_watching, 0, false);
+    run_outcome out;
+    bool filled = true;
+
+    /* A long rewrite is cut into slices, and an interrupt is taken in the middle of it. */
+    run_call(0x2000, &fill, 1, false, V2_SR_S, 1000, true, &out);
+    CHECK(out.done && out.slices > 10);
+    for (uint32_t i = 0; i < FILL_WORDS; ++i) {
+        filled = filled && v2_read_be16(out.o.memory.ram + FILLED + 2u * i) == (uint16_t)i;
+    }
+    CHECK(filled);
+    CHECK(v2_read_be16(out.o.memory.ram + COUNT) > 1); /* the interrupts counted */
+    CHECK(out.o.cpu.d[5] == v2_read_be16(out.o.memory.ram + COUNT));
+    /* Masked, no interrupt is taken. */
+    run_call(0x2000, &fill, 1, false, V2_SR_S | 0x0700, 1000, true, &out);
+    CHECK(out.done && v2_read_be16(out.o.memory.ram + COUNT) == 1);
+
+    /* A wait for an interrupt lets time pass until the interrupts come. */
+    run_call(0x2000, &wait, 1, false, V2_SR_S, 1000, true, &out);
+    CHECK(out.done && v2_read_be16(out.o.memory.ram + COUNT) == 3);
+    CHECK(v2_read_be16(out.o.memory.ram + AFTER_COUNT) == 0x3344);
+
+    /* A busy wait takes its time, slice by slice. */
+    run_call(0x2000, &delay, 1, false, V2_SR_S | 0x0700, 1000, false, &out);
+    CHECK(out.done && v2_read_be16(out.o.memory.ram + DELAYED) == 0x3344);
+    CHECK(out.o.cpu.cycles >= 1000u + 50000u && out.slices >= 50);
+
+    /* A watched address the rewrite gets to calls the watcher; others do not. */
+    run_call(0x2A00, &watching, 1, false, V2_SR_S | 0x0700, 100000, false, &out);
+    CHECK(out.done && g_watched == 1);
+}
+
 void test_rewrite(void)
 {
     make_toy_entries();
+    test_running();
+    test_running_time();
     test_store();
     test_video_memory();
     test_skipped();

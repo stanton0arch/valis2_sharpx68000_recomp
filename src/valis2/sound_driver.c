@@ -49,6 +49,7 @@
  */
 #include <string.h>
 
+#include "valis2/delays.h"
 #include "valis2/sound.h"
 
 /* The variables kept in the driver's code (from code_vars). */
@@ -452,7 +453,11 @@ static void adpcm_play(v2r_ctx *r, const driver *d)
     adpcm_mute(r);
     raise_mask(r);
     wr8(r, DMAC3_CCR, 0x10);
-    /* (The driver waits while the state is negative, just cleared; then a delay loop.) */
+    /*
+     * (The driver waits while the state is negative, just cleared; then a
+     * delay loop, twice as long when the voice's clock is 4 MHz.)
+     */
+    v2r_delay(r, (control & 0x80u) != 0 ? 8u + delay_dbra(0x208) : delay_dbra(0x104));
     wr8(r, d->vars + ADPCM_STATE, 0xFF);
     wr8(r, DMAC3_OCR, 0x3E); /* array chain, bytes, to the device */
     wr8(r, DMAC3_CSR, 0xFF);
@@ -948,6 +953,8 @@ static void tick(v2r_ctx *r, const driver *d)
 {
     const registers kept = keep(r);
     track t;
+    /* The tracks' state kept in registers and decoded bit by bit: more work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 26);
 
     t.state = d->vars + TRACK_STATE;
     t.key_codes = d->tables + KEY_CODES;
@@ -982,6 +989,7 @@ static void tick(v2r_ctx *r, const driver *d)
     wr16(r, d->vars + TIMER_TICKS, (uint16_t)(rd16(r, d->vars + TIMER_TICKS) + 1u));
     wr32(r, d->code + TICKS, rd32(r, d->code + TICKS) + 1u);
     put_back(r, &kept, ALL_REGISTERS);
+    v2r_access_cost(r, cost);
 }
 
 /*

@@ -251,6 +251,17 @@ void v2_hle_set_program_observer(v2_hle *h, v2_hle_program_observer observer, vo
     h->program_context = context;
 }
 
+void v2_hle_set_return_site(v2_hle *h, v2_hle_return_site site, void *context)
+{
+    h->return_site = site;
+    h->return_site_context = context;
+}
+
+uint32_t hle_return_site(const v2_hle *h, uint32_t address)
+{
+    return h->return_site != NULL ? h->return_site(h->return_site_context, address) : address;
+}
+
 /* A .Z program is entered at header_address (its header) or at its text. */
 static void identify_program(v2_hle *h, uint32_t header_address)
 {
@@ -577,7 +588,7 @@ static void dispatch_trap15(v2_hle *h)
     const uint32_t routine = hle_read32(h, HLE_IOCS_TABLE + 4u * number);
 
     /* Accesses made on behalf of the program are logged at its TRAP #15. */
-    cpu->last_pc = hle_read32(h, cpu->a[7] + 2) - 2;
+    cpu->last_pc = hle_return_site(h, hle_read32(h, cpu->a[7] + 2)) - 2;
     if (!is_retry(h, HLE_CALL_IOCS + number)) {
         ++h->iocs_count[number];
     }

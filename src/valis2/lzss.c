@@ -36,7 +36,10 @@ typedef struct lzss_copy {
     uint32_t window;  /* the 4 KiB ring the decoder works in */
     uint32_t pattern; /* where the pattern is written: the window, or the template before it */
     uint32_t stale;   /* word whose sign bit asks for the template again, 0 when there is none */
+    unsigned cost;    /* cycles per access of its body (v2r_access_cost): plain 21, unrolled 15 */
 } lzss_copy;
+
+enum { PLAIN_BODY = 21, UNROLLED_BODY = 15 };
 
 enum {
     WINDOW_SIZE = 0x1000,
@@ -130,6 +133,7 @@ void lzss_unpack(v2r_ctx *r, const lzss_copy *copy)
     unsigned position = WINDOW_START;
     uint32_t unpacked;
     uint32_t end;
+    const unsigned cost = v2r_access_cost(r, copy->cost);
 
     if (copy->window == copy->pattern) {
         write_pattern(r, window);
@@ -171,6 +175,7 @@ void lzss_unpack(v2r_ctx *r, const lzss_copy *copy)
         }
     } while (out < end);
     v2r_set_d(r, 0, unpacked);
+    v2r_access_cost(r, cost);
 }
 
 /* Routine: unpacks (lzss_unpack). */
@@ -183,15 +188,15 @@ static void unpack(v2r_ctx *r)
  * The copies
  */
 
-static const lzss_copy k_vboot = {0xE70000, 0xE70000, 0};
-static const lzss_copy k_val1_overlays = {0xE70000, 0xE70000, 0};
-static const lzss_copy k_val1 = {0x0CBA6C, 0x0CAA6C, 0x0975C8};
-const lzss_copy v2_lzss_snd_xdrv = {0x935756, 0x934756, 0};
-const lzss_copy v2_lzss_act3 = {0x012D8E, 0x011D8E, 0};
-const lzss_copy v2_lzss_act4 = {0x0138D2, 0x0128D2, 0};
-const lzss_copy v2_lzss_act5 = {0x01D21E, 0x01C21E, 0};
-static const lzss_copy k_mmode = {0x00E734, 0x00D734, 0};
-const lzss_copy v2_lzss_ending = {0x019B22, 0x018B22, 0};
+static const lzss_copy k_vboot = {0xE70000, 0xE70000, 0, PLAIN_BODY};
+static const lzss_copy k_val1_overlays = {0xE70000, 0xE70000, 0, PLAIN_BODY};
+static const lzss_copy k_val1 = {0x0CBA6C, 0x0CAA6C, 0x0975C8, UNROLLED_BODY};
+const lzss_copy v2_lzss_snd_xdrv = {0x935756, 0x934756, 0, PLAIN_BODY};
+const lzss_copy v2_lzss_act3 = {0x012D8E, 0x011D8E, 0, PLAIN_BODY};
+const lzss_copy v2_lzss_act4 = {0x0138D2, 0x0128D2, 0, PLAIN_BODY};
+const lzss_copy v2_lzss_act5 = {0x01D21E, 0x01C21E, 0, UNROLLED_BODY};
+static const lzss_copy k_mmode = {0x00E734, 0x00D734, 0, PLAIN_BODY};
+const lzss_copy v2_lzss_ending = {0x019B22, 0x018B22, 0, UNROLLED_BODY};
 
 #define FILL(module, entry, copy)                                                                  \
     {module, entry, fill_window, "lzss_fill_window", &copy, 0, false, 0, false}

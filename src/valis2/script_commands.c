@@ -8,6 +8,7 @@
  * do the work, rewritten too (display.h, sound.h); BGMASK's is called as
  * it is (v2r_call).
  */
+#include "valis2/delays.h"
 #include "valis2/display.h"
 #include "valis2/routines.h"
 #include "valis2/script.h"
@@ -318,8 +319,14 @@ static void clear_page(v2r_ctx *r, const script_engine *s)
     const uint32_t base = 0xB80000u + 0x80000u * ((uint32_t)page + 1u);
 
     script_enter_supervisor(r, s);
-    for (uint32_t i = 0; i < 0x40000u; ++i) {
-        wr16(r, base + 2u * i, 0);
+    {
+        /* `clr.w (a0)+` and a count down each word: 30 cycles a word. */
+        const unsigned cost = v2r_access_cost(r, 30);
+
+        for (uint32_t i = 0; i < 0x40000u; ++i) {
+            wr16(r, base + 2u * i, 0);
+        }
+        v2r_access_cost(r, cost);
     }
     v2r_set_d16(r, 0, 0xFFFF);
     v2r_set_a(r, 0, base + 0x80000u);
@@ -363,6 +370,7 @@ static void command_wait(v2r_ctx *r)
 
     v2r_set_d16(r, 0, 0);
     if (count != 0) {
+        v2r_delay(r, delay_script_wait(count));
         v2r_set_d8(r, 1, 0);
     }
 }
@@ -637,6 +645,7 @@ static void command_scrollm(v2r_ctx *r)
         delay = arg(r, s, SCRIPT_ARG4);
         v2r_set_d16(r, 0, delay);
         if (delay != 0) {
+            v2r_delay(r, delay_nop_loops(delay, 0x64));
             v2r_set_d16(r, 0, 0xFFFF);
             v2r_set_d16(r, 1, 0xFFFF);
         }
