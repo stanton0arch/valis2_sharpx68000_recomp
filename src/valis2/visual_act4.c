@@ -96,6 +96,7 @@ static const visual_program k_program = {
     .read_input = 0x00B65E,
     .palette_set = 0x00C91C,
     .script = SCRIPT,
+    .act = 4,
     .palette_on = V_PALETTE_ON,
     .palette_wait = V_PALETTE_WAIT,
     .palette_later = V_PALETTE_LATER,
@@ -1017,6 +1018,7 @@ static void program(v2r_ctx *r)
     static const uint32_t k_frames_4[5] = {0xCE8000, 0xCE8140, 0xCE8280, 0xCCF280, 0xCDBA80};
     uint32_t next;
 
+    visual_language_begin(r, 4);
     v2r_wr32(r, V_PACKED, v2r_a(r, 0));
     v2r_wr16(r, READER_DRIVE, 0);
     v2r_call(r, OPEN);

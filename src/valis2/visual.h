@@ -213,7 +213,31 @@ typedef struct visual_program {
     bool next_lists;        /* $FFFD in a list of frames: the list that follows it (ACT4, ACT5) */
     bool spread_frames;     /* a frame $FF00 or more of animations A and B: its low byte copied
                                to five places at once (ACT5) */
+    unsigned act;           /* the act it follows (3-5): its script may be a language's */
 } visual_program;
+
+/*
+ * The scene of an act (3-5) starts: when the language has its script
+ * (lang/scripts.h), the scene plays it and draws its dialogue half-width as
+ * the translation does (two characters a sprite, its own cursor); called
+ * first by each program.
+ */
+void visual_language_begin(v2r_ctx *r, unsigned act);
+
+/*
+ * That half-width dialogue in sprites, for the ending's subtitles and ticker
+ * (ending.c): the window back to the whole screen and every sprite hidden;
+ * the sprites of the dialogue taken away, the cursor at the window's corner;
+ * the window's corner and the cursor put at (left, top); a byte drawn, with
+ * its codes (D3 the colour); the contest screen's ticker, for ever (text:
+ * ASCII ended by 0, original: the original ticker for its clear number, step:
+ * the screen's animation).
+ */
+void visual_language_reset(v2r_ctx *r);
+void visual_language_clear(v2r_ctx *r);
+void visual_language_at(v2r_ctx *r, uint16_t left, uint16_t top);
+void visual_language_draw(v2r_ctx *r, uint8_t c);
+void visual_language_ticker(v2r_ctx *r, uint32_t text, uint32_t original, uint32_t step);
 
 void visual_clear_graphics(v2r_ctx *r); /* graphic VRAM cleared as one 1024 x 1024 page */
 void visual_play(v2r_ctx *r, const visual_program *g);

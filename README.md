@@ -396,47 +396,70 @@ Rewritten so far:
 
 ## Languages
 
-`
+```
 valis2_lang [-o DIR] [--patch FILE] [ROM_DIRECTORY]
-`
+```
 
 writes the directories of the game's languages, a directory per language
-named by its code (default output: lang beside the rom directory; a build
-with the disk images writes them next to the executable, in in/lang, from
-the patch named by V2_TRANSLATION_PATCH when it is there):
+named by its code (default output: `lang` beside the rom directory; a build
+with the disk images writes them next to the executable, in `bin/lang`, from
+the patch named by `V2_TRANSLATION_PATCH` when it is there):
 
 | Directory | Content |
 |---|---|
-| ja | the texts of the original game, read from the disk images |
-| en | the texts of the English translation patch (--patch, the IPS file of disk 1), applied in memory |
-| README.txt | the format of the files, and how to make a new language |
+| `ja` | the texts, scripts and pictures of the original game, read from the disk images |
+| `en` | those of the English translation patch (`--patch`, the IPS file of disk 1), applied in memory |
+| `README.txt` | the format of the files, and how to make a new language |
 
-A language has language.txt (its name and credits) and al1.txt, the
-texts of the main program: its menus, the window asking for a disk, the
-messages printed over the action, the equipment screen and the developer
-menu, each an identifier and quoted lines, with the places of their windows
-(UTF-8; the comment above each text tells where it shows and what fits). The
-patch packs its English into VAL1.Z (HLZD, see 	ools/lang/hlzd.h): an
-archive of the original main program, its changes, code of its own and the
-English scripts; the tool unpacks it as the patch's loader does, checks that
-the archive's program is the original one and reads the texts where the
-patched program has them. Neither the language files nor the native code are
-versioned: they hold the game's texts and the translators' work.
+A language directory holds:
 
-alis2 --lang CODE (default en) takes the language from the lang
-directory next to the executable (or --lang-dir DIR); a missing language, or
-a text it leaves out, is the original Japanese. The texts a language changes
-are put together in an area of main memory the game never uses ($110000, 2
-MiB of memory needed), where the rewritten routines take them (`src/lang/texts.c`:
-the catalogue of the texts, their kinds and the original places);
-the translated code keeps the original's, so a language needs the rewrites
-running (--rewrites run, the default). With --lang ja, or any language
-whose texts are the original's, nothing changes: the game runs to the cycle as
-before. The language of the texts is kept with a recording (option lang).
+| File | Content |
+|---|---|
+| `language.txt` | its name and credits |
+| `val1.txt` | the texts of the main program: its menus, the window asking for a disk, the messages printed over the action, the equipment screen, the developer menu, with the places of their windows (`src/lang/texts.c`) |
+| `opening.txt` | the script of the opening (GLANG's `SAMPLE1.TXT`), whose MOJI lines are its subtitles |
+| `cutscene_act1.txt`, `cutscene_act2.txt` | the scripts of the cutscenes after acts 1 and 2 (VAL1's `ACT1.TXT`, `ACT2.TXT`) |
+| `visual_act3.txt` ... `visual_act5.txt` | the scripts of the visual scenes after acts 3 to 5 (in the overlays ACT3-ACT5), a command a line and the dialogue between quotes |
+| `ending.txt` | the ending: the subtitles, the voices and steps that show them, the cast, the contest screen's ticker |
+| `images/status_bar.bmp` | the status bar of the acts, its labels drawn (a bitmap of the game's 16 colours) |
+
+All are UTF-8 text but the pictures. The English translation rewrote the
+scripts of the scenes, not only their sentences (when the text pauses, when a
+mouth moves, how a window is laid out): a language therefore brings its own
+scripts (`src/lang/scripts.c`), and its dialogue may be drawn half-width as the
+translation draws it, with its own codes, in text VRAM (the cutscenes, the
+opening's subtitles) or in sprites (the visual scenes, the ending's subtitles
+and ticker). A character the game's character set lacks (an accented letter)
+may be used in that dialogue: it gets one of 20 unused codes, its glyph drawn
+from the bitmap fonts into the character ROM (`src/lang/glyphs.c`).
+
+The patch packs its English into `VAL1.Z` (HLZD, see `tools/lang/hlzd.h`): an
+archive of the original main program, its changes, code of its own, the English
+scripts and the ending's subtitles; the tool unpacks it as the patch's loader
+does, checks that the archive's program is the original one and reads each
+text, script, table and picture where the patched game has it; every file it
+writes is read back and must give the same bytes. Neither the language files
+nor the native code are versioned: they hold the game's texts and the
+translators' work.
+
+`valis2 --lang CODE` (default `en`) takes the language from the `lang`
+directory next to the executable (or `--lang-dir DIR`); `--subtitles CODE`
+takes the subtitles of the opening and the ending from another language
+(default: that of the texts; `off`: none, the original scenes). A missing
+language, file or text is the original Japanese. What a language changes is
+put in areas of main memory the game never uses (`$110000`-`$14FFFF`, 2 MiB of
+memory needed), where the rewritten routines take it in place of the game's
+own; the translated code keeps the original's, so a language needs the
+rewrites running (`--rewrites run`, the default). With `--lang ja`, or any
+language whose files are the original's, nothing changes. The languages of the
+texts and of the subtitles are kept with a recording (options `lang`,
+`subtitles`).
+
 ## Running
 
 ```
-valis2 [--rom DIR] [--patch FILE] [--lang CODE] [--lang-dir DIR] [--fast-disk]
+valis2 [--rom DIR] [--patch FILE] [--lang CODE] [--lang-dir DIR] [--subtitles CODE]
+       [--fast-disk]
        [--no-sound] [--volume N]
        [--skip-opening] [--stage N] [--dev-menu] [--music-mode]
        [--interpreter] [--native-check]
@@ -609,14 +632,14 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/video/` | The video output: text, graphic, sprite and BG layers drawn line by line, priorities, display geometry |
 | `src/sound/` | The sound output: OPM synthesis (ymfm behind a C interface) and ADPCM voice, mixed from the machine's timed sound events |
 | `src/font/` | The character ROM image: BDF font reader, ROM layout, Shift-JIS codes |
-| `src/lang/` | Languages: the language files, Shift-JIS and UTF-8 conversions (a table of JIS X 0208 kept in the sources), the texts of the main program a language replaces |
+| `src/lang/` | Languages: the language files, Shift-JIS and UTF-8 conversions (a table of JIS X 0208 kept in the sources), the texts of the main program, the scripts of the scenes, the texts of the ending and the pictures a language replaces, the codes given to characters the game's set lacks |
 | `src/hle/` | The system software in C: IOCS and DOS calls, processes and memory, virtual floppy drives, boot, start options of the game's programs, execution trace |
 | `src/frontend/` | Host layer: entry point, window, audio output, keyboard, gamepads, raw video memory view |
 | `tools/extract/` | The disk image extractor |
 | `tools/disasm/` | The program analyser and source generator, coverage of the analysis by execution traces |
 | `tools/reasm/` | The program rebuilder |
 | `tools/recomp/` | The recompiler: functions, C code of each instruction, tables, test corpus |
-| `tools/lang/` | The language files tool: the packed files of the English translation patch, the writing of the languages; the generator of the Shift-JIS table |
+| `tools/lang/` | The language files tool: the packed files of the English translation patch, the writing of the languages (texts, scripts, ending, pictures, each read back); the generator of the Shift-JIS table |
 | `tools/common/` | Shared by the tools: running another program |
 | `tests/` | Unit tests; `tests/cpu/` holds the sources of the 68000 test programs |
 | `third_party/` | Locally provided third-party packages (not versioned) |

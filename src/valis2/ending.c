@@ -19,6 +19,8 @@
  */
 #include "valis2/ending.h"
 
+#include "lang/ending.h"
+#include "lang/scripts.h"
 #include "valis2/routines.h"
 #include "valis2/visual.h"
 
@@ -106,6 +108,7 @@ enum {
     ENTRY_TABLE = 0x011436,   /* the entries of the file at A1 listed before it */
     SCENE_CALLBACK_COPY = 0x00F89C,
     SCENE_CALLBACK_MOUTH = 0x00F8F2,
+    CONTEST_STEP = 0x0098B0, /* contest_step, as a language's ticker calls it */
 
     /* The scene commands' routines, as the table holds them. */
     COMMAND_VOICE = 0x00F866,
@@ -264,9 +267,114 @@ static void scroll_bg(v2r_ctx *r, uint16_t x, uint16_t y)
     visual_bg_scroll(r, x, y);
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * The subtitles of a language (lang/ending.h), as the English translation shows them
+ */
+
+enum {
+    SUBTITLE_NEXT = V2_SCRIPT_WORK + 0xA0,  /* long: the next subtitle */
+    SUBTITLE_TIMING = V2_SCRIPT_WORK + 0xA4 /* long: the next pair of the timing */
+};
+
+static bool subtitles_on(void)
+{
+    return v2_ending_subtitles() != 0;
+}
+
+/* The subtitles' window back to the whole screen, the timing from its start. */
+static void subtitles_begin(v2r_ctx *r)
+{
+    if (!subtitles_on()) {
+        return;
+    }
+    wr32(r, SUBTITLE_TIMING, v2_ending_timing());
+    wr32(r, SUBTITLE_NEXT, v2_ending_subtitles());
+    visual_language_reset(r);
+}
+
+/* The subtitle at `at` drawn (in colour 1): {at X Y} a new place; the next one kept. */
+static void subtitle_shown(v2r_ctx *r, uint32_t at)
+{
+    const saved s = save_registers(r);
+
+    v2r_set_d16(r, 3, 1);
+    for (;;) {
+        const uint8_t c = v2r_rd8(r, at++);
+
+        if (c == 0) {
+            break;
+        }
+        if (c < 0x0A) {
+            const uint8_t top = v2r_rd8(r, at++);
+
+            visual_language_at(r, c, top);
+            continue;
+        }
+        visual_language_draw(r, c);
+    }
+    wr32(r, SUBTITLE_NEXT, at);
+    restore_registers(r, &s);
+}
+
+static void subtitle_next(v2r_ctx *r)
+{
+    if (subtitles_on()) {
+        subtitle_shown(r, rd32(r, SUBTITLE_NEXT));
+    }
+}
+
+/* A voice of the ending ($300-$3FF, but $306): the window cleared, the subtitle it starts with. */
+static void subtitle_voice(v2r_ctx *r, uint16_t voice)
+{
+    saved s;
+
+    if (!subtitles_on() || voice < 0x300 || voice >= 0x400 || voice == 0x306) {
+        return;
+    }
+    s = save_registers(r);
+    wr16(r, TEXT_PALETTE + 2, 0xFFFF);
+    visual_language_clear(r);
+    for (uint32_t at = v2_ending_voices();; at += 4) {
+        if (rd16(r, at) == voice) {
+            subtitle_shown(r, v2_ending_subtitles() + rd16(r, at + 2));
+            break;
+        }
+        if (rd16(r, at + 2) == 0xFFFF) {
+            break;
+        }
+    }
+    restore_registers(r, &s);
+}
+
+/* A step of a scene: the next subtitle, or the window cleared, when the timing says so. */
+static void subtitle_step(v2r_ctx *r, uint16_t step, uint16_t scene)
+{
+    uint32_t at;
+    uint16_t key;
+
+    if (!subtitles_on()) {
+        return;
+    }
+    at = rd32(r, SUBTITLE_TIMING);
+    key = (uint16_t)((uint16_t)(step << 6) | (scene & 0xFFu));
+    if (rd16(r, at) != key) {
+        return;
+    }
+    wr32(r, SUBTITLE_TIMING, at + 4);
+    if (rd16(r, at + 2) != 0) {
+        subtitle_next(r);
+    } else {
+        const saved s = save_registers(r);
+
+        visual_language_clear(r);
+        restore_registers(r, &s);
+    }
+}
+
 /* TRAP #0 to the sound driver: D0.w the sound (the upper word kept), D1 as MOVEQ sets it. */
 static void sound(v2r_ctx *r, uint16_t number, uint32_t d1)
 {
+    subtitle_voice(r, number);
     v2r_set_d16(r, 0, number);
     v2r_set_d(r, 1, d1);
     v2r_trap(r, 0);
@@ -925,6 +1033,7 @@ static void run_scene(v2r_ctx *r, uint32_t callback)
         uint32_t entry;
 
         if (rd16(r, at) != (uint16_t)v2r_d(r, 7)) {
+            subtitle_step(r, (uint16_t)v2r_d(r, 7), rd16(r, V_SCENE_NUMBER));
             scene_step(r);
             v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + 1u));
             continue;
@@ -1356,6 +1465,11 @@ static void ending_part_2(v2r_ctx *r)
         }
         frames(r, 2);
         scroll_23(r, rd16(r, V_SCROLL_X), rd16(r, V_SCROLL_Y));
+        /* The subtitles of a language: the next one at two of these steps. */
+        if ((uint16_t)v2r_d(r, 7) == v2_ending_step(0) ||
+            (uint16_t)v2r_d(r, 7) == v2_ending_step(1)) {
+            subtitle_next(r);
+        }
         fade_show(r);
         v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + 1u));
         wr16(r, V_SCROLL_Y, (uint16_t)(rd16(r, V_SCROLL_Y) - 1u));
@@ -1367,7 +1481,17 @@ static void ending_part_2(v2r_ctx *r)
         v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + 1u));
     } while ((uint16_t)v2r_d(r, 7) != 0x41);
     sound(r, 0x312, 1);
-    frames(r, 0xC8);
+    if (!subtitles_on()) {
+        frames(r, 0xC8);
+        return;
+    }
+    /* The subtitles of a language: the next one when so many frames are left. */
+    for (uint16_t left = 0xC8; left != 0; --left) {
+        frames(r, 1);
+        if (left == v2_ending_countdown(0) || left == v2_ending_countdown(1)) {
+            subtitle_next(r);
+        }
+    }
 }
 
 /* The scenes of the second pictures and Yuko's, faded to the colours of palette 5. */
@@ -1611,7 +1735,7 @@ static void ending_cast(v2r_ctx *r)
     } while (rd16(r, V_BG_Y) != 0);
     frame_interrupt_off(r);
     text_reset(r);
-    wr32(r, V_CAST_AT, CAST);
+    wr32(r, V_CAST_AT, v2_ending_credits() != 0 ? v2_ending_credits() : CAST);
     v2r_set_d(r, 0, 8);
     fade_split_palette_to(r);
     v2r_set_d(r, 0, 0);
@@ -1675,6 +1799,8 @@ static void ending_cast(v2r_ctx *r)
  */
 static void ending_contest(v2r_ctx *r)
 {
+    uint32_t ticker = TICKER_TEXT;
+
     frame(r);
     and16(r, VC_R2, 0xFFF0);
     and16(r, BG_CONTROL, 0xFDF6);
@@ -1703,6 +1829,15 @@ static void ending_contest(v2r_ctx *r)
     wr16(r, V_CONTEST_X, 0xFE80);
     v2r_set_a(r, 4, TICKER_TEXT);
     music(r, 3);
+    /* A language's ticker: half-width, the translation's own; full-width, in place of the text. */
+    if (v2_ending_contest_half_width()) {
+        visual_language_ticker(r, v2_ending_contest(), TICKER_TEXT, CONTEST_STEP);
+        return;
+    }
+    if (v2_ending_contest() != 0) {
+        ticker = v2_ending_contest();
+        v2r_set_a(r, 4, ticker);
+    }
     for (;;) {
         uint32_t a4;
 
@@ -1716,8 +1851,8 @@ static void ending_contest(v2r_ctx *r)
         v2r_set_d16(r, 0, rd16(r, a4));
         v2r_set_a(r, 4, a4 + 2);
         if ((uint16_t)v2r_d(r, 0) == TICKER_LOOP) {
-            v2r_set_d16(r, 0, rd16(r, TICKER_TEXT));
-            v2r_set_a(r, 4, TICKER_TEXT + 2);
+            v2r_set_d16(r, 0, rd16(r, ticker));
+            v2r_set_a(r, 4, ticker + 2);
         }
         if ((uint16_t)v2r_d(r, 0) == TICKER_PAUSE) {
             wr16(r, V_TICKER_WAIT, 0x28);
@@ -1739,6 +1874,7 @@ static void ending_contest(v2r_ctx *r)
  */
 static void start(v2r_ctx *r)
 {
+    subtitles_begin(r);
     ending_screen(r);
     ending_files(r);
     ending_part_1(r);

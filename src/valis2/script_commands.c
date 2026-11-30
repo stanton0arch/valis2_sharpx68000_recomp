@@ -183,9 +183,8 @@ static void command_end(v2r_ctx *r)
  * on the return line's place in the return stack, A1 on that line, A2 and
  * A1 at the ends of the names compared, A3 on the label line.
  */
-static void command_gosub(v2r_ctx *r)
+static void gosub(v2r_ctx *r, const script_engine *s)
 {
-    const script_engine *s = v2r_data(r);
     uint32_t name = v2r_rd32(r, s->line);
     uint32_t at;
     uint32_t label;
@@ -237,6 +236,15 @@ static void command_gosub(v2r_ctx *r)
     v2r_set_a(r, 1, after);
     v2r_set_a(r, 2, a2);
     v2r_set_a(r, 3, label);
+}
+
+static void command_gosub(v2r_ctx *r)
+{
+    /* Its search loops test each byte of the script: much work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 22);
+
+    gosub(r, v2r_data(r));
+    v2r_access_cost(r, cost);
 }
 
 /* RETURN: back to the line after the last GOSUB. */
@@ -586,18 +594,31 @@ static void command_gjiwa(v2r_ctx *r)
     }
 }
 
-/* WINDOW(x1,y1,x2,y2): a text window opened and drawn. */
+/*
+ * WINDOW(x1,y1,x2,y2): a text window opened and drawn. With the writer of a
+ * language's script (VAL1, display.h), WINDOW(x1,y1,x2,y2,0) has no
+ * background.
+ */
 static void command_window(v2r_ctx *r)
 {
     const script_engine *s = v2r_data(r);
+    const display_library *d = s->display;
 
     for (unsigned i = 0; i < 4; ++i) {
         wr16(r, s->window_args + 2u * i, arg(r, s, SCRIPT_ARG1 + 2u * i));
     }
     wr16(r, s->window_flag, 0);
     wr16(r, s->window_mode, 1);
-    display_window_open(r, s->display);
-    display_window_define(r, s->display);
+    display_window_open(r, d);
+    if (d == &v2_display_val1 && display_language_writer(d) && arg(r, s, SCRIPT_ARG5) == 0) {
+        const uint16_t kept = rd16(r, d->back_when);
+
+        wr16(r, d->back_when, 0);
+        display_window_define(r, d);
+        wr16(r, d->back_when, kept);
+        return;
+    }
+    display_window_define(r, d);
 }
 
 /* BGMASK(x1,y1,x2,y2,on): a mask of the background screen. */

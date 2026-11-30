@@ -157,6 +157,33 @@ static font_class classify(const v2_bdf_font *f)
     return CLASS_NONE;
 }
 
+/* A glyph drawn into a cell of 16 rows (cell_width dots, row_bytes bytes a row), cleared first. */
+static void render_glyph(uint8_t *cell, unsigned cell_width, unsigned row_bytes,
+                         const v2_bdf_font *font, const v2_bdf_glyph *g)
+{
+    int top;
+
+    memset(cell, 0, 16u * row_bytes);
+    /* Cell rows: the ascent above the baseline, the descent below it. */
+    top = font->ascent - (g->y + g->height);
+    for (int i = 0; i < g->height; ++i) {
+        const int cy = top + i;
+
+        if (cy < 0 || cy >= 16) {
+            continue;
+        }
+        for (int j = 0; j < g->width; ++j) {
+            const int cx = g->x + j;
+            const unsigned bit = (g->bitmap[(size_t)i * g->row_bytes + (unsigned)j / 8u] >>
+                                  (7u - (unsigned)j % 8u)) & 1u;
+
+            if (bit && cx >= 0 && cx < (int)cell_width) {
+                cell[(unsigned)cy * row_bytes + (unsigned)cx / 8u] |= (uint8_t)(0x80u >> (cx % 8));
+            }
+        }
+    }
+}
+
 static void place_glyph(void *context, const v2_bdf_font *font, const v2_bdf_glyph *g)
 {
     place_context *c = context;
@@ -164,7 +191,6 @@ static void place_glyph(void *context, const v2_bdf_font *font, const v2_bdf_gly
     unsigned cell_width;
     unsigned row_bytes;
     uint8_t *filled;
-    int top;
 
     if (c->kind == CLASS_FULL16) {
         unsigned index;
@@ -193,25 +219,7 @@ static void place_glyph(void *context, const v2_bdf_font *font, const v2_bdf_gly
         return;
     }
     *filled = 1;
-    memset(cell, 0, 16u * row_bytes);
-    /* Cell rows: the ascent above the baseline, the descent below it. */
-    top = font->ascent - (g->y + g->height);
-    for (int i = 0; i < g->height; ++i) {
-        const int cy = top + i;
-
-        if (cy < 0 || cy >= 16) {
-            continue;
-        }
-        for (int j = 0; j < g->width; ++j) {
-            const int cx = g->x + j;
-            const unsigned bit = (g->bitmap[(size_t)i * g->row_bytes + (unsigned)j / 8u] >>
-                                  (7u - (unsigned)j % 8u)) & 1u;
-
-            if (bit && cx >= 0 && cx < (int)cell_width) {
-                cell[(unsigned)cy * row_bytes + (unsigned)cx / 8u] |= (uint8_t)(0x80u >> (cx % 8));
-            }
-        }
-    }
+    render_glyph(cell, cell_width, row_bytes, font, g);
     ++c->placed;
 }
 
@@ -422,4 +430,69 @@ done:
     free(full);
     free(half);
     return ok;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Characters with no code of their own
+ */
+
+typedef struct extra_context {
+    uint8_t *image;
+    const uint32_t *code_points;
+    const uint8_t *codes;
+    size_t count;
+    unsigned placed;
+} extra_context;
+
+static void place_extra(void *context, const v2_bdf_font *font, const v2_bdf_glyph *g)
+{
+    extra_context *c = context;
+
+    for (size_t i = 0; i < c->count; ++i) {
+        if (g->encoding >= 0 && (uint32_t)g->encoding == c->code_points[i]) {
+            render_glyph(c->image + V2_CGROM_HALF16 + (unsigned)c->codes[i] * 16u, 8, 1, font, g);
+            ++c->placed;
+        }
+    }
+}
+
+unsigned v2_cgrom_add_extra_half(uint8_t *image, const char *dir, const uint32_t *code_points,
+                                 const uint8_t *codes, size_t count)
+{
+    listing *files = calloc(1, sizeof *files);
+    candidate best;
+    extra_context c = {image, code_points, codes, count, 0};
+    char path[V2_PATH_CAPACITY];
+    uint8_t *data = NULL;
+    size_t size = 0;
+    v2_bdf_font font;
+
+    memset(&best, 0, sizeof best);
+    if (files == NULL || count == 0 || !v2_fs_list_dir(dir, collect_bdf, files)) {
+        free(files);
+        return 0;
+    }
+    qsort(files->names, files->count, sizeof files->names[0], compare_names);
+    for (size_t i = 0; i < files->count; ++i) {
+        int rank;
+
+        if (!v2_path_join(path, sizeof path, dir, files->names[i]) || !read_header(path, &font) ||
+            classify(&font) != CLASS_HALF16_LATIN) {
+            continue;
+        }
+        rank = rank_font(files->names[i], &font, CLASS_HALF16_LATIN);
+        if (best.kind == CLASS_NONE || rank < best.rank) {
+            snprintf(best.name, sizeof best.name, "%s", files->names[i]);
+            best.kind = CLASS_HALF16_LATIN;
+            best.rank = rank;
+        }
+    }
+    free(files);
+    if (best.kind == CLASS_NONE || !v2_path_join(path, sizeof path, dir, best.name) ||
+        !v2_fs_read_file(path, 64u * 1024u * 1024u, &data, &size)) {
+        return 0;
+    }
+    v2_bdf_parse((const char *)data, size, &font, place_extra, &c);
+    free(data);
+    return c.placed;
 }

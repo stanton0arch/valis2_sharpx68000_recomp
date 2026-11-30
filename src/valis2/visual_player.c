@@ -11,6 +11,9 @@
  */
 #include "valis2/visual.h"
 
+#include "lang/glyphs.h"
+#include "lang/scripts.h"
+
 #include "valis2/delays.h"
 #include "valis2/display.h"
 
@@ -486,10 +489,17 @@ static void fade_mix(v2r_ctx *r, const visual_player *p)
  * Dialogue
  */
 
+static bool g_language_dialogue; /* the scene's script is the language's, half-width */
+static void language_reset(v2r_ctx *r);
+static void language_window(v2r_ctx *r);
+
 /* The text window back to the whole screen, the cursor at its corner, all sprites hidden. */
 static void text_reset(v2r_ctx *r, const visual_player *p)
 {
-
+    if (g_language_dialogue) {
+        language_reset(r);
+        return;
+    }
     v2r_wr16(r, cursor_word(p, CURSOR_X), 0);
     v2r_wr16(r, cursor_word(p, CURSOR_Y), 0);
     v2r_wr16(r, cursor_word(p, CURSOR_SPRITE), FIRST_TEXT_SPRITE);
@@ -511,7 +521,10 @@ void visual_text_reset(v2r_ctx *r, const visual_player *p)
 /* The text window: D0.w left, D1.w top, D2.w width, D3.w height; the cursor at its corner. */
 static void text_window(v2r_ctx *r, const visual_player *p)
 {
-
+    if (g_language_dialogue) {
+        language_window(r);
+        return;
+    }
     v2r_wr16(r, cursor_word(p, WINDOW_LEFT), (uint16_t)v2r_d(r, 0));
     v2r_wr16(r, cursor_word(p, WINDOW_TOP), (uint16_t)v2r_d(r, 1));
     v2r_wr16(r, cursor_word(p, WINDOW_WIDTH), (uint16_t)v2r_d(r, 2));
@@ -648,6 +661,451 @@ static void character(v2r_ctx *r, const visual_player *p)
 void visual_character(v2r_ctx *r, const visual_player *p)
 {
     character(r, p);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The half-width dialogue of a language's script (lang/scripts.h)
+ *
+ * As the English translation draws it: an ASCII character a byte of the
+ * script (its code + $80), its 8x16 glyph (bold, colour 1, no shadow) the left
+ * or the right half of a 16x16 sprite, two characters a sprite; no line is
+ * cut by itself (the script says where: \n); the cursor and the sprites are
+ * the translation's own (V2_SCRIPT_WORK), the window that of the letters P, Q
+ * and R and of the set pieces.
+ */
+
+enum {
+    L_X = V2_SCRIPT_WORK,      /* word: the cursor, in sprites (16 dots) */
+    L_Y = V2_SCRIPT_WORK + 2,  /* word */
+    L_SPRITE = V2_SCRIPT_WORK + 4,  /* word: the sprite being filled (2-127) */
+    L_LEFT = V2_SCRIPT_WORK + 6,    /* words: the window */
+    L_TOP = V2_SCRIPT_WORK + 8,
+    L_WIDTH = V2_SCRIPT_WORK + 10,
+    L_BOTTOM = V2_SCRIPT_WORK + 12, /* the first line below it */
+    L_RIGHT_HALF = V2_SCRIPT_WORK + 14, /* byte: set when the next character is a right half */
+    L_PATTERN = V2_SCRIPT_WORK + 16     /* the sprite's pattern being made, $80 bytes */
+};
+
+/* The text window back to the whole screen, the cursor at its corner, all sprites hidden. */
+static void language_reset(v2r_ctx *r)
+{
+    v2r_wr16(r, L_X, 0);
+    v2r_wr16(r, L_Y, 0);
+    v2r_wr16(r, L_SPRITE, FIRST_TEXT_SPRITE);
+    v2r_wr16(r, L_LEFT, 0);
+    v2r_wr16(r, L_TOP, 0);
+    v2r_wr16(r, L_WIDTH, 0x20);
+    v2r_wr16(r, L_BOTTOM, 0x10);
+    for (unsigned i = 0; i < 4u * SPRITE_COUNT; ++i) {
+        v2r_wr16(r, VISUAL_SPRITES + 2u * i, 0);
+    }
+    or16(r, VISUAL_BG_CONTROL, 0x200);
+    v2r_wr8(r, L_RIGHT_HALF, 0);
+}
+
+/* The text window: D0.w left, D1.w top, D2.w width, D3.w height; the cursor at its corner. */
+static void language_window(v2r_ctx *r)
+{
+    v2r_wr16(r, L_LEFT, (uint16_t)v2r_d(r, 0));
+    v2r_wr16(r, L_TOP, (uint16_t)v2r_d(r, 1));
+    v2r_wr16(r, L_WIDTH, (uint16_t)v2r_d(r, 2));
+    v2r_wr16(r, L_BOTTOM, (uint16_t)v2r_d(r, 3));
+    v2r_wr16(r, L_X, (uint16_t)v2r_d(r, 0));
+    v2r_wr16(r, L_Y, (uint16_t)v2r_d(r, 1));
+    v2r_wr16(r, L_BOTTOM, (uint16_t)(v2r_rd16(r, L_BOTTOM) + 1u));
+}
+
+/* The scene of an act starts: its dialogue the language's when its script is (visual.h). */
+void visual_language_begin(v2r_ctx *r, unsigned act)
+{
+    const v2_script_id id = (v2_script_id)(V2_SCRIPT_VISUAL_3 + (act - 3u));
+
+    g_language_dialogue = v2_script_half_width(id);
+    if (g_language_dialogue) {
+        v2r_wr16(r, L_SPRITE, FIRST_TEXT_SPRITE);
+        v2r_wr8(r, L_RIGHT_HALF, 0);
+    }
+}
+
+/* The script the scene plays: the language's, or the overlay's own. */
+static uint32_t scene_script(const visual_program *g)
+{
+    const uint32_t language = v2_script_at((v2_script_id)(V2_SCRIPT_VISUAL_3 + (g->act - 3u)));
+
+    return language != 0 ? language : g->script;
+}
+
+static void next_sprite(v2r_ctx *r)
+{
+    const uint16_t sprite = (uint16_t)(v2r_rd16(r, L_SPRITE) + 1u);
+
+    v2r_wr16(r, L_SPRITE, sprite == SPRITE_COUNT ? FIRST_TEXT_SPRITE : sprite);
+}
+
+/* The window's lines move up one: a sprite that reaches its top line is taken away. */
+static void language_scroll(v2r_ctx *r)
+{
+    const uint16_t top = (uint16_t)(v2r_rd16(r, L_TOP) << 4);
+
+    for (unsigned i = 0; i < SPRITE_COUNT; ++i) {
+        const uint32_t at = VISUAL_SPRITES + 8u * i;
+        const uint16_t moved = (uint16_t)(v2r_rd16(r, at + 2) - 0x10u);
+
+        if (moved > top) {
+            v2r_wr16(r, at + 2, moved);
+        } else {
+            for (unsigned w = 0; w < 4; ++w) {
+                v2r_wr16(r, at + 2u * w, 0);
+            }
+        }
+    }
+}
+
+/* A new line: at the window's left; below its bottom, the lines move up. */
+static void language_new_line(v2r_ctx *r)
+{
+    uint16_t y = (uint16_t)(v2r_rd16(r, L_Y) + 1u);
+    const uint16_t bottom = v2r_rd16(r, L_BOTTOM);
+
+    if (!(y < bottom)) {
+        y = (uint16_t)(bottom - 1u);
+        language_scroll(r);
+    }
+    v2r_wr16(r, L_Y, y);
+    if (v2r_rd8(r, L_RIGHT_HALF) != 0) {
+        v2r_wr8(r, L_RIGHT_HALF, 0);
+        next_sprite(r);
+    }
+    v2r_wr16(r, L_X, v2r_rd16(r, L_LEFT));
+}
+
+/* The sprites of the dialogue up to the current one taken away; the cursor at the window's corner. */
+static void language_clear(v2r_ctx *r)
+{
+    const uint16_t last = v2r_rd16(r, L_SPRITE);
+
+    for (uint32_t i = 0; i <= last; ++i) {
+        for (unsigned w = 0; w < 4; ++w) {
+            v2r_wr16(r, VISUAL_SPRITES + 8u * i + 2u * w, 0);
+        }
+    }
+    or16(r, VISUAL_BG_CONTROL, 0x200);
+    v2r_wr16(r, L_SPRITE, FIRST_TEXT_SPRITE);
+    v2r_wr8(r, L_RIGHT_HALF, 0);
+    v2r_wr16(r, L_X, v2r_rd16(r, L_LEFT));
+    v2r_wr16(r, L_Y, v2r_rd16(r, L_TOP));
+}
+
+/* A character drawn as half a sprite at the cursor, in colour D3. */
+static void language_glyph(v2r_ctx *r, uint8_t c)
+{
+    const uint8_t colour = (uint8_t)v2r_d(r, 3);
+    const bool right = v2r_rd8(r, L_RIGHT_HALF) != 0;
+    const uint16_t sprite = v2r_rd16(r, L_SPRITE);
+    const uint32_t pattern = VISUAL_PCG + ((uint32_t)sprite << 7);
+    const uint32_t entry = VISUAL_SPRITES + ((uint32_t)sprite << 3);
+    uint32_t glyph;
+    uint32_t at = L_PATTERN + (right ? 0x40u : 0u);
+
+    v2r_set_d16(r, 1, c);
+    v2r_set_d(r, 2, FONT_16);
+    v2r_iocs(r, IOCS_FNTADR);
+    glyph = v2r_d(r, 0);
+    if (!right) {
+        for (unsigned i = 0; i < 16; ++i) {
+            v2r_wr32(r, L_PATTERN + 0x40u + 4u * i, 0);
+        }
+    }
+    for (unsigned line = 0; line < 16; ++line) {
+        uint8_t bits = v2r_rd8(r, glyph + line);
+        uint32_t points = 0;
+
+        bits = (uint8_t)(bits | (bits >> 1));
+        for (unsigned k = 0; k < 8; ++k) {
+            points <<= 4;
+            if (bits & (0x80u >> k)) {
+                points |= colour;
+            }
+        }
+        v2r_wr32(r, at, points);
+        at += 4;
+    }
+    v2r_wr16(r, entry, (uint16_t)((v2r_rd16(r, L_X) << 4) + 0x10));
+    v2r_wr16(r, entry + 2, (uint16_t)((v2r_rd16(r, L_Y) << 4) + 0x10));
+    v2r_wr16(r, entry + 4, sprite);
+    v2r_wr16(r, entry + 6, 3);
+    and16(r, VISUAL_BG_CONTROL, 0xFBFF);
+    for (unsigned i = 0; i < 0x80; i += 2) {
+        v2r_wr16(r, pattern + i, v2r_rd16(r, L_PATTERN + i));
+    }
+    if (right) {
+        v2r_wr16(r, L_X, (uint16_t)(v2r_rd16(r, L_X) + 1u));
+        next_sprite(r);
+    }
+    v2r_wr8(r, L_RIGHT_HALF, (uint8_t)(right ? 0 : 1));
+}
+
+/*
+ * A byte of the language's dialogue (+ $80 taken away): its codes ('=' a
+ * pause drawn as nothing, '&' the next character in a new sprite, '%' the
+ * window cleared, $0A a new line, $0B a comma, '_' a space, $01 the column
+ * of the next byte), else its glyph.
+ */
+static void language_byte(v2r_ctx *r, uint8_t c)
+{
+    const saved s = save_registers(r);
+
+    switch (c) {
+    case '=':
+    case 0x0D:
+        break;
+    case '&':
+        if (v2r_rd8(r, L_RIGHT_HALF) != 0) {
+            v2r_wr8(r, L_RIGHT_HALF, 0);
+            next_sprite(r);
+        }
+        break;
+    case 0x0A:
+        language_new_line(r);
+        break;
+    case '%':
+        language_clear(r);
+        break;
+    case 0x01: {
+        const uint8_t column = visual_script_byte(r);
+
+        v2r_wr16(r, L_LEFT, column);
+        v2r_wr16(r, L_X, column);
+        break;
+    }
+    case 0x0B:
+        language_glyph(r, ',');
+        break;
+    case '_':
+        language_glyph(r, ' ');
+        break;
+    default:
+        language_glyph(r, c);
+        break;
+    }
+    restore_registers(r, &s, 0xFF, 0x07); /* A5 left past the column's byte */
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The same, for the ending (ending.c): its subtitles and its contest screen's ticker
+ */
+
+void visual_language_reset(v2r_ctx *r)
+{
+    language_reset(r);
+}
+
+void visual_language_clear(v2r_ctx *r)
+{
+    language_clear(r);
+}
+
+void visual_language_at(v2r_ctx *r, uint16_t left, uint16_t top)
+{
+    v2r_wr16(r, L_LEFT, left);
+    v2r_wr16(r, L_TOP, top);
+    v2r_wr16(r, L_X, left);
+    v2r_wr16(r, L_Y, top);
+}
+
+void visual_language_draw(v2r_ctx *r, uint8_t c)
+{
+    language_byte(r, (uint8_t)(c & 0x7Fu));
+}
+
+/* A character of the ticker: half a sprite, the sprite put at the cursor when it starts. */
+static void ticker_glyph(v2r_ctx *r, uint8_t c)
+{
+    const bool right = v2r_rd8(r, L_RIGHT_HALF) != 0;
+    const uint16_t sprite = v2r_rd16(r, L_SPRITE);
+    const uint32_t pattern = VISUAL_PCG + ((uint32_t)sprite << 7);
+    uint32_t at = L_PATTERN + (right ? 0x40u : 0u);
+    uint32_t glyph;
+
+    v2r_set_d16(r, 1, (uint16_t)(c & 0x7Fu));
+    v2r_set_d(r, 2, FONT_16);
+    v2r_iocs(r, IOCS_FNTADR);
+    glyph = v2r_d(r, 0);
+    if (!right) {
+        for (unsigned i = 0; i < 16; ++i) {
+            v2r_wr32(r, L_PATTERN + 0x40u + 4u * i, 0);
+        }
+    }
+    for (unsigned line = 0; line < 16; ++line) {
+        uint8_t bits = v2r_rd8(r, glyph + line);
+        uint32_t points = 0;
+
+        bits = (uint8_t)(bits | (bits >> 1));
+        for (unsigned k = 0; k < 8; ++k) {
+            points = points << 4 | ((bits & (0x80u >> k)) != 0 ? 1u : 0u);
+        }
+        v2r_wr32(r, at, points);
+        at += 4;
+    }
+    if (!right) {
+        const uint32_t entry = VISUAL_SPRITES + ((uint32_t)sprite << 3);
+
+        v2r_wr16(r, entry, (uint16_t)((v2r_rd16(r, L_X) << 4) + 0x10));
+        v2r_wr16(r, entry + 2, (uint16_t)((v2r_rd16(r, L_Y) << 4) + 0x10));
+        v2r_wr16(r, entry + 4, sprite);
+        v2r_wr16(r, entry + 6, 3);
+    }
+    and16(r, VISUAL_BG_CONTROL, 0xFBFF);
+    for (unsigned i = 0; i < 0x80; i += 2) {
+        v2r_wr16(r, pattern + i, v2r_rd16(r, L_PATTERN + i));
+    }
+    if (right) {
+        v2r_wr16(r, L_SPRITE, (uint16_t)(sprite + 1u));
+    }
+    v2r_wr8(r, L_RIGHT_HALF, (uint8_t)(right ? 0 : 1));
+}
+
+/*
+ * The clear number of the original ticker (its full-width digits after the
+ * first '＞') written from the last capital X of the language's; the
+ * language's line breaks and other codes made spaces.
+ */
+static void clear_number(v2r_ctx *r, uint32_t text, uint32_t original)
+{
+    uint32_t number = 0;
+    bool after = false;
+
+    for (uint32_t at = text;; ++at) {
+        const uint8_t c = v2r_rd8(r, at);
+
+        if (c == 0) {
+            break;
+        }
+        if (c == 'X') {
+            number = at;
+        }
+        if (c < 0x20 && !v2_glyph_in_use(c)) {
+            v2r_wr8(r, at, ' ');
+        }
+    }
+    for (uint32_t at = original;; at += 2) {
+        const uint16_t w = v2r_rd16(r, at);
+
+        if (w == 0x8197) {
+            break;
+        }
+        if (w == 0x8184) {
+            after = true;
+        } else if (after && w >= 0x824F && w < 0x8259 && number != 0) {
+            v2r_wr8(r, number++, (uint8_t)(w - 0x821Fu));
+        }
+    }
+}
+
+/*
+ * The contest screen's ticker of a language, half-width (the translation's):
+ * a character every 8 frames at the right of a strip, the strip's sprites
+ * moving left a point a frame between two blocks that hide its ends; '#' a
+ * pause of 48 characters' time, the strip still; the text again from its
+ * start at its end. step: the screen's animation, every 8 frames. For ever.
+ */
+void visual_language_ticker(v2r_ctx *r, uint32_t text, uint32_t original, uint32_t step)
+{
+    uint32_t at = text;
+    int16_t pause = 0;
+
+    clear_number(r, text, original);
+    language_reset(r);
+    for (unsigned i = 0; i < 40; ++i) {
+        language_byte(r, ' ');
+    }
+    /* The blocks at both ends: sprites 0 and 1, pattern 0 all of colour 2. */
+    v2r_wr16(r, VISUAL_SPRITES, 0x80);
+    v2r_wr16(r, VISUAL_SPRITES + 2, 0x70);
+    v2r_wr16(r, VISUAL_SPRITES + 4, 0);
+    v2r_wr16(r, VISUAL_SPRITES + 6, 3);
+    v2r_wr16(r, VISUAL_SPRITES + 8, 0x1B0);
+    v2r_wr16(r, VISUAL_SPRITES + 10, 0x70);
+    v2r_wr16(r, VISUAL_SPRITES + 12, 0);
+    v2r_wr16(r, VISUAL_SPRITES + 14, 3);
+    for (unsigned i = 0; i < 0x80; i += 2) {
+        v2r_wr16(r, VISUAL_PCG + i, 0x2222);
+    }
+    v2r_wr16(r, L_X, 0x1A);
+    v2r_wr16(r, L_Y, 6);
+    v2r_wr16(r, 0xE82202, 0xFFFF);
+    v2r_wr16(r, 0xE82204, 1);
+    for (;;) {
+        uint8_t c;
+
+        for (unsigned frame = 0; frame < 8; ++frame) {
+            visual_frame(r);
+            if (pause == 0) {
+                for (unsigned k = 2; k < 22; ++k) {
+                    const uint32_t x = VISUAL_SPRITES + 8u * k;
+
+                    v2r_wr16(r, x, (uint16_t)(v2r_rd16(r, x) - 1u));
+                }
+            }
+        }
+        v2r_call(r, step);
+        if (--pause >= 0) {
+            continue;
+        }
+        pause = 0;
+        if (v2r_rd16(r, L_SPRITE) >= 0x15) {
+            v2r_wr16(r, L_SPRITE, FIRST_TEXT_SPRITE);
+        }
+        c = v2r_rd8(r, at++);
+        if (c == 0) {
+            at = text;
+            c = v2r_rd8(r, at++);
+        }
+        if (c == '#') {
+            pause = 0x30;
+            c = ' ';
+        }
+        ticker_glyph(r, c);
+    }
+}
+
+/* True for the characters the translation reads as part of a word: no pause after them. */
+static bool word_character(uint8_t c)
+{
+    return c == '\'' || c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+           (c >= 'a' && c <= 'z') || v2_glyph_in_use(c); /* a letter with a code of its own */
+}
+
+/*
+ * A character of the language's dialogue: the second byte read is given
+ * back (a character is one byte); no pause after a space, a quote, a
+ * parenthesis, a code, or a mark of punctuation that more follow; then drawn.
+ */
+static void language_character(v2r_ctx *r)
+{
+    const uint16_t c = (uint16_t)v2r_d(r, 0);
+    const uint8_t first = (uint8_t)((c >> 8) & 0x7Fu);
+    const uint8_t second = (uint8_t)(c & 0x7Fu);
+
+    v2r_set_a(r, 5, v2r_a(r, 5) - 1u);
+    if ((c & 0x80u) != 0) {
+        static const uint16_t k_marks[] = {0x213F, 0x3F21, 0x2121, 0x3F3F,
+                                           0x2E2E, 0x212E, 0x3F2E, 0x2921};
+        const uint16_t pair = (uint16_t)(second << 8 | first);
+
+        for (size_t i = 0; i < sizeof k_marks / sizeof k_marks[0]; ++i) {
+            if (pair == k_marks[i]) {
+                v2r_set_d16(r, 7, 0);
+                language_byte(r, first);
+                return;
+            }
+        }
+    }
+    if (first == ' ' || first == '\'' || first == '_' || first == '(' || first == ')' ||
+        (first < 0x20 && !v2_glyph_in_use(first))) {
+        v2r_set_d16(r, 7, 0);
+    }
+    language_byte(r, first);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1102,12 +1560,15 @@ static uint16_t script_wait(v2r_ctx *r, uint32_t variable, uint16_t fixed)
 bool visual_write_character(v2r_ctx *r, const visual_scene *s, uint8_t first)
 {
     const uint16_t c = (uint16_t)(first << 8 | script_byte(r));
+    /* The language's half-width dialogue: a pause after any byte that is no letter or digit. */
+    const bool mark = g_language_dialogue ? !word_character((uint8_t)(first & 0x7Fu))
+                                          : c == 0x8141 || c == 0x8140;
 
     v2r_set_d16(r, 0, c);
     v2r_wr16(r, s->character, c);
     if (c == 0x8145) {
         v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + 0x0B));
-    } else if (c == 0x8148 || c == 0x8149 || c == 0x8142 || c == 0x8141 || c == 0x8140) {
+    } else if (c == 0x8148 || c == 0x8149 || c == 0x8142 || mark) {
         v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + script_wait(r, s->pause_wait, 0x15)));
     } else if ((int16_t)v2r_rd16(r, s->speaking) < 0) {
         visual_read_input(r);
@@ -1124,8 +1585,14 @@ bool visual_write_character(v2r_ctx *r, const visual_scene *s, uint8_t first)
     v2r_set_d16(r, 0, v2r_rd16(r, s->character));
     v2r_set_d16(r, 3, 1);
     v2r_set_d16(r, 4, 2);
-    character(r, s->player);
-    v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + script_wait(r, s->character_wait, 8)));
+    if (g_language_dialogue) {
+        /* Half the wait after a character (twice as many), unless the script sets it (ACT5). */
+        language_character(r);
+        v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + script_wait(r, s->character_wait, 4)));
+    } else {
+        character(r, s->player);
+        v2r_set_d16(r, 7, (uint16_t)(v2r_d(r, 7) + script_wait(r, s->character_wait, 8)));
+    }
     v2r_set_d(r, 0, 0);
     return true;
 }
@@ -1298,7 +1765,7 @@ void visual_play(v2r_ctx *r, const visual_program *g)
         v2r_wr16(r, g->palette_on, 0);
     }
     v2r_set_a(r, 4, s->frames);
-    v2r_set_a(r, 5, g->script);
+    v2r_set_a(r, 5, scene_script(g));
     for (;;) {
         bool step = true;
 

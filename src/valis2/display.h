@@ -234,4 +234,19 @@ void display_draw_glyph(v2r_ctx *r, const display_library *d, const glyph_set *g
 void display_glyph_plane(v2r_ctx *r, const glyph_set *g);
 void display_glyph_box(v2r_ctx *r, const glyph_set *g);
 
+/*
+ * text.c: the writer of a language's script (lang/scripts.h), for the script
+ * being run by a copy of the library: on while that script draws half-width
+ * dialogue, as the English translation draws it. Then (VAL1) WMOJI draws an
+ * ASCII character half-width (8x16), each quoted line of the text block a
+ * line of the window, with the translation's codes: '#' a pause drawn as
+ * nothing, ',' drawn after the hooks it is read again for ('@'), '@' a comma,
+ * '_' a double quote; the block "SEIGYO n" found once per WMOJI; a WINDOW
+ * whose fifth argument is 0 has no background. And (GLANG) a MOJI string
+ * starting with an ASCII character is drawn half-width at (x, y) counted in
+ * 8 dots, in a box of colour 8.
+ */
+void display_set_language_writer(const display_library *d, bool on);
+bool display_language_writer(const display_library *d);
+
 #endif

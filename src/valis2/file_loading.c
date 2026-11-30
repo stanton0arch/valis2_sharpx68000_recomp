@@ -25,6 +25,8 @@
 
 #include "valis2/act.h"
 
+#include "lang/images.h"
+
 /* Where one copy of the picture loader keeps its things (listing addresses). */
 typedef struct picture_copy picture_copy;
 struct picture_copy {
@@ -229,20 +231,39 @@ static void read_named(v2r_ctx *r)
     }
 }
 
-/* File V_FILE_NUMBER, extension V_FILE_EXTENSION, read to V_FILE_ADDRESS. */
+/*
+ * File V_FILE_NUMBER, extension V_FILE_EXTENSION, read to V_FILE_ADDRESS; a
+ * language's picture of that file (lang/images.h) then put in its place.
+ */
 void load_file(v2r_ctx *r)
 {
+    uint16_t number;
+    uint32_t extension;
+    uint32_t to;
+    uint32_t picture;
+
     wr32(r, V_NAMES_AT, NAMES);
     wr32(r, V_NAME_TO, NAME);
     wr32(r, V_NAME_FOUND, NAME);
-    wr16(r, V_NUMBER_SOUGHT, rd16(r, V_FILE_NUMBER));
+    number = rd16(r, V_FILE_NUMBER);
+    wr16(r, V_NUMBER_SOUGHT, number);
     find_name(r);
-    wr32(r, NAME + 8u, rd32(r, V_FILE_EXTENSION));
+    extension = rd32(r, V_FILE_EXTENSION);
+    wr32(r, NAME + 8u, extension);
     wr16(r, NAME + 12u, 0);
     v2r_set_a(r, 0, NAME + 14u);
     wr32(r, v2_fs_val1.name, NAME);
-    wr32(r, v2_fs_val1.buffer, rd32(r, V_FILE_ADDRESS));
+    to = rd32(r, V_FILE_ADDRESS);
+    wr32(r, v2_fs_val1.buffer, to);
     read_named(r);
+    picture = v2_image_for(number, extension);
+    if (picture != 0) {
+        const uint32_t size = v2_image_size(number, extension);
+
+        for (uint32_t i = 0; i < size; ++i) {
+            v2r_wr8(r, to + i, v2r_rd8(r, picture + i));
+        }
+    }
 }
 
 /* VAL1's LZSS decoder from V_UNPACK_FROM to V_UNPACK_TO. */

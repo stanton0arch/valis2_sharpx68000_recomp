@@ -31,7 +31,11 @@
 #include "game/patch.h"
 #include "hle/hle.h"
 #include "input/input.h"
+#include "lang/ending.h"
+#include "lang/glyphs.h"
+#include "lang/images.h"
 #include "lang/lang.h"
+#include "lang/scripts.h"
 #include "lang/texts.h"
 #include "machine/machine.h"
 #include "native/native.h"
@@ -101,8 +105,9 @@ typedef struct options {
     const char *font_dir;
     const char *cgrom_path;
     const char *patch_path;
-    const char *lang;     /* --lang: NULL for the default */
-    const char *lang_dir; /* --lang-dir */
+    const char *lang;      /* --lang: NULL for the default */
+    const char *lang_dir;  /* --lang-dir */
+    const char *subtitles; /* --subtitles: NULL for the language of the texts, "off" for none */
     const char *record_path;
     const char *replay_path;
     unsigned layers;
@@ -144,6 +149,8 @@ static void print_usage(void)
         "                     needs the rewritten routines running (--rewrites run)\n"
         "  --lang-dir DIR     directory of the languages (default: lang/ next to the\n"
         "                     executable, or above it)\n"
+        "  --subtitles CODE   language of the subtitles of the opening and the ending\n"
+        "                     (default: that of --lang; off: none, the original scenes)\n"
         "  --fast-disk        disk accesses take no time (the game uses its loading times\n"
         "                     as delays, the opening most of all)\n"
         "  --stage N          the main program starts at stage N, 1 to 9 or 13 to 16 (its\n"
@@ -228,7 +235,7 @@ static bool needs_value(const char *arg)
         "--trace",    "--save-dir",  "--press",      "--capture", "--screenshot",
         "--font-dir", "--cgrom",     "--raw-screenshot", "--layers",  "--patch",
         "--capture-every", "--dump-ram", "--record", "--replay", "--wav", "--volume", "--stage",
-        "--dump-memory", "--rewrites", "--lang", "--lang-dir"};
+        "--dump-memory", "--rewrites", "--lang", "--lang-dir", "--subtitles"};
 
     for (size_t i = 0; i < V2_ARRAY_COUNT(with_value); ++i) {
         if (strcmp(arg, with_value[i]) == 0) {
@@ -325,6 +332,12 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                 opt->lang = value;
             } else if (strcmp(arg, "--lang-dir") == 0) {
                 opt->lang_dir = value;
+            } else if (strcmp(arg, "--subtitles") == 0) {
+                if (strcmp(value, "off") != 0 && !v2_language_code_valid(value)) {
+                    fprintf(stderr, "error: --subtitles takes a language code or off\n");
+                    return PARSE_ERROR;
+                }
+                opt->subtitles = value;
             } else if (strcmp(arg, "--record") == 0) {
                 opt->record_path = value;
             } else if (strcmp(arg, "--replay") == 0) {
@@ -569,7 +582,8 @@ typedef struct session {
     bool wav_open;
     char trace_path[PATH_CAPACITY];
     uint32_t patch_crc; /* CRC32 of the --patch file, 0 without one */
-    char text_language[V2_LANGUAGE_CODE]; /* the language of the texts in use */
+    char text_language[V2_LANGUAGE_CODE];      /* the language of the texts in use */
+    char subtitles_language[V2_LANGUAGE_CODE]; /* that of the subtitles */
     bool fast;
     bool stop_logged;
     unsigned screenshots;
@@ -774,7 +788,7 @@ static uint64_t recording_end(const v2_input_log *log)
 }
 
 /* Settings that change the course of the game, kept with a recording and checked on replay. */
-enum { COURSE_OPTIONS = 8 };
+enum { COURSE_OPTIONS = 9 };
 
 typedef struct course_option {
     const char *name;
@@ -803,6 +817,8 @@ static void course_options(const session *s, course_option out[COURSE_OPTIONS])
     SDL_snprintf(out[6].value, sizeof out[6].value, "%d", opt->music_mode ? 1 : 0);
     out[7] = (course_option){"lang", V2_LANGUAGE_ORIGINAL, ""};
     SDL_snprintf(out[7].value, sizeof out[7].value, "%s", s->text_language);
+    out[8] = (course_option){"subtitles", V2_LANGUAGE_ORIGINAL, ""};
+    SDL_snprintf(out[8].value, sizeof out[8].value, "%s", s->subtitles_language);
 }
 
 static bool start_inputs(session *s, char *message, size_t capacity)
@@ -1261,6 +1277,122 @@ static uint8_t *main_program_image(session *s, size_t *size)
  * program it replaces put in memory for the rewritten routines, which alone
  * take them (the translated code keeps the original's).
  */
+/* A problem of a script of the language (context: unused). */
+static void language_script_report(void *context, const char *file, unsigned line,
+                                   const char *what)
+{
+    (void)context;
+    if (line != 0) {
+        V2_LOGW("lang", "%s, line %u: %s", file, line, what);
+    } else {
+        V2_LOGW("lang", "%s: %s", file, what);
+    }
+}
+
+/*
+ * The characters of the language's dialogue with no code in the game's set
+ * (lang/glyphs.h): their glyphs put in the character ROM, from the fonts.
+ */
+static void start_glyphs(session *s)
+{
+    uint32_t code_points[V2_GLYPH_CODES];
+    uint8_t codes[V2_GLYPH_CODES];
+    const size_t count = v2_glyphs_used(code_points, codes, V2_GLYPH_CODES);
+    char dir[PATH_CAPACITY];
+    unsigned placed;
+
+    if (count == 0) {
+        return;
+    }
+    if (s->opt->font_dir != NULL) {
+        SDL_strlcpy(dir, s->opt->font_dir, sizeof dir);
+    } else if (!find_font_dir(dir, sizeof dir)) {
+        V2_LOGW(LOG_TAG, "glyphs: %zu characters of the language have no code in the game's set, "
+                         "and no fonts to draw them from (--font-dir)",
+                count);
+        return;
+    }
+    placed = v2_cgrom_add_extra_half(s->machine.cgrom, dir, code_points, codes, count);
+    V2_LOGI(LOG_TAG, "glyphs: %zu characters of the language with no code in the game's set, %u "
+                     "of them drawn from the fonts of %s",
+            count, placed, dir);
+}
+
+/*
+ * The scripts of the scenes (lang/scripts.h): those of the language of the
+ * texts (dir, NULL for none) and the subtitled ones of the language of the
+ * subtitles, those that differ from the original put in memory.
+ */
+static void start_scripts(session *s, const char *root, const char *dir, const char *code)
+{
+    const options *opt = s->opt;
+    const char *subtitles = opt->subtitles != NULL ? opt->subtitles : code;
+    char subtitles_dir[PATH_CAPACITY];
+    bool have_subtitles = false;
+    v2_scripts_report done;
+
+    if (strcmp(subtitles, "off") != 0) {
+        have_subtitles = v2_language_exists(root, subtitles) &&
+                         v2_path_join(subtitles_dir, sizeof subtitles_dir, root, subtitles);
+        if (!have_subtitles && opt->subtitles != NULL) {
+            V2_LOGW(LOG_TAG, "subtitles: none (no language %s in %s)", subtitles, root);
+        }
+    }
+    if (!v2_scripts_install(dir, have_subtitles ? subtitles_dir : NULL, &s->disks, s->machine.ram,
+                            s->machine.ram_size, language_script_report, NULL, &done)) {
+        V2_LOGW(LOG_TAG, "scripts: the game's own (they need 2 MiB of memory or more)");
+        return;
+    }
+    if (done.replaced != 0) {
+        V2_LOGI(LOG_TAG, "scripts of the scenes: %u replaced (%s), %zu bytes from $%06X",
+                done.replaced, done.names, done.bytes, (unsigned)V2_SCRIPT_AREA);
+    } else {
+        V2_LOGI(LOG_TAG, "scripts of the scenes: the game's own");
+    }
+    if (v2_script_at(V2_SCRIPT_OPENING) != 0) {
+        SDL_strlcpy(s->subtitles_language, subtitles, sizeof s->subtitles_language);
+    }
+    for (unsigned i = 0; i < V2_SCRIPT_COUNT; ++i) {
+        if (!v2_scripts[i].subtitles && v2_script_at((v2_script_id)i) != 0) {
+            SDL_strlcpy(s->text_language, code, sizeof s->text_language);
+        }
+    }
+    {
+        v2_ending_report_out ending;
+
+        if (!v2_ending_install(dir, have_subtitles ? subtitles_dir : NULL, &s->disks,
+                               s->machine.ram, s->machine.ram_size, language_script_report, NULL,
+                               &ending)) {
+            V2_LOGW(LOG_TAG, "ending: the game's own (it needs 2 MiB of memory or more)");
+            return;
+        }
+        if (ending.subtitles != 0 || ending.credits || ending.contest) {
+            V2_LOGI(LOG_TAG, "ending: %u subtitles%s%s, %zu bytes from $%06X", ending.subtitles,
+                    ending.credits ? ", the cast" : "",
+                    ending.contest ? ", the contest screen's ticker" : "", ending.bytes,
+                    (unsigned)V2_ENDING_AREA);
+        }
+        if (ending.subtitles != 0) {
+            SDL_strlcpy(s->subtitles_language, subtitles, sizeof s->subtitles_language);
+        }
+        if (ending.credits || ending.contest) {
+            SDL_strlcpy(s->text_language, code, sizeof s->text_language);
+        }
+    }
+    {
+        v2_images_report images;
+
+        if (v2_images_install(dir, &s->disks, s->machine.ram, s->machine.ram_size,
+                              language_script_report, NULL, &images) &&
+            images.replaced != 0) {
+            V2_LOGI(LOG_TAG, "pictures: %u replaced, %zu bytes from $%06X", images.replaced,
+                    images.bytes, (unsigned)V2_IMAGE_AREA);
+            SDL_strlcpy(s->text_language, code, sizeof s->text_language);
+        }
+    }
+    start_glyphs(s);
+}
+
 static void start_language(session *s)
 {
     const options *opt = s->opt;
@@ -1271,31 +1403,43 @@ static void start_language(session *s)
     uint8_t *image;
     size_t image_size = 0;
     bool installed;
+    bool opened;
 
     SDL_strlcpy(s->text_language, V2_LANGUAGE_ORIGINAL, sizeof s->text_language);
+    SDL_strlcpy(s->subtitles_language, V2_LANGUAGE_ORIGINAL, sizeof s->subtitles_language);
     v2_texts_reset();
+    v2_scripts_reset();
+    v2_ending_reset();
+    v2_images_reset();
+    v2_glyphs_reset();
     if (opt->lang_dir != NULL) {
         SDL_strlcpy(root, opt->lang_dir, sizeof root);
     } else if (!v2_language_find_root(root, sizeof root)) {
         V2_LOGI(LOG_TAG, "texts: the game's own (no lang directory with the languages)");
         return;
     }
-    if (!v2_language_open(&language, root, code, language_file_report, NULL)) {
+    if (s->patch_crc != 0) {
+        V2_LOGI(LOG_TAG, "texts: those of the patched game (--patch), not of the language %s",
+                code);
+        return;
+    }
+    if (s->native == NULL || !opt->run_rewrites) {
+        V2_LOGI(LOG_TAG, "texts: the game's own (the language %s needs the rewritten routines "
+                         "running: --rewrites run, with native code)",
+                code);
+        return;
+    }
+    opened = v2_language_open(&language, root, code, language_file_report, NULL);
+    if (!opened) {
         if (opt->lang != NULL) {
             V2_LOGW(LOG_TAG, "texts: the game's own (no language %s in %s)", code, root);
         } else {
             V2_LOGI(LOG_TAG, "texts: the game's own (no language %s in %s)", code, root);
         }
+        start_scripts(s, root, NULL, code);
         return;
     }
-    if (s->patch_crc != 0) {
-        V2_LOGI(LOG_TAG, "texts: those of the patched game (--patch), not of the language %s",
-                code);
-    } else if (s->native == NULL || !opt->run_rewrites) {
-        V2_LOGI(LOG_TAG, "texts: the game's own (the language %s needs the rewritten routines "
-                         "running: --rewrites run, with native code)",
-                code);
-    } else if (!language.has_val1) {
+    if (!language.has_val1) {
         V2_LOGI(LOG_TAG, "language: %s (%s): no texts of the main program (val1.txt)",
                 language.name, code);
     } else if ((image = main_program_image(s, &image_size)) == NULL) {
@@ -1320,6 +1464,7 @@ static void start_language(session *s)
             }
         }
     }
+    start_scripts(s, root, language.dir, code);
     v2_language_close(&language);
 }
 

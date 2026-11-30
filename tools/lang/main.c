@@ -35,7 +35,11 @@
 #include "disk/disk_set.h"
 #include "formats/human_exe.h"
 #include "game/patch.h"
+#include "game/programs.h"
+#include "lang/ending.h"
+#include "lang/images.h"
 #include "lang/lang.h"
+#include "lang/scripts.h"
 #include "lang/texts.h"
 #include "lang/hlzd.h"
 #include "v2_version.h"
@@ -590,8 +594,537 @@ static bool english_layout(unsigned i, const image *program, uint16_t values[V2_
     return true;
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * Scripts
+ */
+
+static const char *const k_visual_help[] = {
+    "# One command per line (a letter, then its numbers), the dialogue between quotes.",
+    "# Consecutive quoted lines make one string of dialogue: \\n starts a new line of",
+    "# the window. In half-width dialogue (ASCII), = is a pause drawn as nothing, & puts",
+    "# the next character in a new sprite, % clears the window, _ is a voiced space,",
+    "# {,} a comma without its pause, {x N} goes on at column N, {hh} is the byte hh;",
+    "# \\\" \\\\ \\{ are a double quote, a backslash, a brace. See ../README.txt.",
+};
+
+/* A script's language file in dir, from its bytes. */
+static bool write_script_file(const char *dir, const v2_script *s, const uint8_t *bytes,
+                              size_t size, bool half_width, const char *language)
+{
+    char path[V2_PATH_CAPACITY];
+    char why[160];
+    char *text = NULL;
+    FILE *f;
+    bool ok;
+
+    if (!v2_script_decode(s, bytes, size, half_width, &text, why, sizeof why)) {
+        V2_LOGE(LOG_TAG, "%s (%s): the script cannot be written as a language file: %s", s->file,
+                language, why);
+        return false;
+    }
+    if (!v2_path_join(path, sizeof path, dir, s->file) || (f = fopen(path, "wb")) == NULL) {
+        V2_LOGE(LOG_TAG, "cannot write %s", path);
+        free(text);
+        return false;
+    }
+    if (s->kind == V2_SCRIPT_VISUAL) {
+        fprintf(f, "# Valis II, %s: %s.\n", language, s->about);
+        for (size_t i = 0; i < V2_ARRAY_COUNT(k_visual_help); ++i) {
+            fprintf(f, "%s\n", k_visual_help[i]);
+        }
+        fputs("\n", f);
+    }
+    fputs(text, f);
+    ok = fclose(f) == 0;
+    free(text);
+    return ok;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The ending
+ */
+
+/* An entry of lines ("id =" then a quoted line each). */
+static void write_lines_entry(FILE *f, const char *id, char **lines, size_t count)
+{
+    fprintf(f, "%s =\n", id);
+    for (size_t k = 0; k < count; ++k) {
+        fputs("    ", f);
+        v2_lang_write_quoted(f, lines[k]);
+        fputs("\n", f);
+    }
+}
+
+static void write_numbers_entry(FILE *f, const char *id, const uint16_t *values, size_t count)
+{
+    unsigned column = (unsigned)strlen(id) + 2;
+
+    fprintf(f, "%s =", id);
+    for (size_t i = 0; i < count; ++i) {
+        char number[8];
+        const int n = snprintf(number, sizeof number, " %u", values[i]);
+
+        if (column + (unsigned)n > 96) {
+            fputs("\n   ", f);
+            column = 3;
+        }
+        fputs(number, f);
+        column += (unsigned)n;
+    }
+    fputs("\n", f);
+}
+
+/* What an ending file holds, made from the program's bytes. */
+typedef struct ending_source {
+    const uint8_t *subtitles; /* strings ended by 0 */
+    size_t subtitles_size;
+    const uint8_t *voices; /* words: voice, offset; $FFFF */
+    size_t voices_size;
+    const uint8_t *timing; /* words: key, action; $FFFF $FFFF */
+    size_t timing_size;
+    uint16_t countdown[2], steps[2];
+    const uint8_t *credits; /* words up to $FFFF */
+    size_t credits_size;
+    const uint8_t *contest;
+    size_t contest_size;
+    bool contest_half_width;
+} ending_source;
+
+static bool write_ending_file(const char *dir, const char *language, const ending_source *e)
+{
+    char path[V2_PATH_CAPACITY];
+    char **lines = NULL;
+    size_t count = 0;
+    size_t starts[256];
+    size_t subtitle_count = 0;
+    FILE *f;
+    bool ok = true;
+
+    if (!v2_path_join(path, sizeof path, dir, "ending.txt") || (f = fopen(path, "wb")) == NULL) {
+        V2_LOGE(LOG_TAG, "cannot write %s", path);
+        return false;
+    }
+    fprintf(f, "# Valis II, %s: the texts of the ending (ENDING); see ../README.txt.\n", language);
+    if (e->subtitles != NULL) {
+        fputs("\n# The subtitles, from the language of the subtitles (--subtitles): ASCII, drawn\n"
+              "# half-width in sprites, shown in turn as the ending plays. Each quoted line is a\n"
+              "# line of the window; {at X Y} goes on at column X (1-9) of row Y; {{ is a brace.\n",
+              f);
+        for (size_t at = 0; at < e->subtitles_size && subtitle_count < 256;) {
+            const uint8_t *end = memchr(e->subtitles + at, 0, e->subtitles_size - at);
+            const size_t n = end != NULL ? (size_t)(end - (e->subtitles + at)) : 0;
+            char id[32];
+
+            if (end == NULL) {
+                break;
+            }
+            starts[subtitle_count] = at;
+            snprintf(id, sizeof id, "subtitle.%02u", (unsigned)subtitle_count);
+            if (!v2_ending_subtitle_lines(e->subtitles + at, n, &lines, &count)) {
+                V2_LOGE(LOG_TAG, "ending (%s): subtitle %u cannot be written", language,
+                        (unsigned)subtitle_count);
+                ok = false;
+                break;
+            }
+            write_lines_entry(f, id, lines, count);
+            v2_text_lines_free(lines, count);
+            ++subtitle_count;
+            at += n + 1;
+        }
+        if (ok) {
+            uint16_t pairs[256];
+            size_t n = 0;
+
+            for (size_t i = 0; i + 3 < e->voices_size && n + 1 < 256; i += 4) {
+                const uint16_t voice = (uint16_t)(e->voices[i] << 8 | e->voices[i + 1]);
+                const uint16_t offset = (uint16_t)(e->voices[i + 2] << 8 | e->voices[i + 3]);
+                size_t k = 0;
+
+                if (voice == 0xFFFF) {
+                    break;
+                }
+                while (k < subtitle_count && starts[k] != offset) {
+                    ++k;
+                }
+                if (k == subtitle_count || voice < 0x300) {
+                    V2_LOGE(LOG_TAG, "ending (%s): voice $%04X starts no subtitle", language,
+                            voice);
+                    ok = false;
+                    break;
+                }
+                pairs[n++] = (uint16_t)(voice - 0x300u);
+                pairs[n++] = (uint16_t)k;
+            }
+            fputs("\n# The subtitle each voice starts with: pairs of a voice (from $300) and a "
+                  "subtitle.\n",
+                  f);
+            write_numbers_entry(f, "voices", pairs, n);
+        }
+        if (ok) {
+            uint16_t *pairs = malloc(e->timing_size);
+            size_t n = 0;
+
+            for (size_t i = 0; pairs != NULL && i + 3 < e->timing_size; i += 4) {
+                const uint16_t key = (uint16_t)(e->timing[i] << 8 | e->timing[i + 1]);
+
+                if (key == 0xFFFF) {
+                    break;
+                }
+                pairs[n++] = key;
+                pairs[n++] = (uint16_t)(e->timing[i + 2] << 8 | e->timing[i + 3]);
+            }
+            fputs("\n# The next subtitle during the scenes: pairs of a step (the step of the scene\n"
+                  "# times 64, plus the scene) and 1 for the next subtitle, 0 for the window "
+                  "cleared.\n",
+                  f);
+            write_numbers_entry(f, "timing", pairs, n);
+            free(pairs);
+            fputs("\n# The next subtitle at these frames left of the wait after voice $312, and at\n"
+                  "# these steps of the fade before it.\n",
+                  f);
+            write_numbers_entry(f, "countdown", e->countdown, 2);
+            write_numbers_entry(f, "steps", e->steps, 2);
+        }
+    }
+    if (ok && e->credits != NULL) {
+        if (!v2_ending_credits_lines(e->credits, e->credits_size, &lines, &count)) {
+            V2_LOGE(LOG_TAG, "ending (%s): the cast cannot be written", language);
+            ok = false;
+        } else {
+            fputs("\n# The cast: four lines a page, each centred; full-width (an ASCII character\n"
+                  "# stands for its full-width form).\n",
+                  f);
+            write_lines_entry(f, "credits", lines, count);
+            v2_text_lines_free(lines, count);
+        }
+    }
+    if (ok && e->contest != NULL) {
+        if (!v2_ending_contest_lines(e->contest, e->contest_size, e->contest_half_width, &lines,
+                                     &count)) {
+            V2_LOGE(LOG_TAG, "ending (%s): the ticker cannot be written", language);
+            ok = false;
+        } else {
+            fputs(e->contest_half_width
+                      ? "\n# The ticker of the contest screen: ASCII, half-width; # is a pause, the "
+                        "last\n# capital X where the clear number goes; each line break is two "
+                        "spaces.\n"
+                      : "\n# The ticker of the contest screen: full-width; Ｗ is a pause; the "
+                        "lines are\n# joined as they are.\n",
+                  f);
+            write_lines_entry(f, "contest", lines, count);
+            v2_text_lines_free(lines, count);
+        }
+    }
+    if (fclose(f) != 0) {
+        ok = false;
+    }
+    return ok;
+}
+
+/* The ending's file read back: what it makes must be the program's bytes. */
+static bool check_ending_file(const char *dir, const char *language, const ending_source *e)
+{
+    char path[V2_PATH_CAPACITY];
+    v2_lang_file file;
+    v2_ending_data d;
+    bool ok;
+
+    if (!v2_path_join(path, sizeof path, dir, "ending.txt") ||
+        !v2_lang_file_load(&file, path, NULL, NULL)) {
+        return false;
+    }
+    ok = v2_ending_encode(&file, &d, NULL, NULL);
+    v2_lang_file_free(&file);
+    if (!ok) {
+        return false;
+    }
+    if (e->subtitles != NULL) {
+        ok = d.subtitles_size <= e->subtitles_size &&
+             memcmp(d.subtitles, e->subtitles, d.subtitles_size) == 0 && d.have_timings &&
+             d.countdown[0] == e->countdown[0] && d.countdown[1] == e->countdown[1] &&
+             d.steps[0] == e->steps[0] && d.steps[1] == e->steps[1] &&
+             d.timing_count * 4 + 4 <= e->timing_size;
+        for (size_t i = 0; ok && i < d.voice_count; ++i) {
+            ok = (uint16_t)(0x300u + d.voices[2 * i]) == be16(e->voices + 4 * i) &&
+                 d.subtitle_at[d.voices[2 * i + 1]] == be16(e->voices + 4 * i + 2);
+        }
+        for (size_t i = 0; ok && i < 2 * d.timing_count; ++i) {
+            ok = d.timing[i] == be16(e->timing + 2 * i);
+        }
+    }
+    if (ok && e->credits != NULL) {
+        /* The program's lines may end by CR LF where the file's end by 0. */
+        ok = d.credits_size == e->credits_size;
+        for (size_t i = 0; ok && i + 1 < e->credits_size; i += 2) {
+            const uint16_t w = be16(e->credits + i);
+
+            ok = be16(d.credits + i) == (w == 0x0D0A ? 0 : w);
+        }
+    }
+    if (ok && e->contest != NULL) {
+        ok = d.contest_size == e->contest_size && memcmp(d.contest, e->contest, d.contest_size) == 0;
+    }
+    v2_ending_data_free(&d);
+    if (!ok) {
+        V2_LOGE(LOG_TAG, "ending (%s): ending.txt does not give the texts back", language);
+    }
+    return ok;
+}
+
+/* The original cast and ticker, from the overlay ENDING. */
+static bool original_ending(const v2_disk_set *set, const char *dir)
+{
+    const game_program *p = game_program_find("ENDING");
+    uint8_t *file = NULL;
+    size_t size = 0;
+    char why[160];
+    v2_exe_info info;
+    ending_source e = {0};
+    const uint8_t *image;
+    size_t image_size;
+    size_t at;
+    bool ok;
+
+    if (p == NULL || !game_program_read(p, set, &file, &size, why, sizeof why) ||
+        v2_exe_parse(file, size, &info) != V2_EXE_OK) {
+        V2_LOGE(LOG_TAG, "ENDING cannot be read from the disks");
+        free(file);
+        return false;
+    }
+    image = file + info.image_offset;
+    image_size = info.text_size + info.data_size;
+    e.credits = image + (V2_ENDING_CAST - info.base);
+    for (at = V2_ENDING_CAST - info.base; at + 1 < image_size && be16(image + at) != 0xFFFF;
+         at += 2) {
+    }
+    e.credits_size = at + 2 - (V2_ENDING_CAST - info.base);
+    e.contest = image + (V2_ENDING_TICKER - info.base);
+    for (at = V2_ENDING_TICKER - info.base;
+         at + 1 < image_size && be16(image + at) != V2_ENDING_TICKER_END; at += 2) {
+    }
+    e.contest_size = at + 2 - (V2_ENDING_TICKER - info.base);
+    ok = write_ending_file(dir, "Japanese (the original game)", &e) &&
+         check_ending_file(dir, "Japanese", &e);
+    free(file);
+    return ok;
+}
+
+/* The patch's subtitles, their tables, its cast and ticker (in its archive and its code). */
+static bool english_ending(const uint8_t *archive, size_t archive_size, const image *code,
+                           const char *dir)
+{
+    ending_source e = {0};
+    const uint8_t *p;
+    size_t at;
+
+    if (!archive_entry(archive, archive_size, 6, &e.subtitles, &e.subtitles_size) ||
+        !archive_entry(archive, archive_size, 7, &e.voices, &e.voices_size) ||
+        !archive_entry(archive, archive_size, 8, &e.timing, &e.timing_size)) {
+        V2_LOGE(LOG_TAG, "the patch's archive has no subtitles of the ending");
+        return false;
+    }
+    /* The waits and steps where its code shows the next subtitle (CMPI.W #n / CMP.W #n). */
+    if ((p = image_at(code, 0x1105B8, 2)) == NULL) {
+        return false;
+    }
+    e.countdown[0] = be16(p);
+    e.countdown[1] = be16(image_at(code, 0x1105C2, 2));
+    e.steps[0] = be16(image_at(code, 0x1105AA, 2));
+    e.steps[1] = be16(image_at(code, 0x1105B0, 2));
+    /* Its cast and its ticker, in its code. */
+    e.credits = image_at(code, 0x11148A, 2);
+    for (at = 0x11148A; image_at(code, at, 2) != NULL && be16(image_at(code, at, 2)) != 0xFFFF;
+         at += 2) {
+    }
+    e.credits_size = at + 2 - 0x11148A;
+    e.contest = image_at(code, 0x110EF6, 1);
+    for (at = 0x110EF6; image_at(code, at, 1) != NULL && *image_at(code, at, 1) != 0; ++at) {
+    }
+    e.contest_size = at + 1 - 0x110EF6;
+    e.contest_half_width = true;
+    if (e.credits == NULL || e.contest == NULL) {
+        return false;
+    }
+    return write_ending_file(dir, "English", &e) && check_ending_file(dir, "English", &e);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Pictures
+ */
+
+/* A picture's bitmap in dir/images, from its file (read back: it must give the file again). */
+static bool write_image_file(const char *dir, const v2_image *im, const uint8_t *file, size_t size,
+                             const uint8_t *palette, const char *language)
+{
+    char images[V2_PATH_CAPACITY];
+    char path[V2_PATH_CAPACITY];
+    uint8_t *bmp = NULL;
+    size_t bmp_size = 0;
+    uint8_t *again = NULL;
+    char why[160];
+    bool ok;
+
+    if (!v2_path_join(images, sizeof images, dir, "images") || !v2_fs_make_dirs(images) ||
+        !v2_path_join(path, sizeof path, images, im->file)) {
+        V2_LOGE(LOG_TAG, "cannot create %s", images);
+        return false;
+    }
+    if (!v2_image_to_bmp(im, file, size, palette, &bmp, &bmp_size)) {
+        V2_LOGE(LOG_TAG, "%s (%s): the picture cannot be made", im->file, language);
+        return false;
+    }
+    ok = v2_image_from_bmp(im, bmp, bmp_size, file, size, palette, &again, why, sizeof why) &&
+         memcmp(again, file, size) == 0;
+    if (!ok) {
+        V2_LOGE(LOG_TAG, "%s (%s): the bitmap does not give the picture back", im->file, language);
+    } else if (!v2_fs_write_file(path, bmp, bmp_size)) {
+        V2_LOGE(LOG_TAG, "cannot write %s", path);
+        ok = false;
+    }
+    free(again);
+    free(bmp);
+    return ok;
+}
+
+/* The pictures of the original game; with `changes` (a "PATCH" list of the status bar), the
+ * translation's. */
+static bool write_images(const v2_disk_set *set, const char *dir, const uint8_t *changes,
+                         size_t changes_size, const char *language)
+{
+    for (unsigned i = 0; i < V2_IMAGE_COUNT; ++i) {
+        const v2_image *im = &v2_images[i];
+        uint8_t *file = NULL;
+        uint8_t *palette = NULL;
+        size_t size = 0;
+        size_t palette_size = 0;
+        const char *reason = NULL;
+        bool ok;
+
+        if (!v2_disk_set_read(set, im->disk, im->name, &file, &size, &reason) ||
+            !v2_disk_set_read(set, im->disk, im->palette, &palette, &palette_size, &reason) ||
+            palette_size < 32) {
+            V2_LOGE(LOG_TAG, "%s: %s or %s cannot be read from disk %u", im->file, im->name,
+                    im->palette, im->disk);
+            free(file);
+            free(palette);
+            return false;
+        }
+        ok = true;
+        if (changes != NULL && i == V2_IMAGE_STATUS_BAR) {
+            image patched = {file, size, 0};
+            unsigned count = 0;
+
+            ok = apply_changes(changes, changes_size, &patched, &count);
+            if (!ok) {
+                V2_LOGE(LOG_TAG, "%s (%s): the patch's changes cannot be applied", im->file,
+                        language);
+            }
+        }
+        ok = ok && write_image_file(dir, im, file, size, palette, language);
+        free(file);
+        free(palette);
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The scripts of the original game, from the disk images. */
+static bool original_scripts(const v2_disk_set *set, const char *dir)
+{
+    for (unsigned i = 0; i < V2_SCRIPT_COUNT; ++i) {
+        const v2_script *s = &v2_scripts[i];
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        char why[160];
+        bool ok;
+
+        if (!v2_script_original(s, set, &bytes, &size, why, sizeof why)) {
+            V2_LOGE(LOG_TAG, "%s: %s", s->file, why);
+            return false;
+        }
+        ok = write_script_file(dir, s, bytes, size, false, "Japanese (the original game)");
+        free(bytes);
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* What the patch's archive holds of the scripts (entry numbers). */
+enum { ENTRY_CUTSCENE_1 = 1, ENTRY_VISUAL_3 = 3 };
+
+/* The size of a half-width visual script up to its '!' (the bytes after it left out). */
+static size_t visual_script_size(const v2_script *s, const uint8_t *p, size_t size)
+{
+    for (size_t at = 1; at <= size; ++at) {
+        char *text = NULL;
+        char why[160];
+
+        if (p[at - 1] != '!') {
+            continue;
+        }
+        if (v2_script_decode(s, p, at, true, &text, why, sizeof why)) {
+            free(text);
+            return at;
+        }
+    }
+    return 0;
+}
+
+/* The scripts of the English patch: its opening on disk 1, the others in its archive. */
+static bool english_scripts(const v2_disk_set *set, const uint8_t *archive, size_t archive_size,
+                            const char *dir)
+{
+    const char *language = "English";
+
+    for (unsigned i = 0; i < V2_SCRIPT_COUNT; ++i) {
+        const v2_script *s = &v2_scripts[i];
+        const uint8_t *entry = NULL;
+        size_t size = 0;
+        uint8_t *bytes = NULL;
+        char why[160];
+        bool ok;
+
+        if (i == V2_SCRIPT_OPENING) {
+            if (!v2_script_original(s, set, &bytes, &size, why, sizeof why)) {
+                V2_LOGE(LOG_TAG, "%s (%s): %s", s->file, language, why);
+                return false;
+            }
+            ok = write_script_file(dir, s, bytes, size, true, language);
+            free(bytes);
+        } else {
+            const unsigned n = s->kind == V2_SCRIPT_TEXT
+                                   ? ENTRY_CUTSCENE_1 + (i - V2_SCRIPT_CUTSCENE_1)
+                                   : ENTRY_VISUAL_3 + (i - V2_SCRIPT_VISUAL_3);
+
+            if (!archive_entry(archive, archive_size, n, &entry, &size)) {
+                V2_LOGE(LOG_TAG, "%s (%s): no entry %u in the patch's archive", s->file,
+                        language, n);
+                return false;
+            }
+            if (s->kind == V2_SCRIPT_TEXT) {
+                const uint8_t *end = memchr(entry, 0x1A, size);
+
+                if (end != NULL) {
+                    size = (size_t)(end - entry);
+                }
+            } else {
+                size = visual_script_size(s, entry, size);
+            }
+            ok = size != 0 && write_script_file(dir, s, entry, size, true, language);
+        }
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool english_from_patch(v2_disk_set *set, const char *patch_path, const image *original,
-                               language_texts *lt)
+                               language_texts *lt, const char *dir)
 {
     uint8_t *patch = NULL;
     size_t patch_size = 0;
@@ -685,6 +1218,14 @@ static bool english_from_patch(v2_disk_set *set, const char *patch_path, const i
             ok = false;
         }
     }
+    /* The status bar's changes: a "PATCH" list in its code, applied to file 301 once read. */
+    if (ok && (!english_scripts(set, archive, archive_size, dir) ||
+               !english_ending(archive, archive_size, &code, dir) ||
+               image_at(&code, 0x111FFA, 8) == NULL ||
+               !write_images(set, dir, image_at(&code, 0x111FFA, 8),
+                             code.size - (0x111FFA - CODE_BASE), "English"))) {
+        ok = false;
+    }
 done:
     free(program.data);
     free(program_bytes);
@@ -723,8 +1264,43 @@ static const char k_readme[] =
     "The files (UTF-8 text)\n"
     "----------------------\n"
     "\n"
-    "  language.txt   the language's name and credits\n"
-    "  val1.txt       the texts of the main program: menus, messages, equipment\n"
+    "  language.txt        the language's name and credits\n"
+    "  val1.txt            the texts of the main program: menus, messages, equipment\n"
+    "  opening.txt         the script of the opening, its subtitles in MOJI lines\n"
+    "  cutscene_act1.txt   the scripts of the cutscenes after acts 1 and 2\n"
+    "  cutscene_act2.txt\n"
+    "  visual_act3.txt     the scripts of the visual scenes after acts 3, 4 and 5\n"
+    "  visual_act4.txt\n"
+    "  visual_act5.txt\n"
+    "  ending.txt          the ending: subtitles and their timing, cast, ticker\n"
+    "  images/             pictures with text (status_bar.bmp: the labels of the\n"
+    "                      status bar), as Windows bitmaps of the game's colours\n"
+    "\n"
+    "A file a language leaves out is the original's; a file that is the original\n"
+    "as it is changes nothing. The subtitles (opening.txt, the subtitles of\n"
+    "ending.txt) are taken from the language given with --subtitles CODE, by\n"
+    "default the language of the texts (--subtitles off: none).\n"
+    "\n"
+    "The scripts\n"
+    "-----------\n"
+    "\n"
+    "The scripts of the cutscenes are the game's own language (a command a line,\n"
+    "the text of the dialogue between quotes after BUNS n, the hooks of each\n"
+    "character in SEIGYO n blocks). The English translation rewrote them: its\n"
+    "dialogue is ASCII, drawn half-width, each quoted line a line of the window,\n"
+    "with its codes: # a pause drawn as nothing, & the end of a page, @ a comma\n"
+    "drawn after its pause, _ a double quote; two capital letters such as ZM or\n"
+    "YM are hooks (a mouth that moves...). Translate the quoted lines and keep\n"
+    "the codes. The visual scenes' scripts are a command a line (a letter and its\n"
+    "numbers) and the dialogue between quotes (see the head of those files).\n"
+    "\n"
+    "A character the game's character set lacks (an accented letter...) may be\n"
+    "used in the dialogue of the scripts, the subtitles and the ticker: the game\n"
+    "draws it from the bitmap fonts, up to 20 such characters in all. Elsewhere\n"
+    "(val1.txt, the cast) it is shown as a question mark.\n"
+    "\n"
+    "The texts\n"
+    "---------\n"
     "\n"
     "Each text is an identifier, an equals sign and its value:\n"
     "\n"
@@ -737,7 +1313,8 @@ static const char k_readme[] =
     "A text of one line may follow the equals sign; a text of several lines has\n"
     "one quoted line each, on the lines after it. In quotes, \\\" is a double quote\n"
     "and \\\\ a backslash. Numbers (places on the screen, in characters) follow the\n"
-    "equals sign. The comment above each text tells where it shows and its kind:\n"
+    "equals sign, and may go on on the next lines. The comment above each text\n"
+    "tells where it shows and its kind:\n"
     "\n"
     "  written   drawn by the game's text writer, full-width only: an ASCII\n"
     "            character stands for its full-width form; a window wraps a\n"
@@ -747,8 +1324,12 @@ static const char k_readme[] =
     "  records   entries of a table, a fixed number of full-width characters\n"
     "  list      lines of the console, one under the other\n"
     "\n"
-    "Characters the game's character set has no glyph for are shown as a\n"
-    "question mark.\n";
+    "The pictures\n"
+    "------------\n"
+    "\n"
+    "Open the bitmap in any image editor, change it, save it as a bitmap of the\n"
+    "same size (24-bit or indexed). Each dot takes the closest of the picture's\n"
+    "16 colours: draw with the colours it already has.\n";
 
 static bool write_readme(const char *root)
 {
@@ -822,16 +1403,18 @@ static int run(int argc, char **argv, bool *pause)
     texts_of_original(&original, &lt);
     if (!make_dir(output, V2_LANGUAGE_ORIGINAL, dir, sizeof dir) ||
         !write_language_file(dir, "Japanese", "The original texts of the game (Telenet, 1989)") ||
-        !write_val1_file(dir, "Japanese (the original game)", "the disk images", &lt)) {
+        !write_val1_file(dir, "Japanese (the original game)", "the disk images", &lt) ||
+        !original_scripts(&set, dir) || !original_ending(&set, dir) ||
+        !write_images(&set, dir, NULL, 0, "Japanese")) {
         free_texts(&lt);
         goto done;
     }
     free_texts(&lt);
-    V2_LOGI(LOG_TAG, "%s written (%u texts, %u layouts)", dir, (unsigned)V2_TEXT_COUNT,
-            (unsigned)V2_LAYOUT_COUNT);
+    V2_LOGI(LOG_TAG, "%s written (%u texts, %u layouts, %u scripts)", dir, (unsigned)V2_TEXT_COUNT,
+            (unsigned)V2_LAYOUT_COUNT, (unsigned)V2_SCRIPT_COUNT);
     if (opt.patch_path != NULL) {
-        if (!english_from_patch(&set, opt.patch_path, &original, &lt) ||
-            !make_dir(output, "en", dir, sizeof dir) ||
+        if (!make_dir(output, "en", dir, sizeof dir) ||
+            !english_from_patch(&set, opt.patch_path, &original, &lt, dir) ||
             !write_language_file(dir, "English",
                                  "English translation patch by M.I.J.E.T. (2009-10-11)") ||
             !write_val1_file(dir, "English", "the disk images and the English translation patch",

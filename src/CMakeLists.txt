@@ -76,14 +76,18 @@ add_library(v2_font STATIC
     font/cgrom.c)
 target_link_libraries(v2_font PUBLIC v2_base PRIVATE v2_options)
 
-# Languages: the language files, Shift-JIS conversions, the texts of the main program that a
-# language replaces.
+# Languages: the language files, Shift-JIS conversions, the texts of the main program and the
+# scripts of the scenes that a language replaces.
 add_library(v2_lang STATIC
+    lang/ending.c
+    lang/glyphs.c
+    lang/images.c
     lang/lang.c
     lang/lang_file.c
+    lang/scripts.c
     lang/sjis.c
     lang/texts.c)
-target_link_libraries(v2_lang PUBLIC v2_base PRIVATE v2_options)
+target_link_libraries(v2_lang PUBLIC v2_disk v2_base PRIVATE v2_game v2_formats v2_options)
 
 # Video output: text, graphic, sprite and BG layers drawn line by line.
 add_library(v2_video STATIC

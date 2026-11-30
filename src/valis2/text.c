@@ -19,6 +19,7 @@
  */
 #include "valis2/delays.h"
 #include "valis2/display.h"
+#include "valis2/language.h"
 #include "valis2/routines.h"
 
 enum {
@@ -49,6 +50,50 @@ static void wr16(v2r_ctx *r, uint32_t address, uint16_t value)
 static uint16_t arg(v2r_ctx *r, const script_engine *s, unsigned slot)
 {
     return rd16(r, s->args + slot);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The writer of a language's script (display.h): its state
+ */
+
+static bool g_language_writer[2]; /* GLANG, VAL1 */
+static uint32_t g_seigyo_found;   /* VAL1: the line after "SEIGYO n" of this WMOJI, 0 not yet */
+
+static unsigned library_index(const display_library *d)
+{
+    return d == &v2_display_val1 ? 1u : 0u;
+}
+
+void display_set_language_writer(const display_library *d, bool on)
+{
+    g_language_writer[library_index(d)] = on;
+}
+
+bool display_language_writer(const display_library *d)
+{
+    return g_language_writer[library_index(d)];
+}
+
+void language_writer_val1(bool on)
+{
+    display_set_language_writer(&v2_display_val1, on);
+}
+
+void language_writer_glang(bool on)
+{
+    display_set_language_writer(&v2_display_glang, on);
+}
+
+/* The writer of the translation in VAL1 (WMOJI). */
+static bool val1_language(const display_library *d)
+{
+    return d == &v2_display_val1 && g_language_writer[1];
+}
+
+/* The writer of the translation in GLANG (MOJI). */
+static bool glang_language(const display_library *d)
+{
+    return d == &v2_display_glang && g_language_writer[0];
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -398,6 +443,191 @@ static void write_text_routine(v2r_ctx *r)
 }
 
 /* ---------------------------------------------------------------------------------------------
+ * The half-width writer of a language's script (VAL1's WMOJI: see display.h)
+ */
+
+/* A glyph of the 8x16 font into one plane at `at`, bold as the writer draws (16 bytes). */
+static void half_width_plane(v2r_ctx *r, uint32_t glyph, uint32_t at)
+{
+    for (unsigned i = 0; i < GLYPH_LINES; ++i) {
+        const uint8_t line = v2r_rd8(r, glyph + i);
+
+        v2r_wr8(r, at, line);
+        v2r_wr8(r, at, (uint8_t)(v2r_rd8(r, at) | (line >> 1)));
+        at += TEXT_LINE;
+    }
+}
+
+/*
+ * The character of the text glyphs drawn half-width at byte column `column`
+ * of the window's line: the font's 8x16 glyph in planes 0-1 for colour 3, 0-2
+ * otherwise, text colours 8 and 9 made opaque (dark blue) for the window's
+ * background. The cursor's x is left as that byte column.
+ */
+static void half_width_glyph(v2r_ctx *r, const display_library *d, uint16_t column)
+{
+    const glyph_set *g = &d->text_glyphs;
+    const uint16_t character = rd16(r, g->character);
+    const uint16_t x = (uint16_t)(rd16(r, d->bounds) * 2u + column);
+    uint32_t glyph;
+    uint32_t target;
+    unsigned planes;
+
+    wr16(r, g->y, rd16(r, g->y));
+    wr16(r, g->x, x);
+    if ((int16_t)character < 0) {
+        display_draw_glyph(r, d, g);
+        return;
+    }
+    wr16(r, g->half_width, 0);
+    v2r_set_d16(r, 1, character);
+    v2r_set_d(r, 2, FONT_16);
+    v2r_iocs(r, IOCS_FNTADR);
+    glyph = v2r_d(r, 0);
+    target = TEXT_VRAM + (uint32_t)(uint16_t)(rd16(r, g->y) << 4) * TEXT_LINE + x;
+    script_enter_supervisor(r, d->script);
+    wr16(r, TEXT_PALETTE + 2u * 8u, 1);
+    wr16(r, TEXT_PALETTE + 2u * 9u, 1);
+    planes = rd16(r, g->colour) == 3 ? 2u : 3u;
+    for (unsigned p = 0; p < planes; ++p) {
+        half_width_plane(r, glyph, target + TEXT_PLANE * p);
+    }
+    script_leave_supervisor(r, d->script);
+}
+
+/*
+ * The writer of the translation: a text in the current window, half-width:
+ * the window's cursor counts byte columns; CR LF and the right edge start a
+ * new line, the bottom scrolls the window up a line. The text is read from
+ * text_from, or from `words` when given.
+ */
+static void half_width_write(v2r_ctx *r, const display_library *d, const uint16_t *words)
+{
+    const glyph_set *g = &d->text_glyphs;
+    const uint16_t saved_x = rd16(r, g->x);
+    const uint16_t saved_y = rd16(r, g->y);
+    const uint32_t entry = d->windows + 16u * (uint16_t)(rd16(r, d->window) - 1u);
+    uint32_t at = words == NULL ? v2r_rd32(r, d->text_from) : 0;
+    uint16_t width;
+    uint16_t column;
+    uint16_t row;
+
+    v2r_wr32(r, d->window_at, entry);
+    wr16(r, d->bounds, rd16(r, entry));
+    wr16(r, d->bounds + 2, rd16(r, entry + 2));
+    wr16(r, d->bounds + 4, (uint16_t)(rd16(r, entry + 4) + 1u));
+    wr16(r, d->bounds + 6, (uint16_t)(rd16(r, entry + 6) + 1u));
+    width = (uint16_t)((uint16_t)(rd16(r, d->bounds + 4) - rd16(r, d->bounds)) << 1);
+    if (saved_x == 0xFF && saved_y == 0xFF) {
+        wr16(r, g->x, rd16(r, entry + 8));
+        wr16(r, g->y, rd16(r, entry + 10));
+    }
+    column = rd16(r, g->x);
+    row = rd16(r, g->y);
+    wr16(r, g->x, (uint16_t)(rd16(r, d->bounds) + rd16(r, g->x)));
+    wr16(r, g->y, (uint16_t)(rd16(r, d->bounds + 2) + rd16(r, g->y)));
+    wr16(r, d->bounds + 6, (uint16_t)(rd16(r, d->bounds + 6) - 1u));
+    for (;;) {
+        uint16_t word;
+        bool line_end;
+
+        if (words != NULL) {
+            word = words[at++];
+        } else {
+            word = rd16(r, at);
+            at += 2;
+        }
+        if (word == TEXT_END) {
+            break;
+        }
+        if (word == COMMENT) {
+            do {
+                if (words != NULL) {
+                    word = words[at++];
+                } else {
+                    word = rd16(r, at);
+                    at += 2;
+                }
+            } while (word != COMMENT);
+            continue;
+        }
+        line_end = word == NEW_LINE;
+        if (!line_end) {
+            wr16(r, g->character, word);
+            half_width_glyph(r, d, column);
+            ++column;
+            line_end = !(column < width);
+        }
+        if (line_end) {
+            uint16_t y;
+
+            column = 0;
+            ++row;
+            y = (uint16_t)(rd16(r, g->y) + 1u);
+            wr16(r, g->y, y);
+            if (y == rd16(r, d->bounds + 6)) {
+                scroll_window(r, d);
+                wr16(r, g->y, (uint16_t)(rd16(r, g->y) - 1u));
+                --row;
+            }
+        }
+    }
+    if (saved_x == 0xFF && saved_y == 0xFF) {
+        const uint32_t kept = v2r_rd32(r, d->window_at);
+
+        wr16(r, kept + 8, column);
+        wr16(r, kept + 10, row);
+    }
+    wr16(r, g->x, saved_x);
+    wr16(r, g->y, saved_y);
+}
+
+/*
+ * WMOJI's character with the translation's writer: a full-width one by the
+ * game's writer; an ASCII one takes a byte of the text (not two), and is
+ * drawn half-width, but for its codes; the last character of a quoted line
+ * ends the window's line.
+ */
+static void language_character(v2r_ctx *r, const display_library *d)
+{
+    static const uint16_t k_new_line[] = {NEW_LINE, TEXT_END};
+    const uint16_t word = rd16(r, d->wmoji_text);
+    uint32_t at;
+    uint8_t c;
+
+    if ((int16_t)word < 0) {
+        write_text(r, d);
+        return;
+    }
+    at = v2r_rd32(r, d->wmoji_at) - 1u;
+    v2r_wr32(r, d->wmoji_at, at);
+    if (word == 0x2622) { /* '&' before the closing quote */
+        return;
+    }
+    c = (uint8_t)(word >> 8);
+    if (c != '#') {
+        if (c == ',') {
+            /* Read again as '@' (drawn as a comma), after its hooks ran for ','. */
+            --at;
+            v2r_wr8(r, at, '@');
+            v2r_wr32(r, d->wmoji_at, at);
+            return;
+        }
+        if (c == '@') {
+            c = ',';
+        } else if (c == '_') {
+            c = '"';
+        }
+        v2r_wr8(r, d->wmoji_text + 1, c);
+        v2r_wr8(r, d->wmoji_text, 0);
+        half_width_write(r, d, NULL);
+    }
+    if ((uint8_t)word == '"') {
+        half_width_write(r, d, k_new_line);
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------
  * MOJI
  */
 
@@ -424,6 +654,84 @@ static void moji_character_routine(v2r_ctx *r)
     moji_character(r, v2r_data(r));
 }
 
+/* Supervisor mode entered (IOCS _B_SUPER, A1 = 0): the stack pointer to go back with. */
+static uint32_t super_in(v2r_ctx *r)
+{
+    v2r_set_a(r, 1, 0);
+    v2r_iocs(r, 0x81);
+    return v2r_d(r, 0);
+}
+
+static void super_out(v2r_ctx *r, uint32_t kept)
+{
+    v2r_set_a(r, 1, kept);
+    v2r_iocs(r, 0x81);
+}
+
+/*
+ * A half-width character of the translation's MOJI at (x, y): x in bytes of
+ * a line, y in 8 lines; the font's 8x16 glyph in planes 0-2, plane 3 filled
+ * behind it (a box of colour 8).
+ */
+static void half_width_moji_character(v2r_ctx *r, const display_library *d, uint8_t c, uint16_t x,
+                                      uint16_t y)
+{
+    uint32_t glyph;
+    uint32_t target;
+    uint32_t kept;
+
+    wr16(r, d->text_glyphs.half_width, 0);
+    v2r_set_d16(r, 1, c);
+    v2r_set_d(r, 2, FONT_16);
+    v2r_iocs(r, IOCS_FNTADR);
+    glyph = v2r_d(r, 0);
+    target = TEXT_VRAM + (uint32_t)(uint16_t)(y << 3) * TEXT_LINE + x;
+    kept = super_in(r);
+    for (unsigned p = 0; p < 3; ++p) {
+        half_width_plane(r, glyph, target + TEXT_PLANE * p);
+    }
+    for (unsigned i = 0; i < GLYPH_LINES; ++i) {
+        v2r_wr8(r, target + 3u * TEXT_PLANE + TEXT_LINE * i, 0xFF);
+    }
+    super_out(r, kept);
+}
+
+/*
+ * MOJI with the translation's writer (GLANG): text colours 8 and 9 made
+ * opaque; a string starting with an ASCII character drawn half-width, from
+ * (x, y) = the first two arguments, with no delay. False when the string is
+ * full-width: the game's MOJI draws it.
+ */
+static bool half_width_moji(v2r_ctx *r, const display_library *d, uint32_t at)
+{
+    const script_engine *s = d->script;
+    uint32_t kept = super_in(r);
+    uint16_t x;
+    uint16_t y;
+
+    wr16(r, TEXT_PALETTE + 2u * 8u, 1);
+    wr16(r, TEXT_PALETTE + 2u * 9u, 1);
+    super_out(r, kept);
+    if (v2r_rd8(r, at) == '"') {
+        return true;
+    }
+    if ((v2r_rd8(r, at) & 0x80u) != 0) {
+        return false;
+    }
+    x = arg(r, s, SCRIPT_ARG1);
+    y = arg(r, s, SCRIPT_ARG2);
+    for (;;) {
+        const uint8_t c = v2r_rd8(r, at++);
+
+        if (c == 0 || c == '"') {
+            break;
+        }
+        half_width_moji_character(r, d, c, x, y);
+        ++x;
+    }
+    return true;
+}
+
 /*
  * MOJI: the string after '*' and the opening quote, character by character
  * from x = the first argument, with a delay loop of n times 65536 turns
@@ -440,7 +748,11 @@ static void command_moji(v2r_ctx *r)
     while (v2r_rd8(r, at++) != '"') {
     }
     v2r_set_a(r, 0, at);
-    if (v2r_rd8(r, at) == '"') {
+    if (glang_language(d)) {
+        if (half_width_moji(r, d, at)) {
+            return;
+        }
+    } else if (v2r_rd8(r, at) == '"') {
         return;
     }
     wr16(r, d->moji_x, arg(r, s, SCRIPT_ARG1));
@@ -548,7 +860,11 @@ static void wmoji_character(v2r_ctx *r, const display_library *d)
     wr16(r, d->pause_on, 0);
     wr16(r, d->no_scroll, 0);
     v2r_set_a(r, 0, v2r_address(r, d->code.write_text));
-    write_text(r, d);
+    if (val1_language(d)) {
+        language_character(r, d);
+    } else {
+        write_text(r, d);
+    }
 }
 
 static void wmoji_character_routine(v2r_ctx *r)
@@ -559,7 +875,8 @@ static void wmoji_character_routine(v2r_ctx *r)
 /*
  * Before a character: the script goes on at the line after "SEIGYO n" (n =
  * WMOJI's second argument) found from the line being run, which is kept to
- * come back to; the interpreter runs that block next.
+ * come back to; the interpreter runs that block next. The translation's
+ * writer finds the block once per WMOJI.
  */
 static void run_hooks(v2r_ctx *r, const display_library *d)
 {
@@ -567,9 +884,17 @@ static void run_hooks(v2r_ctx *r, const display_library *d)
     const uint32_t line = v2r_rd32(r, s->line);
 
     v2r_wr32(r, d->wmoji_line, line);
-    v2r_set_a(r, 0, line);
-    find_numbered(r, s, d->seigyo_line, d->seigyo_at, d->seigyo_found, d->seigyo_number, false);
-    past(r, s->line_end);
+    if (val1_language(d) && g_seigyo_found != 0) {
+        v2r_set_a(r, 0, g_seigyo_found);
+    } else {
+        v2r_set_a(r, 0, line);
+        find_numbered(r, s, d->seigyo_line, d->seigyo_at, d->seigyo_found, d->seigyo_number,
+                      false);
+        past(r, s->line_end);
+        if (val1_language(d)) {
+            g_seigyo_found = v2r_a(r, 0);
+        }
+    }
     wr16(r, d->endsei_pending, 0xFF);
     v2r_wr32(r, s->line, v2r_a(r, 0));
     wr16(r, s->jumped, 0xFF);
@@ -624,6 +949,9 @@ static void command_wmoji(v2r_ctx *r)
     wr16(r, d->seigyo_number, arg(r, s, SCRIPT_ARG7));
     wmoji_find_text(r, d);
     v2r_set_a(r, 0, v2r_rd32(r, d->wmoji_at));
+    if (val1_language(d)) {
+        g_seigyo_found = 0;
+    }
     past(r, d->text_line);
     wmoji_text_line(r, d);
 }

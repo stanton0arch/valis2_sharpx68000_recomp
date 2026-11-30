@@ -2,9 +2,11 @@
  * The languages of the game: a directory each, lang/<code>/, with
  *   language.txt  its name and who made it (name = "...", credits = "...");
  *   val1.txt      the texts of the main program (see texts.h);
- * and, later, the scripts of the cutscenes and pictures of its own. A file a
- * language does not have, or a text it leaves out, is the game's own (the
- * original Japanese).
+ *   opening.txt, cutscene_act1.txt...   the scripts of the scenes (scripts.h);
+ *   ending.txt    the texts of the ending (ending.h);
+ *   images/       pictures with text (images.h).
+ * A file a language does not have, or a text it leaves out, is the game's own
+ * (the original Japanese).
  */
 #ifndef V2_LANG_LANG_H
 #define V2_LANG_LANG_H

@@ -90,6 +90,7 @@ static const visual_program k_program = {
     .read_input = 0x00AE16,
     .palette_set = 0x00C0D4,
     .script = SCRIPT,
+    .act = 3,
 };
 
 static const visual_player *const P = &v2_visual_act3;
@@ -845,6 +846,7 @@ static void program(v2r_ctx *r)
                                             0xCD02D0, 0xCE02D0, 0xCF02D0, 0xC80280, 0xC88280,
                                             0xC90280, 0xC98280, 0xCA0280};
 
+    visual_language_begin(r, 3);
     v2r_wr32(r, V_BUFFER, v2r_a(r, 0));
     v2r_wr16(r, READER_DRIVE, 0);
     v2r_call(r, OPEN);

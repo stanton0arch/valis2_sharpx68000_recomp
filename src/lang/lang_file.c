@@ -18,6 +18,7 @@ typedef struct parser {
     void *context;
     unsigned line;
     v2_lang_entry *current; /* the entry quoted lines go on with, NULL when none */
+    v2_lang_entry *numbers; /* the entry lines of numbers go on with, NULL when none */
     bool out_of_memory;
 } parser;
 
@@ -228,7 +229,17 @@ static void parse_line(parser *p, const char *s, const char *end)
         }
         return;
     }
+    /* More numbers of the entry above (a line of numbers alone). */
+    if (p->numbers != NULL && ((*s >= '0' && *s <= '9') || *s == '-') &&
+        memchr(s, '=', (size_t)(end - s)) == NULL) {
+        if (!parse_numbers(p, p->numbers, s, end)) {
+            drop_entry(p, p->numbers);
+            p->numbers = NULL;
+        }
+        return;
+    }
     p->current = NULL;
+    p->numbers = NULL;
     id = s;
     while (s < end && is_id_char(*s)) {
         ++s;
@@ -267,7 +278,9 @@ static void parse_line(parser *p, const char *s, const char *end)
     }
     if (!parse_numbers(p, e, s, end)) {
         drop_entry(p, e);
+        return;
     }
+    p->numbers = e;
 }
 
 bool v2_lang_file_parse(v2_lang_file *f, const char *path, const char *text, size_t size,

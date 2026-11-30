@@ -9,8 +9,10 @@
  */
 #include "valis2/game.h"
 
+#include "lang/scripts.h"
 #include "lang/texts.h"
 #include "valis2/act.h"
+#include "valis2/language.h"
 
 enum {
     V_SCENE_SHOWN = 0x097B1C, /* word: the scene whose scenery is in memory */
@@ -679,10 +681,18 @@ static void act_end(v2r_ctx *r)
     v2r_call(r, MUSIC_FADE);
 }
 
-/* The script of a cutscene (1, 2) read to text VRAM ($E08000): TXT $96 + its number. */
+/*
+ * The script of a cutscene (1, 2) read to text VRAM ($E08000): TXT $96 + its
+ * number; the language's script copied there in its place when it has one
+ * (lang/scripts.h), its writer then the language's (display.h).
+ */
 static void cutscene_script(v2r_ctx *r)
 {
-    const uint16_t number = (uint16_t)(rd16(r, V_SCENE_AFTER) + 0x96u);
+    const uint16_t after = rd16(r, V_SCENE_AFTER);
+    const uint16_t number = (uint16_t)(after + 0x96u);
+    const v2_script_id id = after == 2 ? V2_SCRIPT_CUTSCENE_2 : V2_SCRIPT_CUTSCENE_1;
+    const uint32_t language = after == 1 || after == 2 ? v2_script_at(id) : 0;
+    const uint32_t from = language != 0 ? language : READ_AREA;
 
     v2r_set_d16(r, 0, number);
     wr16(r, 0x090F24, number);
@@ -690,10 +700,11 @@ static void cutscene_script(v2r_ctx *r)
     wr32(r, 0x09106E, READ_AREA);
     load_file(r);
     super_enter(r);
+    language_writer_val1(language != 0 && v2_script_half_width(id));
     for (uint32_t i = 0; i < 0x8000u; ++i) {
-        v2r_wr8(r, 0xE08000u + i, v2r_rd8(r, READ_AREA + i));
+        v2r_wr8(r, 0xE08000u + i, v2r_rd8(r, from + i));
     }
-    v2r_set_a(r, 0, READ_AREA + 0x8000u);
+    v2r_set_a(r, 0, from + 0x8000u);
     v2r_set_a(r, 1, 0xE10000);
     v2r_set_d16(r, 0, 0);
     super_leave(r);

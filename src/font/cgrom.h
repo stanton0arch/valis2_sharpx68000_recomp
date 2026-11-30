@@ -68,4 +68,13 @@ bool v2_cgrom_build_from_bdf_dir(uint8_t *image, const char *dir, v2_cgrom_repor
 /* Places the glyphs of one BDF text; returns the number of glyphs placed (tests, tools). */
 unsigned v2_cgrom_add_bdf(uint8_t *image, const char *text, size_t size);
 
+/*
+ * Glyphs of characters the ROM has no code for, put in the 8x16 cells of
+ * chosen half-width codes (codes[i] for code_points[i], Unicode): from the
+ * best 8x16 ISO 8859-1 or ISO 10646 font of a directory. Returns how many
+ * were placed (a character that font lacks keeps an empty cell).
+ */
+unsigned v2_cgrom_add_extra_half(uint8_t *image, const char *dir, const uint32_t *code_points,
+                                 const uint8_t *codes, size_t count);
+
 #endif

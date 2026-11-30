@@ -7,7 +7,8 @@
  *   message.00 =                   a text of several lines: one quoted line
  *       "first line"               each, on the lines after the identifier
  *       "second line"
- *   menu.save.window = 3 6 13 7    numbers (a place on the screen...)
+ *   menu.save.window = 3 6 13 7    numbers (a place on the screen...), which
+ *       14 15                      may go on on the lines after it
  *
  * In a quoted line, \" is a double quote and \\ a backslash. What a text's
  * lines become (lines of a window, of a message...) is up to the text.

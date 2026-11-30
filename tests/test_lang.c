@@ -6,8 +6,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "lang/ending.h"
+#include "lang/glyphs.h"
 #include "lang/hlzd.h"
+#include "lang/images.h"
 #include "lang/lang_file.h"
+#include "lang/scripts.h"
 #include "lang/sjis.h"
 #include "lang/texts.h"
 #include "test.h"
@@ -267,6 +271,189 @@ static void test_hlzd(void)
     CHECK(!hlzd_unpack((const uint8_t *)"LZSS", 4, &out, &size, &why));
 }
 
+static void count_script_report(void *context, const char *file, unsigned line, const char *what)
+{
+    (void)file;
+    (void)line;
+    (void)what;
+    ++*(unsigned *)context;
+}
+
+/* A text script: lines in Shift-JIS ended by CR LF; ASCII in quotes is half-width dialogue. */
+static void test_scripts_text(void)
+{
+    const v2_script *s = &v2_scripts[V2_SCRIPT_CUTSCENE_1];
+    static const char text[] = "BUNS 1\n* \"\xEF\xBC\xBA\"\r\n* \"Hello, world!\"";
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    bool half = false;
+    char *back = NULL;
+    char why[160];
+
+    CHECK(s->kind == V2_SCRIPT_TEXT && s->capacity == 0x8000);
+    CHECK(v2_script_encode(s, text, sizeof text - 1, &bytes, &size, &half, NULL, NULL));
+    CHECK(half);
+    CHECK(size == 35 && memcmp(bytes, "BUNS 1\r\n* \"\x82\x79\"\r\n* \"Hello, world!\"\r\n", 35) == 0);
+    /* Read back: CR LF become LF, and the same bytes come again. */
+    CHECK(v2_script_decode(s, bytes, size, false, &back, why, sizeof why));
+    CHECK(back != NULL && strcmp(back, "BUNS 1\n* \"\xEF\xBC\xBA\"\n* \"Hello, world!\"\n") == 0);
+    free(back);
+    free(bytes);
+    /* A full-width script is not half-width; a lone LF in the bytes cannot be written back. */
+    CHECK(v2_script_encode(s, "* \"\xEF\xBC\xBA\"\n", 9, &bytes, &size, &half, NULL, NULL));
+    CHECK(!half);
+    free(bytes);
+    CHECK(!v2_script_decode(s, (const uint8_t *)"A\nB\r\n", 5, false, &back, why, sizeof why));
+}
+
+/* A visual script: commands a line, the dialogue between quotes, half-width or full-width. */
+static void test_scripts_visual(void)
+{
+    const v2_script *s = &v2_scripts[V2_SCRIPT_VISUAL_4];
+    static const char text[] = "# a comment\nM 9\n@ 0\nA\n\"Hi,{,} you\\n\"\n\"{x 12}\\\"ok\\\"%\"\nz 1 2 3\n"
+                               "a\n!\n";
+    static const uint8_t expected[] = {'M',  9,    '@',  0,    'A',  0xC8, 0xE9, 0xAC, 0x8B,
+                                       0xA0, 0xF9, 0xEF, 0xF5, 0x8A, 0x81, 12,   0xA2, 0xEF,
+                                       0xEB, 0xA2, 0xA5, 'z',  1,    2,    3,    'a',  '!'};
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    bool half = false;
+    char *back = NULL;
+    char why[160];
+    unsigned reports = 0;
+
+    CHECK(v2_script_encode(s, text, sizeof text - 1, &bytes, &size, &half, NULL, NULL));
+    CHECK(half && size == sizeof expected && memcmp(bytes, expected, size) == 0);
+    CHECK(v2_script_decode(s, bytes, size, true, &back, why, sizeof why));
+    free(back);
+    free(bytes);
+    /* Full-width dialogue: two bytes a character, read back as such. */
+    CHECK(v2_script_encode(s, "\"\xE3\x81\x82\"\n!\n", 7, &bytes, &size, &half, NULL, NULL));
+    CHECK(!half && size == 3 && bytes[0] == 0x82 && bytes[1] == 0xA0 && bytes[2] == '!');
+    CHECK(v2_script_decode(s, bytes, size, false, &back, why, sizeof why));
+    CHECK(back != NULL && strcmp(back, "\"\xE3\x81\x82\"\n!\n") == 0);
+    free(back);
+    free(bytes);
+    /* A letter of another player, a wrong count of arguments, no end: reported, made anyway. */
+    CHECK(v2_script_encode(s, "m 3\nM\n", 6, &bytes, &size, &half, count_script_report,
+                           &reports));
+    CHECK(reports == 3 && size == 3 && bytes[0] == 'M' && bytes[1] == 0 && bytes[2] == '!');
+    free(bytes);
+}
+
+/* The texts of the ending: subtitles and their tables, the cast in pages, the ticker. */
+static void test_ending(void)
+{
+    static const char text[] = "subtitle.00 =\n    \"{at 6 12}Hi\"\n    \"there\"\n"
+                               "subtitle.01 = \"Next {{\"\n"
+                               "voices = 0 0\n   1 1\n"
+                               "timing = 3968 1 10241 0\n"
+                               "countdown = 178 88\nsteps = 7 37\n"
+                               "credits =\n    \"Cast\"\n    \"\"\n"
+                               "contest =\n    \"Win #\"\n    \"X\"\n";
+    v2_lang_file f;
+    v2_ending_data d;
+    char **lines = NULL;
+    size_t count = 0;
+
+    CHECK(v2_lang_file_parse(&f, "ending.txt", text, sizeof text - 1, NULL, NULL));
+    CHECK(v2_ending_encode(&f, &d, NULL, NULL));
+    CHECK(d.subtitle_count == 2 && d.subtitle_at[1] == 11);
+    CHECK(d.subtitles_size == 18 && memcmp(d.subtitles, "\x06\x0C" "Hi\nthere\0Next {\0", 18) == 0);
+    CHECK(d.voice_count == 2 && d.voices[2] == 1 && d.voices[3] == 1);
+    CHECK(d.timing_count == 2 && d.timing[0] == 3968 && d.timing[3] == 0);
+    CHECK(d.have_timings && d.countdown[0] == 178 && d.steps[1] == 37);
+    /* Two lines of the cast made a page of four, full-width, each ended by 0, then $FFFF. */
+    CHECK(d.credits_size == 2 * (4 + 4) + 2 && d.credits[0] == 0x82 && d.credits[1] == 0x62);
+    CHECK(d.credits[8] == 0 && d.credits[9] == 0 && d.credits[16] == 0xFF);
+    CHECK(d.contest_half_width && d.contest_size == 9 &&
+          memcmp(d.contest, "Win #\r\nX\0", 9) == 0);
+    CHECK(v2_ending_subtitle_lines(d.subtitles, 12, &lines, &count));
+    CHECK(count == 2 && strcmp(lines[0], "{at 6 12}Hi") == 0 && strcmp(lines[1], "there") == 0);
+    v2_text_lines_free(lines, count);
+    CHECK(v2_ending_contest_lines(d.contest, d.contest_size, true, &lines, &count));
+    CHECK(count == 2 && strcmp(lines[1], "X") == 0);
+    v2_text_lines_free(lines, count);
+    v2_ending_data_free(&d);
+    v2_lang_file_free(&f);
+}
+
+/* A picture to a bitmap and back; a dot drawn in another colour takes the closest of the 16. */
+static void test_images(void)
+{
+    const v2_image *im = &v2_images[V2_IMAGE_STATUS_BAR];
+    const size_t size = im->header + (size_t)im->width * im->height / 2;
+    uint8_t *file = calloc(size, 1);
+    uint8_t palette[32];
+    uint8_t *bmp = NULL;
+    size_t bmp_size = 0;
+    uint8_t *back = NULL;
+    char why[160];
+
+    for (unsigned i = 0; i < 16; ++i) {
+        const unsigned v = i * 2u; /* grey levels, colour 3 twice (as colour 2) */
+        const unsigned c = i == 3 ? 4u : v;
+        const unsigned word = c << 11 | c << 6 | c << 1;
+
+        palette[2 * i] = (uint8_t)(word >> 8);
+        palette[2 * i + 1] = (uint8_t)word;
+    }
+    CHECK(file != NULL);
+    if (file == NULL) {
+        return;
+    }
+    for (size_t i = im->header; i < size; ++i) {
+        file[i] = (uint8_t)(i * 37u);
+    }
+    CHECK(v2_image_to_bmp(im, file, size, palette, &bmp, &bmp_size));
+    CHECK(v2_image_from_bmp(im, bmp, bmp_size, file, size, palette, &back, why, sizeof why));
+    CHECK(back != NULL && memcmp(back, file, size) == 0);
+    free(back);
+    /* The first dot made pure white: colour 15, the closest. */
+    {
+        uint8_t *dot = bmp + 54 + (size_t)(((im->width * 3u + 3u) & ~3u) * (im->height - 1u));
+
+        dot[0] = dot[1] = dot[2] = 0xFF;
+    }
+    CHECK(v2_image_from_bmp(im, bmp, bmp_size, file, size, palette, &back, why, sizeof why));
+    CHECK(back != NULL && (back[im->header] >> 4) == 15 && memcmp(back + 5, file + 5, size - 5) == 0);
+    free(back);
+    /* Not the picture's size. */
+    CHECK(!v2_image_from_bmp(im, bmp, 60, file, size, palette, &back, why, sizeof why));
+    free(bmp);
+    free(file);
+}
+
+/* Characters with no code in the game's set get codes of their own, once each. */
+static void test_glyphs(void)
+{
+    uint32_t cps[V2_GLYPH_CODES];
+    uint8_t codes[V2_GLYPH_CODES];
+
+    v2_glyphs_reset();
+    CHECK(v2_glyph_code(0xE9) == 0x0E && v2_glyph_code(0xE8) == 0x0F && v2_glyph_code(0xE9) == 0x0E);
+    CHECK(v2_glyph_in_use(0x0E) && !v2_glyph_in_use(0x10) && v2_glyph_code('A') == 0);
+    CHECK(v2_glyphs_used(cps, codes, V2_GLYPH_CODES) == 2 && cps[1] == 0xE8 && codes[1] == 0x0F);
+    for (uint32_t cp = 0x100; cp < 0x200; ++cp) {
+        (void)v2_glyph_code(cp);
+    }
+    CHECK(v2_glyphs_used(cps, codes, V2_GLYPH_CODES) == V2_GLYPH_CODES &&
+          codes[V2_GLYPH_CODES - 1] == 0x7F && v2_glyph_code(0x300) == 0);
+    /* A script's dialogue takes such a code; out of quotes, a question mark. */
+    v2_glyphs_reset();
+    {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        bool half = false;
+
+        CHECK(v2_script_encode(&v2_scripts[V2_SCRIPT_CUTSCENE_2], "\xC3\xA9\"\xC3\xA9\"\n", 7,
+                               &bytes, &size, &half, NULL, NULL));
+        CHECK(half && size == 6 && memcmp(bytes, "?\"\x0E\"\r\n", 6) == 0);
+        free(bytes);
+    }
+    v2_glyphs_reset();
+}
+
 void test_lang(void)
 {
     test_sjis();
@@ -274,4 +461,9 @@ void test_lang(void)
     test_texts_encode();
     test_texts_install();
     test_hlzd();
+    test_scripts_text();
+    test_scripts_visual();
+    test_ending();
+    test_images();
+    test_glyphs();
 }

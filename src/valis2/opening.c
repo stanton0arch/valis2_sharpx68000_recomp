@@ -16,6 +16,9 @@
  */
 #include "valis2/game.h"
 
+#include "lang/scripts.h"
+#include "valis2/language.h"
+
 enum {
     FILE_NAME = 0x0435B8,  /* long: the reader's name sought (file_system.c) */
     FILE_INDEX = 0x0433B8, /* word: the entry found, $FFFF: none */
@@ -37,9 +40,16 @@ enum {
     BITSNS = 0x04            /* IOCS: the keys of a group held */
 };
 
-/* The script of the opening read into text VRAM (in supervisor mode). */
+/*
+ * The script of the opening read into text VRAM (in supervisor mode); the
+ * language's script of the subtitles copied over it when it has one
+ * (lang/scripts.h), up to its end mark, its writer then the language's
+ * (display.h).
+ */
 static void sample_script(v2r_ctx *r)
 {
+    const uint32_t language = v2_script_at(V2_SCRIPT_OPENING);
+
     v2r_wr32(r, FILE_NAME, SCRIPT_NAME);
     v2r_call(r, FS_OPEN);
     if (v2r_rd16(r, FILE_INDEX) == 0xFFFF) {
@@ -49,6 +59,19 @@ static void sample_script(v2r_ctx *r)
     v2r_call(r, SUPER_ENTER);
     v2r_wr32(r, FILE_TO, SCRIPT_AREA);
     v2r_call(r, FS_READ_FILE);
+    language_writer_glang(language != 0 && v2_script_half_width(V2_SCRIPT_OPENING));
+    if (language != 0) {
+        const uint32_t capacity = v2_scripts[V2_SCRIPT_OPENING].capacity;
+
+        for (uint32_t i = 0; i < capacity; ++i) {
+            const uint8_t byte = v2r_rd8(r, language + i);
+
+            v2r_wr8(r, SCRIPT_AREA + i, byte);
+            if (byte == 0x1A) {
+                break;
+            }
+        }
+    }
     v2r_set_a(r, 0, SUPER_LEAVE);
     v2r_call(r, SUPER_LEAVE);
 }

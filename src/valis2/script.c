@@ -49,6 +49,8 @@ static bool ends_word(uint8_t c)
  */
 void script_read_word(v2r_ctx *r, const script_engine *s)
 {
+    /* A test of the word's end after each letter: much work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 33);
     uint32_t text = v2r_rd32(r, s->text);
     unsigned copied = 0;
     uint16_t left = 7;
@@ -72,6 +74,7 @@ void script_read_word(v2r_ctx *r, const script_engine *s)
     v2r_set_d16(r, 0, left);
     v2r_set_a(r, 0, text);
     v2r_set_a(r, 1, s->word + copied);
+    v2r_access_cost(r, cost);
 }
 
 /*
@@ -164,6 +167,8 @@ static void count_digits(v2r_ctx *r, const script_engine *s)
  */
 void script_parse_decimal(v2r_ctx *r, const script_engine *s)
 {
+    /* The powers of ten made of multiplications for each digit: much work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 29);
     uint32_t at;
     uint16_t count;
     uint16_t value = 0;
@@ -197,6 +202,7 @@ void script_parse_decimal(v2r_ctx *r, const script_engine *s)
     v2r_set_d(r, 4, value);
     v2r_set_a(r, 0, v2r_rd32(r, s->number_out));
     wr16(r, v2r_rd32(r, s->number_out), value);
+    v2r_access_cost(r, cost);
 }
 
 /*
@@ -349,9 +355,8 @@ void script_condition(v2r_ctx *r, const script_engine *s)
  * blank padded, the parser left on ')'. More than 8 characters in an
  * argument is an error that ends the program.
  */
-static void split_arguments(v2r_ctx *r)
+static void split_arguments_of(v2r_ctx *r, const script_engine *s)
 {
-    const script_engine *s = v2r_data(r);
     uint32_t text = v2r_rd32(r, s->text);
     uint16_t count = 0;
 
@@ -406,6 +411,15 @@ static void split_arguments(v2r_ctx *r)
         }
         wr16(r, s->arg_count, ++count);
     }
+}
+
+static void split_arguments(v2r_ctx *r)
+{
+    /* Each character tested against ')', ',' and the count: much work between accesses. */
+    const unsigned cost = v2r_access_cost(r, 35);
+
+    split_arguments_of(r, v2r_data(r));
+    v2r_access_cost(r, cost);
 }
 
 /* The slot of each argument kind in the block (kind 6, the name, has its own routine). */
