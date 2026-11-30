@@ -13,7 +13,7 @@
 #include "valis2/act.h"
 
 enum {
-    V_START_CHOICE = 0x09A3AE,  /* word: the line of STAGENO chosen, 1-7 */
+    V_START_CHOICE = 0x09A3AE,  /* word: the line of STAGENO chosen, 1-6 */
     START_STAGES = 0x09A536,    /* words by line: the scene */
     START_EQUIPMENT = 0x09A3B0, /* by line from 2: $4C bytes of equipment (below) */
     V_WEAPONS = 0x0975F0,       /* 6 words: the weapons owned */
@@ -210,7 +210,7 @@ static void start_equipment(v2r_ctx *r)
     v2r_wr16(r, V_COUNTER, 0x63);
 }
 
-/* STAGENO: the attack key goes through lines 1-7, the magic key takes the line. */
+/* STAGENO: the attack key goes through lines 1-6, the magic key takes the line. */
 static void start_line(v2r_ctx *r)
 {
     v2r_wr16(r, V_START_CHOICE, 1);
