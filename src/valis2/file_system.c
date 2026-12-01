@@ -615,10 +615,14 @@ static void fs_disk_found(v2r_ctx *r)
  * The wanted drive made to hold the wanted disk: its directory read (six
  * times over), its DISKNO.TXT compared; when it is another disk, ejected, a
  * window asks for the right one (the first time), and the drive is waited
- * for until a disk is put in.
+ * for until a disk is put in. A loading scope (native/rewrite.h); with
+ * instant loading, no window: the system software puts the disk in at once.
  */
 void fs_check_disk(v2r_ctx *r)
 {
+    const bool asked = !v2r_instant_loading(r);
+
+    v2r_loading_begin(r);
     wr16(r, V_DISK_CHANGED, 0);
     for (;;) {
         uint16_t number;
@@ -640,14 +644,17 @@ void fs_check_disk(v2r_ctx *r)
         v2r_set_d(r, 1, number);
         if (number == rd16(r, V_DISK_WANTED)) {
             fs_disk_found(r);
+            v2r_loading_end(r);
             return;
         }
         fs_eject(r);
-        if (rd16(r, V_DISK_CHANGED) == 0) {
+        if (asked && rd16(r, V_DISK_CHANGED) == 0) {
             fs_ask_disk(r);
         }
         wait_for_disk(r);
-        wr16(r, V_DISK_CHANGED, 0xFF);
+        if (asked) {
+            wr16(r, V_DISK_CHANGED, 0xFF);
+        }
     }
 }
 

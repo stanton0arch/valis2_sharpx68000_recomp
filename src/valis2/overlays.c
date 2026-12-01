@@ -391,8 +391,9 @@ enum {
 
 /*
  * Overlay D0 (0-4): the music stopped first when its flag says so, the
- * tables of its drive read, its file read to text VRAM, unpacked to $7FE4,
- * run (A0 a buffer of VAL1); D0 = 0 after it, -1 for no such overlay.
+ * tables of its drive read, its file read to text VRAM, unpacked to $7FE4
+ * (a loading scope, see native/rewrite.h), run (A0 a buffer of VAL1); D0 = 0
+ * after it, -1 for no such overlay.
  */
 void overlay_load(v2r_ctx *r)
 {
@@ -415,12 +416,14 @@ void overlay_load(v2r_ctx *r)
     v2r_wr16(r, k_val1.drive, (uint16_t)v2r_d(r, 0));
     name = v2r_a(r, 6) + 1u;
     v2r_set_a(r, 6, name);
+    v2r_loading_begin(r);
     tables_until_read(r, &k_val1);
     v2r_set_a(r, 0, name);
     v2r_set_a(r, 1, OVERLAY_PACKED);
     file_until_read(r, &k_val1);
     v2r_set_a(r, 2, OVERLAY_HEADER);
     v2r_call(r, UNPACK);
+    v2r_loading_end(r);
     v2r_set_a(r, 0, READ_AREA);
     v2r_call(r, OVERLAY_START);
     v2r_set_d(r, 0, 0);

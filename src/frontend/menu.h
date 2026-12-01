@@ -1,8 +1,8 @@
 /*
  * The program's menu: shown as the program starts (to start a game, the
- * music mode, the settings, the developer functions) and over a game, which
- * waits behind it (to go on, change the settings, use the developer
- * functions, end the game or quit).
+ * music mode, the settings, the cheats) and over a game, which waits behind
+ * it (to go on, change the settings, use the cheats, end the game or quit).
+ * The cheats are the game's own developer functions.
  *
  * It knows nothing of the host: it is moved through with six keys
  * (v2_menu_press), tells what was chosen (v2_menu_event), changes the
@@ -38,14 +38,13 @@ typedef enum v2_menu_key {
 
 typedef enum v2_menu_event {
     V2_MENU_EVENT_NONE,
-    V2_MENU_EVENT_START,          /* a game, with the settings */
-    V2_MENU_EVENT_MUSIC_MODE,     /* the game's music mode */
-    V2_MENU_EVENT_DEVELOPER_MENU, /* a game that opens the game's own developer menu */
-    V2_MENU_EVENT_ACT,            /* a game from the act v2_menu.act */
-    V2_MENU_EVENT_RESUME,         /* the menu closed: the game goes on */
-    V2_MENU_EVENT_REFILL_HEALTH,  /* developer: Yuko's health back to its maximum */
-    V2_MENU_EVENT_END_SCENE,      /* developer: the scene under way ended at once */
-    V2_MENU_EVENT_END_GAME,       /* the game ended: the start menu */
+    V2_MENU_EVENT_START,         /* a game, with the settings */
+    V2_MENU_EVENT_MUSIC_MODE,    /* the game's music mode */
+    V2_MENU_EVENT_ACT,           /* cheat: a game from the act v2_menu.act */
+    V2_MENU_EVENT_RESUME,        /* the menu closed: the game goes on */
+    V2_MENU_EVENT_REFILL_HEALTH, /* cheat: Yuko's health back to its maximum */
+    V2_MENU_EVENT_END_SCENE,     /* cheat: the scene under way ended at once */
+    V2_MENU_EVENT_END_GAME,      /* the game ended: the start menu */
     V2_MENU_EVENT_QUIT,
     V2_MENU_EVENT_SETTINGS /* a setting changed */
 } v2_menu_event;
@@ -63,7 +62,7 @@ typedef struct v2_menu {
     unsigned page;        /* the page shown (menu.c) */
     unsigned cursor;      /* its line chosen */
     unsigned back_cursor; /* the line of the page before, to go back to */
-    unsigned act;         /* 1 to V2_MENU_ACTS: the act of the developer page */
+    unsigned act;         /* 1 to V2_MENU_ACTS: the act of the cheats page */
     bool later;           /* a setting changed over a game that applies to the next one */
     char message[V2_MENU_COLUMNS + 1]; /* a line shown under the menu until the next key */
     const char *version;               /* shown at the foot of the start menu */

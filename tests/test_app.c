@@ -1,12 +1,14 @@
 /*
- * Tests of the program's settings, menu and controls (frontend/settings.h,
- * frontend/menu.h, frontend/controls.h).
+ * Tests of the program's settings, menu, controls and blank frames
+ * (frontend/settings.h, frontend/menu.h, frontend/controls.h,
+ * frontend/blank.h).
  */
 #include <stdlib.h>
 #include <string.h>
 
 #include "base/fs.h"
 #include "font/cgrom.h"
+#include "frontend/blank.h"
 #include "frontend/controls.h"
 #include "frontend/menu.h"
 #include "frontend/settings.h"
@@ -22,28 +24,27 @@ static void test_settings(void)
 
     v2_settings_default(&s);
     CHECK_STR(s.language, "en");
-    CHECK_STR(s.subtitles, V2_SUBTITLES_SAME);
-    CHECK(!s.skip_opening && s.volume == 100 && !s.fullscreen && s.pause_inactive);
-    CHECK(!s.full_equipment);
+    CHECK(!s.skip_opening && s.volume == 100 && !s.fullscreen && !s.full_equipment);
 
     /* Written and read back. */
     strcpy(s.language, "ja");
-    strcpy(s.subtitles, "off");
     s.skip_opening = true;
     s.volume = 40;
     s.fullscreen = true;
-    s.pause_inactive = false;
     s.full_equipment = true;
     length = v2_settings_format(&s, text, sizeof text);
     CHECK(length > 0 && length < sizeof text);
+    CHECK(strstr(text, "subtitles") == NULL && strstr(text, "pause_inactive") == NULL);
     v2_settings_default(&back);
     v2_settings_parse(&back, text, length);
     CHECK(v2_settings_equal(&s, &back));
 
-    /* What cannot be used keeps its default; unknown keys are left aside. */
+    /* What cannot be used keeps its default; unknown keys (those of earlier versions too) are left
+       aside. */
     {
         static const char bad[] = "language = \"x y\"\n"
-                                  "subtitles = \"??\"\n"
+                                  "subtitles = \"off\"\n"
+                                  "pause_inactive = \"off\"\n"
                                   "volume = \"55\"\n"
                                   "fullscreen = \"maybe\"\n"
                                   "colour = \"blue\"\n"
@@ -52,7 +53,6 @@ static void test_settings(void)
         v2_settings_default(&back);
         v2_settings_parse(&back, bad, sizeof bad - 1);
         CHECK_STR(back.language, "en");
-        CHECK_STR(back.subtitles, V2_SUBTITLES_SAME);
         CHECK(back.volume == 100 && !back.fullscreen && back.skip_opening);
     }
     /* Not text at all. */
@@ -79,6 +79,20 @@ static v2_menu_event press(v2_menu *m, v2_menu_key key, unsigned times)
         e = v2_menu_press(m, key);
     }
     return e;
+}
+
+/* True when a line of the menu as text holds the words. */
+static bool menu_shows(const v2_menu *m, const char *words)
+{
+    char lines[12][V2_MENU_COLUMNS + 1];
+    const size_t count = v2_menu_text(m, lines, 12);
+
+    for (size_t i = 0; i < count; ++i) {
+        if (strstr(lines[i], words) != NULL) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void test_menu_keys(void)
@@ -110,23 +124,19 @@ static void test_menu_keys(void)
           V2_MENU_EVENT_QUIT);                                    /* from the start: no question */
     CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_NONE); /* nowhere to go back to */
 
-    /* The settings: the language, the subtitles, the volume; back where the page was opened. */
+    /* The settings: the language (of the texts and the subtitles), the opening, the volume, the
+       display; back where the page was opened. */
     v2_menu_open(&m, false);
     press(&m, V2_MENU_DOWN, 2);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "SETTINGS") && menu_shows(&m, "Language"));
+    CHECK(!menu_shows(&m, "Subtitles") && !menu_shows(&m, "background"));
     CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
     CHECK_STR(s.language, "fr");
     v2_menu_press(&m, V2_MENU_LEFT);
     v2_menu_press(&m, V2_MENU_LEFT);
     CHECK_STR(s.language, "ja"); /* round */
     CHECK(!m.later);             /* not over a game */
-    v2_menu_press(&m, V2_MENU_DOWN);
-    press(&m, V2_MENU_RIGHT, 1);
-    CHECK_STR(s.subtitles, "en");
-    press(&m, V2_MENU_RIGHT, 3);
-    CHECK_STR(s.subtitles, V2_SUBTITLES_OFF);
-    v2_menu_press(&m, V2_MENU_RIGHT);
-    CHECK_STR(s.subtitles, V2_SUBTITLES_SAME);
     v2_menu_press(&m, V2_MENU_DOWN);
     v2_menu_press(&m, V2_MENU_CONFIRM);
     CHECK(s.skip_opening);
@@ -143,16 +153,14 @@ static void test_menu_keys(void)
     v2_menu_press(&m, V2_MENU_CONFIRM);
     CHECK(s.fullscreen);
     v2_menu_press(&m, V2_MENU_DOWN);
-    v2_menu_press(&m, V2_MENU_LEFT);
-    CHECK(!s.pause_inactive);
-    v2_menu_press(&m, V2_MENU_BACK);
-    CHECK(m.cursor == 2); /* on "Settings" again */
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* back */
+    CHECK(m.cursor == 2);                                            /* on "Settings" again */
 
-    /* The developer page: an act, the full equipment. */
+    /* The cheats: an act, the full equipment (no more the game's developer menu). */
     v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Cheats") && !menu_shows(&m, "Developer"));
     v2_menu_press(&m, V2_MENU_CONFIRM);
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_DEVELOPER_MENU);
-    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "CHEATS") && !menu_shows(&m, "developer menu"));
     press(&m, V2_MENU_RIGHT, 2);
     CHECK(m.act == 3);
     press(&m, V2_MENU_LEFT, 3);
@@ -166,15 +174,15 @@ static void test_menu_keys(void)
     CHECK(!s.full_equipment);
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* back */
-    CHECK(m.cursor == 3);                                            /* on "Developer" again */
+    CHECK(m.cursor == 3);                                            /* on "Cheats" again */
 
-    /* Over a game: going on, the developer functions, the settings for the next game, the
-       questions. */
+    /* Over a game: going on, the cheats, the settings for the next game, the questions. */
     v2_menu_open(&m, true);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_RESUME);
     CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_RESUME);
     press(&m, V2_MENU_DOWN, 2);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "CHEATS") && menu_shows(&m, "Refill the health"));
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_REFILL_HEALTH);
     v2_menu_set_message(&m, "Only while Yuko is playing");
     v2_menu_press(&m, V2_MENU_DOWN);
@@ -380,11 +388,35 @@ static void test_controls_held_back(void)
     CHECK(in.joystick == pressed(V2_JOY_B));
 }
 
+static void test_blank(void)
+{
+    uint32_t pixels[4 * 3] = {0}; /* 3 x 3, a pitch of 4 */
+    int16_t sound[8] = {0, 10, -64, 64, 0, 0, -3, 2};
+
+    CHECK(v2_picture_black(pixels, 3, 3, 4));
+    pixels[4 * 2 + 3] = 0x00FF0000u; /* past the width: not in the picture */
+    CHECK(v2_picture_black(pixels, 3, 3, 4));
+    pixels[4 * 2 + 2] = 0xFF000000u; /* the unused high byte alone */
+    CHECK(v2_picture_black(pixels, 3, 3, 4));
+    pixels[4 * 1 + 1] = 0x00000100u; /* the faintest green */
+    CHECK(!v2_picture_black(pixels, 3, 3, 4));
+    CHECK(v2_picture_black(NULL, 0, 0, 0)); /* no picture yet */
+
+    CHECK(v2_sound_silent(sound, 8)); /* the filters' noise */
+    sound[5] = V2_SILENCE_PEAK + 1;
+    CHECK(!v2_sound_silent(sound, 8));
+    sound[5] = -V2_SILENCE_PEAK - 1;
+    CHECK(!v2_sound_silent(sound, 8));
+    CHECK(v2_sound_silent(sound, 5));
+    CHECK(v2_sound_silent(NULL, 0));
+}
+
 void test_app(void)
 {
     test_settings();
     test_menu_keys();
     test_menu_picture();
+    test_blank();
     test_controls_by_phase();
     test_controls_held_back();
 }

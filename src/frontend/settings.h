@@ -3,10 +3,9 @@
  * launch to the next, in a file of its own beside the saves (never meant to
  * be edited: a value it does not understand is the default again).
  *
- * The settings that change the course of the game (the languages, the
- * opening) apply when a game starts; the others (volume, fullscreen, pause
- * in the background) at once; the full equipment at the next window of a new
- * game.
+ * The settings that change the course of the game (the language, the
+ * opening) apply when a game starts; the others (volume, fullscreen) at once;
+ * the full equipment at the next window of a new game.
  */
 #ifndef V2_FRONTEND_SETTINGS_H
 #define V2_FRONTEND_SETTINGS_H
@@ -19,20 +18,14 @@ enum {
     V2_SETTINGS_VOLUME_STEP = 10
 };
 
-/* The subtitles of the opening and the ending: those of the texts' language, or none. */
-#define V2_SUBTITLES_SAME ""
-#define V2_SUBTITLES_OFF "off"
-
 #define V2_SETTINGS_FILE_NAME "settings.dat"
 
 typedef struct v2_settings {
-    char language[V2_SETTINGS_CODE];  /* the language of the texts */
-    char subtitles[V2_SETTINGS_CODE]; /* V2_SUBTITLES_SAME, V2_SUBTITLES_OFF or a language */
-    bool skip_opening;                /* the game started without its opening */
-    unsigned volume;                  /* percent, a multiple of V2_SETTINGS_VOLUME_STEP */
+    char language[V2_SETTINGS_CODE]; /* the language of the texts, and of the subtitles */
+    bool skip_opening;               /* the game started without its opening */
+    unsigned volume;                 /* percent, a multiple of V2_SETTINGS_VOLUME_STEP */
     bool fullscreen;
-    bool pause_inactive; /* the game paused while its window is in the background */
-    bool full_equipment; /* developer: every weapon, suit and magic at a new game */
+    bool full_equipment; /* cheat: every weapon, suit and magic at a new game */
 } v2_settings;
 
 void v2_settings_default(v2_settings *s);

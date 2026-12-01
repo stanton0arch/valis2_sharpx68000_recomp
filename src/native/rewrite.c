@@ -188,6 +188,7 @@ struct v2r_ctx {
     uint32_t entry;        /* where the routine was entered */
     bool entry_watched;    /* the watcher of the entry ran already (v2r_watch) */
     unsigned access_cost;  /* v2r_access_cost: cycles per access, 0 for the usual model */
+    unsigned loading;      /* v2r_loading_begin: how deep (running only) */
 };
 
 /*
@@ -227,7 +228,11 @@ enum {
     RUN_SCATTERED_CYCLES = 31,
     RUN_RETURN_CYCLES = 16, /* RTS */
     RUN_CALL_CYCLES = 20,   /* JSR (xxx).L */
-    RUN_PROBLEMS_LOGGED = 20
+    RUN_PROBLEMS_LOGGED = 20,
+    /* The device registers (and the memories among them): their accesses always take time. */
+    RUN_DEVICES_START = 0xE80000,
+    RUN_DEVICES_END = 0xF00000,
+    RUN_CLOCK_HZ = 10000000 /* the 68000's clock, for the log */
 };
 
 /* Memory below the stack pointers a routine started with: its own pushes, never compared. */
@@ -311,6 +316,11 @@ struct v2_native_rewrites {
     uint64_t run_delays;    /* of which, delays */
     uint64_t run_reclaimed; /* slots taken back with their program */
     unsigned run_problems;
+
+    /* Instant loading (v2_native_set_instant_loading, v2r_loading_begin). */
+    bool instant_loading;
+    unsigned loading_slots; /* slots under way inside a loading scope */
+    uint64_t loading_free;  /* cycles their accesses would have taken */
 };
 
 /* ---------------------------------------------------------------------------------------------
@@ -1691,6 +1701,15 @@ static run_slot *run_take_slot(v2_native_rewrites *rs)
     return slot;
 }
 
+/* A loading scope the slot's routine left open (it returned, or its program ended): forgotten. */
+static void run_loading_forget(v2_native_rewrites *rs, run_slot *slot)
+{
+    if (slot->ctx.loading != 0) {
+        slot->ctx.loading = 0;
+        --rs->loading_slots;
+    }
+}
+
 /*
  * The slot's fiber run until it hands the thread back; when its rewrite has
  * returned, the return made as the routine's RTS (or RTE) makes it.
@@ -1709,6 +1728,7 @@ static void run_resume(v2_native_rewrites *rs, run_slot *slot)
         slot->fiber = NULL;
         slot->ended = false;
         slot->busy = false;
+        run_loading_forget(rs, slot);
         ++rs->run_reclaimed;
         return;
     }
@@ -1717,6 +1737,7 @@ static void run_resume(v2_native_rewrites *rs, run_slot *slot)
     }
     rw = slot->ctx.rw;
     slot->busy = false;
+    run_loading_forget(rs, slot);
     if (c->a[7] != slot->sp || (c->a[7] & 1u) != 0) {
         run_problem(rs, rw, "returned with the stack pointer moved", c->a[7]);
     }
@@ -1801,6 +1822,7 @@ static bool run_enter(v2_native_rewrites *rs, v2_native_rewrite *rw, uint32_t pc
     slot->ctx.entry = pc & ADDRESS_MASK;
     slot->ctx.entry_watched = watched(c, pc & ADDRESS_MASK); /* its watcher ran before the hook */
     slot->ctx.access_cost = 0;
+    slot->ctx.loading = 0;
     ++rw->ran;
     ++rs->run_entries;
     run_resume(rs, slot);
@@ -1851,6 +1873,20 @@ bool v2_native_run_rewrites(v2_native *n, bool compared)
     return true;
 }
 
+void v2_native_set_instant_loading(v2_native *n, bool on)
+{
+    v2_native_rewrites *rs = n != NULL ? n->rewrites : NULL;
+
+    if (rs == NULL) {
+        return;
+    }
+    rs->instant_loading = on;
+    if (on) {
+        V2_LOGI(LOG_TAG, "instant loading: what the rewrites load takes no time, and what only "
+                         "shows the game loading is left out");
+    }
+}
+
 uint32_t v2_native_return_site(const v2_native *n, uint32_t address)
 {
     const v2_native_rewrites *rs = n != NULL ? n->rewrites : NULL;
@@ -1882,6 +1918,7 @@ void v2_native_rewrites_program_gone(v2_native *n, const v2_native_module *m)
             v2_fiber_destroy(slot->fiber);
             slot->fiber = NULL;
             slot->busy = false;
+            run_loading_forget(rs, slot);
             ++rs->run_reclaimed;
         }
     }
@@ -2018,6 +2055,25 @@ void v2r_delay(v2r_ctx *r, uint64_t cycles)
     r->rs->rewrite_model += cycles;
 }
 
+void v2r_loading_begin(v2r_ctx *r)
+{
+    if (r->slot != NULL && r->loading++ == 0) {
+        ++r->rs->loading_slots;
+    }
+}
+
+void v2r_loading_end(v2r_ctx *r)
+{
+    if (r->slot != NULL && r->loading != 0 && --r->loading == 0) {
+        --r->rs->loading_slots;
+    }
+}
+
+bool v2r_instant_loading(const v2r_ctx *r)
+{
+    return r->slot != NULL && r->rs->instant_loading;
+}
+
 void v2r_watch(v2r_ctx *r, uint32_t listing)
 {
     v2_m68k_cpu *c = r->cpu;
@@ -2090,10 +2146,18 @@ static void rewrite_access(v2r_ctx *r, uint32_t address)
  */
 static uint32_t run_address(v2r_ctx *r, uint32_t address, unsigned words)
 {
+    v2_native_rewrites *rs = r->rs;
     unsigned cycles = access_cycles(r, address);
+    const uint32_t a = address & ADDRESS_MASK;
 
     if (words == 2) {
         cycles += access_cycles(r, address + 2u);
+    }
+    if (rs->loading_slots != 0 && rs->instant_loading &&
+        (a < RUN_DEVICES_START || a >= RUN_DEVICES_END)) {
+        /* Loading, instantly (v2r_loading_begin). */
+        rs->loading_free += cycles;
+        cycles = 0;
     }
     run_spend(r->slot, cycles);
     if (words != 0 && (address & 1u) != 0) {
@@ -2610,6 +2674,11 @@ void v2_native_rewrites_log(const v2_native *n)
         if (rs->run_reclaimed != 0) {
             V2_LOGI(LOG_TAG, "  %llu routines left under way by a program that ended",
                     (unsigned long long)rs->run_reclaimed);
+        }
+        if (rs->instant_loading) {
+            V2_LOGI(LOG_TAG, "  instant loading: %llu cycles of loading (%.1f s) taken as no time",
+                    (unsigned long long)rs->loading_free,
+                    (double)rs->loading_free / (double)RUN_CLOCK_HZ);
         }
     }
     if (rs->run && !rs->run_compared) {

@@ -188,6 +188,7 @@ static void music_mode(v2r_ctx *r)
     wait_frame(r);
     v2r_wr16(r, VC_R2, (uint16_t)(v2r_rd16(r, VC_R2) & 0xFFF0u));
     v2r_wr16(r, V_D322, 0);
+    v2r_loading_begin(r); /* the picture loaded (native/rewrite.h) */
     v2r_call(r, FILE_OPEN);
     v2r_call(r, LZSS_FILL);
     v2r_set_a(r, 0, FILE_NAME);
@@ -198,6 +199,7 @@ static void music_mode(v2r_ctx *r)
     v2r_call(r, LZSS_UNPACK);
     v2r_set_a(r, 1, GRAPHIC_PALETTE);
     show_picture(r);
+    v2r_loading_end(r);
     wait_frame(r);
     for (unsigned n = 0; n < 4; ++n) {
         v2r_wr16(r, CRTC_R12 + 2u * n, 0);

@@ -14,8 +14,8 @@ typedef enum page_id {
     PAGE_START,
     PAGE_GAME,
     PAGE_SETTINGS,
-    PAGE_DEVELOPER,      /* from the start menu: games that start otherwise */
-    PAGE_GAME_DEVELOPER, /* over a game: what changes it */
+    PAGE_CHEATS,      /* from the start menu: games that start otherwise */
+    PAGE_GAME_CHEATS, /* over a game: what changes it */
     PAGE_CONFIRM_END,
     PAGE_CONFIRM_QUIT
 } page_id;
@@ -24,18 +24,15 @@ typedef enum item_id {
     ITEM_START,
     ITEM_MUSIC,
     ITEM_SETTINGS,
-    ITEM_DEVELOPER,
+    ITEM_CHEATS,
     ITEM_QUIT,
     ITEM_RESUME,
     ITEM_END_GAME,
-    ITEM_LANGUAGE,
-    ITEM_SUBTITLES,
+    ITEM_LANGUAGE, /* the choices of the settings, from here to ITEM_DISPLAY */
     ITEM_OPENING,
     ITEM_VOLUME,
     ITEM_DISPLAY,
-    ITEM_BACKGROUND,
     ITEM_BACK,
-    ITEM_DEVELOPER_MENU,
     ITEM_ACT,
     ITEM_FULL_EQUIPMENT,
     ITEM_REFILL_HEALTH,
@@ -48,18 +45,15 @@ static const char *const k_labels[] = {
     [ITEM_START] = "Start the game",
     [ITEM_MUSIC] = "Music mode",
     [ITEM_SETTINGS] = "Settings",
-    [ITEM_DEVELOPER] = "Developer",
+    [ITEM_CHEATS] = "Cheats",
     [ITEM_QUIT] = "Quit",
     [ITEM_RESUME] = "Resume",
     [ITEM_END_GAME] = "End this game",
     [ITEM_LANGUAGE] = "Language",
-    [ITEM_SUBTITLES] = "Subtitles",
     [ITEM_OPENING] = "Opening",
     [ITEM_VOLUME] = "Volume",
     [ITEM_DISPLAY] = "Display",
-    [ITEM_BACKGROUND] = "In the background",
     [ITEM_BACK] = "Back",
-    [ITEM_DEVELOPER_MENU] = "The game's developer menu",
     [ITEM_ACT] = "Start at act",
     [ITEM_FULL_EQUIPMENT] = "Full equipment",
     [ITEM_REFILL_HEALTH] = "Refill the health",
@@ -68,17 +62,15 @@ static const char *const k_labels[] = {
     [ITEM_YES] = "Yes",
 };
 
-static const item_id k_start_items[] = {ITEM_START, ITEM_MUSIC, ITEM_SETTINGS, ITEM_DEVELOPER,
+static const item_id k_start_items[] = {ITEM_START, ITEM_MUSIC, ITEM_SETTINGS, ITEM_CHEATS,
                                         ITEM_QUIT};
-static const item_id k_game_items[] = {ITEM_RESUME, ITEM_SETTINGS, ITEM_DEVELOPER, ITEM_END_GAME,
+static const item_id k_game_items[] = {ITEM_RESUME, ITEM_SETTINGS, ITEM_CHEATS, ITEM_END_GAME,
                                        ITEM_QUIT};
-static const item_id k_settings_items[] = {ITEM_LANGUAGE, ITEM_SUBTITLES, ITEM_OPENING,
-                                           ITEM_VOLUME,   ITEM_DISPLAY,   ITEM_BACKGROUND,
+static const item_id k_settings_items[] = {ITEM_LANGUAGE, ITEM_OPENING, ITEM_VOLUME, ITEM_DISPLAY,
                                            ITEM_BACK};
-static const item_id k_developer_items[] = {ITEM_DEVELOPER_MENU, ITEM_ACT, ITEM_FULL_EQUIPMENT,
-                                            ITEM_BACK};
-static const item_id k_game_developer_items[] = {ITEM_REFILL_HEALTH, ITEM_END_SCENE,
-                                                 ITEM_FULL_EQUIPMENT, ITEM_BACK};
+static const item_id k_cheats_items[] = {ITEM_ACT, ITEM_FULL_EQUIPMENT, ITEM_BACK};
+static const item_id k_game_cheats_items[] = {ITEM_REFILL_HEALTH, ITEM_END_SCENE,
+                                              ITEM_FULL_EQUIPMENT, ITEM_BACK};
 static const item_id k_confirm_items[] = {ITEM_NO, ITEM_YES};
 
 typedef struct page_def {
@@ -94,8 +86,8 @@ static const page_def k_pages[] = {
     [PAGE_START] = {"VALIS II", NULL, ITEMS(k_start_items)},
     [PAGE_GAME] = {"PAUSE", NULL, ITEMS(k_game_items)},
     [PAGE_SETTINGS] = {"SETTINGS", NULL, ITEMS(k_settings_items)},
-    [PAGE_DEVELOPER] = {"DEVELOPER", NULL, ITEMS(k_developer_items)},
-    [PAGE_GAME_DEVELOPER] = {"DEVELOPER", NULL, ITEMS(k_game_developer_items)},
+    [PAGE_CHEATS] = {"CHEATS", NULL, ITEMS(k_cheats_items)},
+    [PAGE_GAME_CHEATS] = {"CHEATS", NULL, ITEMS(k_game_cheats_items)},
     [PAGE_CONFIRM_END] = {"END THIS GAME", "What was not saved is lost.", ITEMS(k_confirm_items)},
     [PAGE_CONFIRM_QUIT] = {"QUIT", "What was not saved is lost.", ITEMS(k_confirm_items)},
 };
@@ -220,32 +212,6 @@ static void change_language(v2_menu *m, int direction)
     snprintf(s->language, sizeof s->language, "%s", m->languages[next].code);
 }
 
-/* The subtitles' choices: as the texts, each language, none. */
-static void change_subtitles(v2_menu *m, int direction)
-{
-    v2_settings *s = m->settings;
-    const unsigned n = m->language_count + 2u;
-    unsigned at;
-
-    if (strcmp(s->subtitles, V2_SUBTITLES_SAME) == 0) {
-        at = 0;
-    } else if (strcmp(s->subtitles, V2_SUBTITLES_OFF) == 0) {
-        at = n - 1u;
-    } else {
-        const int i = language_index(m, s->subtitles);
-
-        at = i < 0 ? 0 : (unsigned)i + 1u;
-    }
-    at = step(at, n, direction);
-    if (at == 0) {
-        snprintf(s->subtitles, sizeof s->subtitles, "%s", V2_SUBTITLES_SAME);
-    } else if (at == n - 1u) {
-        snprintf(s->subtitles, sizeof s->subtitles, "%s", V2_SUBTITLES_OFF);
-    } else {
-        snprintf(s->subtitles, sizeof s->subtitles, "%s", m->languages[at - 1u].code);
-    }
-}
-
 /* A choice changed (direction -1 or +1; wrap: the confirm key, which goes round). */
 static v2_menu_event change(v2_menu *m, item_id item, int direction, bool wrap)
 {
@@ -254,10 +220,6 @@ static v2_menu_event change(v2_menu *m, item_id item, int direction, bool wrap)
     switch (item) {
     case ITEM_LANGUAGE:
         change_language(m, direction);
-        m->later = m->later || m->in_game;
-        return V2_MENU_EVENT_SETTINGS;
-    case ITEM_SUBTITLES:
-        change_subtitles(m, direction);
         m->later = m->later || m->in_game;
         return V2_MENU_EVENT_SETTINGS;
     case ITEM_OPENING:
@@ -274,9 +236,6 @@ static v2_menu_event change(v2_menu *m, item_id item, int direction, bool wrap)
     case ITEM_DISPLAY:
         s->fullscreen = !s->fullscreen;
         return V2_MENU_EVENT_SETTINGS;
-    case ITEM_BACKGROUND:
-        s->pause_inactive = !s->pause_inactive;
-        return V2_MENU_EVENT_SETTINGS;
     case ITEM_FULL_EQUIPMENT:
         s->full_equipment = !s->full_equipment;
         return V2_MENU_EVENT_SETTINGS;
@@ -290,7 +249,7 @@ static v2_menu_event change(v2_menu *m, item_id item, int direction, bool wrap)
 
 static bool is_choice(item_id item)
 {
-    return (item >= ITEM_LANGUAGE && item <= ITEM_BACKGROUND) || item == ITEM_ACT ||
+    return (item >= ITEM_LANGUAGE && item <= ITEM_DISPLAY) || item == ITEM_ACT ||
            item == ITEM_FULL_EQUIPMENT;
 }
 
@@ -302,14 +261,6 @@ static const char *value_of(const v2_menu *m, item_id item, char *out, size_t ca
     switch (item) {
     case ITEM_LANGUAGE:
         return language_name(m, s->language);
-    case ITEM_SUBTITLES:
-        if (strcmp(s->subtitles, V2_SUBTITLES_SAME) == 0) {
-            return "As the texts";
-        }
-        if (strcmp(s->subtitles, V2_SUBTITLES_OFF) == 0) {
-            return "None";
-        }
-        return language_name(m, s->subtitles);
     case ITEM_OPENING:
         return s->skip_opening ? "Skipped" : "Played";
     case ITEM_VOLUME:
@@ -320,8 +271,6 @@ static const char *value_of(const v2_menu *m, item_id item, char *out, size_t ca
         return out;
     case ITEM_DISPLAY:
         return s->fullscreen ? "Fullscreen" : "Window";
-    case ITEM_BACKGROUND:
-        return s->pause_inactive ? "Paused" : "Running";
     case ITEM_FULL_EQUIPMENT:
         return s->full_equipment ? "On" : "Off";
     case ITEM_ACT:
@@ -346,8 +295,8 @@ static v2_menu_event choose(v2_menu *m, item_id item)
     case ITEM_SETTINGS:
         go_to(m, PAGE_SETTINGS, 0);
         return V2_MENU_EVENT_NONE;
-    case ITEM_DEVELOPER:
-        go_to(m, m->in_game ? PAGE_GAME_DEVELOPER : PAGE_DEVELOPER, 0);
+    case ITEM_CHEATS:
+        go_to(m, m->in_game ? PAGE_GAME_CHEATS : PAGE_CHEATS, 0);
         return V2_MENU_EVENT_NONE;
     case ITEM_QUIT:
         if (m->in_game) {
@@ -368,8 +317,6 @@ static v2_menu_event choose(v2_menu *m, item_id item)
     case ITEM_NO:
         go_back(m);
         return V2_MENU_EVENT_NONE;
-    case ITEM_DEVELOPER_MENU:
-        return V2_MENU_EVENT_DEVELOPER_MENU;
     case ITEM_ACT:
         return V2_MENU_EVENT_ACT;
     case ITEM_YES:

@@ -524,10 +524,13 @@ static void load_objects_file_by_number(v2r_ctx *r)
     load(r, (uint16_t)v2r_d(r, 0), EXT_ADT, DOTS);
 }
 
+/* (During the action, at a script's demand: a loading scope, native/rewrite.h.) */
 static void load_objects_by_number(v2r_ctx *r)
 {
+    v2r_loading_begin(r);
     load_objects_file_by_number(r);
     objects_setup(r);
+    v2r_loading_end(r);
 }
 
 /* The scripts of the scene (MOV $0B + V_FILE_LOADED) to GRAVITY_SCRIPTS. */

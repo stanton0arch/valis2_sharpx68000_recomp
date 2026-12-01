@@ -216,6 +216,12 @@ void v2_native_rewrite_counts(const v2_native *n, uint64_t *identical, uint64_t 
  */
 bool v2_native_run_rewrites(v2_native *n, bool compared);
 /*
+ * Instant loading (see v2r_loading_begin in native/rewrite.h): while the
+ * rewrites run, what they load takes no time, and they may leave out what
+ * only shows that the game loads. Off by default (the game as it is).
+ */
+void v2_native_set_instant_loading(v2_native *n, bool on);
+/*
  * The return address a system call stacked, as the game's code would have
  * it: while the rewrites run, a resume address of the runtime stands for the
  * place in the routine the rewrite said (v2r_site), else for the routine's

@@ -204,6 +204,25 @@ void v2r_delay(v2r_ctx *r, uint64_t cycles);
  */
 unsigned v2r_access_cost(v2r_ctx *r, unsigned cycles);
 /*
+ * Loading: files read, unpacked and made ready where they go, between two
+ * parts of the game. With instant loading on (v2_native_set_instant_loading)
+ * and the rewrites running, the memory accesses made between
+ * v2r_loading_begin and v2r_loading_end (by this rewrite, the rewrites it
+ * calls and any entered meanwhile) take no time: the game loads as on a
+ * machine infinitely fast. Device registers still take their time (a wait for
+ * the frame stays a wait), and so do busy waits (v2r_delay) and the system's
+ * calls. The pair nests, and is forgotten when the routine returns; compared,
+ * nothing changes.
+ */
+void v2r_loading_begin(v2r_ctx *r);
+void v2r_loading_end(v2r_ctx *r);
+/*
+ * True while the rewrites run with instant loading on: the game may then
+ * leave out what only shows that it loads (a window asking for a disk, a
+ * notice that data is being read). Compared, false: the game as it is.
+ */
+bool v2r_instant_loading(const v2r_ctx *r);
+/*
  * The routine gets to a listing address the system software may watch (the
  * watcher is then called, as the CPU would before the instruction there);
  * compared, nothing.

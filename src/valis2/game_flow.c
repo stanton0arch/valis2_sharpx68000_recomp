@@ -385,6 +385,7 @@ static void game_start_checks(v2r_ctx *r)
     game_registers kept;
 
     if (rd16(r, V_DEVELOPER) != 0) {
+        v2r_loading_begin(r);
         game_supervisor_layers_off(r);
         effects_for_music_mode(r);
         game_supervisor_layers_on(r);
@@ -392,6 +393,7 @@ static void game_start_checks(v2r_ctx *r)
         game_supervisor_layers_off(r);
         effects_to_driver(r);
         game_supervisor_layers_on(r);
+        v2r_loading_end(r);
         wr16(r, V_SCENE_AFTER, 0);
         scene_after(r); /* overlay 0: the music mode */
     }
@@ -401,10 +403,12 @@ static void game_start_checks(v2r_ctx *r)
         return;
     }
     kept = game_keep(r);
+    v2r_loading_begin(r);
     start_disks(r);
     game_supervisor_layers_off(r);
     effects_to_driver(r);
     game_supervisor_layers_on(r);
+    v2r_loading_end(r);
     game_restore(r, &kept, GAME_ALL_D, GAME_ALL_A);
 }
 
@@ -736,9 +740,13 @@ static void scene_after(v2r_ctx *r)
         bool overlay = true;
 
         if (rd16(r, V_SCENE_AFTER) != 0) {
+            v2r_loading_begin(r);
             scene_disks(r);
+            v2r_loading_end(r);
             if (rd16(r, V_SCENE_AFTER) < 3) {
+                v2r_loading_begin(r);
                 cutscene_script(r);
+                v2r_loading_end(r);
                 wr16(r, V_SCRIPT_RUN, 0xFF);
                 cutscene_run_val1(r);
                 overlay = false;
@@ -979,36 +987,48 @@ static void kysmp_stop(v2r_ctx *r)
  * played to its end; when she died, its death sequence and the game again
  * from the state kept at the scene's start; else what follows the scene (a
  * cutscene, a visual scene, the save menu), and the next scene.
+ *
+ * What only loads (the start's files, Yuko's patterns, the scene's files,
+ * the scenery made ready) is a loading scope: instant when asked (native/
+ * rewrite.h); its waits for the frame stay (the screen faded in, say).
  */
 static void val1_main(v2r_ctx *r)
 {
     const game_registers kept = game_keep(r);
 
+    v2r_loading_begin(r);
     v2r_call(r, MODE_8_CLEARED);
     v2r_call(r, TEXT_PALETTE_INIT);
     v2r_call(r, DRIVE_A);
     v2r_call(r, DRIVE_B);
     v2r_call(r, NAMES_LOAD);
     nothing(r);
+    v2r_loading_end(r);
     game_restore(r, &kept, GAME_ALL_D, GAME_ALL_A);
     game_start_checks(r);
     read_command_line(r);
     check_developer_menu(r);
+    v2r_loading_begin(r);
     start_screen(r);
     stage_from_command_line(r);
     first_scene(r);
     state_keep(r);
+    v2r_loading_end(r);
     v2r_call(r, PALETTE_CLEARED_BG_OFF);
     for (;;) {
         state_back(r);
         new_game(r);
         for (;;) {
+            v2r_loading_begin(r);
             stage_suit(r);
             stage_status(r);
+            v2r_loading_end(r);
             v2r_call(r, STAGE_MUSIC);
             v2r_call(r, STAGE_MESSAGE);
+            v2r_loading_begin(r);
             stage_yuko(r);
             v2r_call(r, ACT_SETUP);
+            v2r_loading_end(r);
             v2r_call(r, ACT_LOOP);
             if (rd16(r, V_YUKO_DEAD) != 0) {
                 v2r_call(r, DEATH_SEQUENCE);

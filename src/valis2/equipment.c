@@ -1191,7 +1191,9 @@ static void suit_picture(v2r_ctx *r)
     wr32(r, V_NAME_FOUND, v2r_a(r, 0));
     wr32(r, V_PAGE, 0xC00000);
     wr32(r, V_DOTS_AT, 0x0F3A6E);
+    v2r_loading_begin(r); /* read and drawn (native/rewrite.h) */
     v2r_call(r, PICTURE_LOAD);
+    v2r_loading_end(r);
 }
 
 static void equipment_pictures(v2r_ctx *r)
@@ -1483,13 +1485,18 @@ static void layers_order(v2r_ctx *r)
     v2r_call(r, SUPER_LEAVE);
 }
 
-/* The screen set up: its labels, palettes, pictures, music, windows and turning palette. */
+/*
+ * The screen set up: its labels, palettes, pictures, music, windows and
+ * turning palette. What is made ready behind the black screen is a loading
+ * scope (native/rewrite.h); the fades and the windows keep their time.
+ */
 static void screen_enter(v2r_ctx *r)
 {
     screen_opening(r);
     labels(r);
     v2r_call(r, 0x08C0CA); /* the music faded out */
     palettes_cleared(r);
+    v2r_loading_begin(r);
     graphics_clear(r);
     screen_music(r);
     screen_pictures(r);
@@ -1497,6 +1504,7 @@ static void screen_enter(v2r_ctx *r)
     v2r_call(r, TEXT_PALETTE_INIT);
     scroll_origin(r);
     crtc_screen(r);
+    v2r_loading_end(r);
     title_windows(r);
     fade_twice(r);
     palette_turning(r);
@@ -1509,6 +1517,7 @@ static void screen_leave(v2r_ctx *r)
     screen_closing(r);
     palette_still(r);
     v2r_call(r, 0x08C0CA);
+    v2r_loading_begin(r);
     v2r_call(r, GPACLS);
     v2r_call(r, TEXT_PALETTE_OFF);
     text_clear(r);
@@ -1516,6 +1525,7 @@ static void screen_leave(v2r_ctx *r)
     scroll_back(r);
     graphics_shown(r);
     layers_order(r);
+    v2r_loading_end(r);
     keys_cleared(r);
 }
 

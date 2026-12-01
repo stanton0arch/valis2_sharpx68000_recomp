@@ -10,6 +10,12 @@
  * The keyboard and the gamepads are given to the game as the part of it under
  * way wants them (frontend/controls.h).
  *
+ * Nothing is waited for that only stood for the machine's slowness: the disk
+ * accesses and what the game loads take no time (instant loading, see
+ * native/rewrite.h), the windows asking for a disk are left out, and frames
+ * with nothing to see or hear run at full speed (frontend/blank.h).
+ * valis2_dev --original-loading keeps the machine's times (the references).
+ *
  * Built twice:
  *  - valis2, the game: no command line; it opens on its menu (a game, the
  *    music mode, the settings), which also opens over a game (Esc or
@@ -36,6 +42,7 @@
 #include "formats/human_exe.h"
 #include "font/cgrom.h"
 #include "frontend/audio.h"
+#include "frontend/blank.h"
 #include "frontend/controls.h"
 #include "frontend/display.h"
 #include "frontend/gamepad.h"
@@ -81,6 +88,12 @@ enum {
     FAST_FRAMES_PER_UPDATE = 16,
     MAX_PRESSES = 64,
     MAX_CAPTURES = 64,
+    /* Black and silent frames (blank.h): a picture drawn every so many to see when something shows,
+       as many as fit in a slice of host time between two looks at the events. */
+    BLANK_CHECK_FRAMES = 4,
+    BLANK_MAX_FRAMES = 4000,
+    BLANK_SLICE_MS = 25, /* the window's picture (and its wait for the display) between two */
+    BLANK_LOGGED_FRAMES = 8, /* shorter runs: logged at the debug level */
     PRESS_FRAMES = 6,       /* how long a scripted key stays down */
     CHECKPOINT_PERIOD = 64, /* frames between two state hashes of a recording */
     /* How long the game's developer keys are held for a developer function of the menu. */
@@ -138,6 +151,7 @@ typedef struct options {
     bool window;
     bool trace;
     bool fast_disk;
+    bool instant_loading; /* loads take no time, nothing waited for (--original-loading: off) */
     bool sound;
     unsigned volume; /* percent */
     const char *wav_path;
@@ -197,9 +211,16 @@ static void print_usage(void)
         "  --lang-dir DIR     directory of the languages (default: lang/ next to the\n"
         "                     executable, or above it)\n"
         "  --subtitles CODE   language of the subtitles of the opening and the ending\n"
-        "                     (default: that of --lang; off: none, the original scenes)\n"
-        "  --fast-disk        disk accesses take no time (the game uses its loading times\n"
-        "                     as delays, the opening most of all)\n"
+        "                     (default: that of --lang; off: none, the original scenes)\n",
+        V2_PROJECT_TITLE, V2_VERSION_STRING);
+    printf(
+        "  --original-loading the game loads as on the machine: disk accesses take the\n"
+        "                     time of the drive, unpacking that of the CPU, the windows\n"
+        "                     asking for a disk and the notice of the opening are shown,\n"
+        "                     black silent screens last (default: none of it, as valis2)\n"
+        "  --fast-disk        with --original-loading: disk accesses take no time (the\n"
+        "                     game uses its loading times as delays, the opening most of\n"
+        "                     all)\n"
         "  --stage N          the main program starts at stage N, 1 to 9 or 13 to 16 (its\n"
         "                     own development feature; acts 1 to 6 begin at stages 1, 4,\n"
         "                     7, 9, 13 and 16)\n"
@@ -237,7 +258,7 @@ static void print_usage(void)
         "                     game has not called yet, from states of the game (a\n"
         "                     development tool, slower); off: neither\n"
         "  --ram MB           main memory size, 1 to 12 MiB (default: 2)\n",
-        V2_PROJECT_TITLE, V2_VERSION_STRING, CHECKPOINT_PERIOD, EXIT_REPLAY_DIVERGED);
+        CHECKPOINT_PERIOD, EXIT_REPLAY_DIVERGED);
     printf(
         "  --save-dir DIR     where the sectors the game writes are kept (default: " SAVE_DIR_NAME
         "/ next to the executable)\n"
@@ -277,8 +298,8 @@ static void print_usage(void)
         "fullscreen; close the window to quit. Gamepads, all of them (Xbox names):\n"
         "D-pad or left stick, A or LT jumps, B or RT attacks, X or Y casts the magic,\n"
         "Start opens the equipment screen, Back the menu, RB toggles fullscreen. The\n"
-        "game's developer functions (health refilled, scene ended, full equipment) are\n"
-        "in the menu.\n",
+        "cheats (the game's developer functions: health refilled, scene ended, full\n"
+        "equipment) are in the menu.\n",
         PRESS_FRAMES);
 }
 
@@ -318,6 +339,8 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             opt->trace = false;
         } else if (strcmp(arg, "--fast-disk") == 0) {
             opt->fast_disk = true;
+        } else if (strcmp(arg, "--original-loading") == 0) {
+            opt->instant_loading = false;
         } else if (strcmp(arg, "--no-sound") == 0) {
             opt->sound = false;
         } else if (strcmp(arg, "--dev-menu") == 0) {
@@ -649,6 +672,10 @@ typedef struct session {
     char subtitles_language[V2_LANGUAGE_CODE]; /* that of the subtitles */
     bool fast;
     bool stop_logged;
+    bool frame_silent;      /* the sound of the frame just run is silent (or nobody hears it) */
+    bool blank;             /* black and silent: the frames run as fast as they can (blank.h) */
+    uint64_t blank_start;   /* the frame where it began */
+    Uint64 blank_start_ns;
 
     /*
      * Inputs: the host's controls (frontend/controls.h) given to the game by phase, the
@@ -902,7 +929,7 @@ static uint64_t recording_end(const v2_input_log *log)
 }
 
 /* Settings that change the course of the game, kept with a recording and checked on replay. */
-enum { COURSE_OPTIONS = 9 };
+enum { COURSE_OPTIONS = 10 };
 
 typedef struct course_option {
     const char *name;
@@ -918,7 +945,8 @@ static void course_options(const session *s, course_option out[COURSE_OPTIONS])
     SDL_snprintf(out[0].value, sizeof out[0].value, s->patch_crc != 0 ? "%08X" : "none",
                  (unsigned)s->patch_crc);
     out[1] = (course_option){"fast-disk", NULL, ""};
-    SDL_snprintf(out[1].value, sizeof out[1].value, "%d", opt->fast_disk ? 1 : 0);
+    SDL_snprintf(out[1].value, sizeof out[1].value, "%d",
+                 opt->fast_disk || opt->instant_loading ? 1 : 0);
     out[2] = (course_option){"ram", NULL, ""};
     SDL_snprintf(out[2].value, sizeof out[2].value, "%u", opt->ram_mb);
     out[3] = (course_option){"stage", "0", ""};
@@ -933,6 +961,9 @@ static void course_options(const session *s, course_option out[COURSE_OPTIONS])
     SDL_snprintf(out[7].value, sizeof out[7].value, "%s", s->text_language);
     out[8] = (course_option){"subtitles", V2_LANGUAGE_ORIGINAL, ""};
     SDL_snprintf(out[8].value, sizeof out[8].value, "%s", s->subtitles_language);
+    out[9] = (course_option){"loading", "original", ""};
+    SDL_snprintf(out[9].value, sizeof out[9].value, "%s",
+                 opt->instant_loading ? "instant" : "original");
 }
 
 static bool start_inputs(session *s, char *message, size_t capacity)
@@ -1337,6 +1368,7 @@ static bool start_native(session *s, char *message, size_t capacity)
         if (opt->run_rewrites) {
             v2_native_run_rewrites(s->native, opt->run_compared);
             v2_hle_set_return_site(s->hle, native_return_site, s->native);
+            v2_native_set_instant_loading(s->native, opt->instant_loading);
         }
         if (opt->probes) {
             size_t probe_count = 0;
@@ -1644,9 +1676,11 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
         return false;
     }
     V2_LOGI(LOG_TAG, "sectors written by the game are kept in %s", save_dir);
-    v2_hle_set_fast_disk(s->hle, opt->fast_disk);
+    v2_hle_set_fast_disk(s->hle, opt->fast_disk || opt->instant_loading);
     V2_LOGI(LOG_TAG, "floppy access times: %s",
-            opt->fast_disk ? "none (--fast-disk)" : "1 ms per command and 37 ms per sector");
+            opt->instant_loading ? "none (instant loading)"
+            : opt->fast_disk     ? "none (--fast-disk)"
+                                 : "1 ms per command and 37 ms per sector");
     if (opt->stage != 0 || opt->developer_menu || opt->skip_opening || opt->music_mode) {
         const v2_hle_start start = {opt->stage, opt->developer_menu, opt->skip_opening,
                                     opt->music_mode};
@@ -1689,6 +1723,7 @@ static void deliver_sound(session *s)
     const int16_t *samples;
     size_t frames;
 
+    s->frame_silent = true;
     if (s->sound == NULL) {
         return;
     }
@@ -1696,12 +1731,13 @@ static void deliver_sound(session *s)
     if (frames == 0) {
         return;
     }
+    s->frame_silent = v2_sound_silent(samples, frames * V2_SOUND_CHANNELS);
     if (s->wav_open && !v2_wav_write(&s->wav, samples, frames) && !s->wav.full) {
         V2_LOGW(LOG_TAG, "cannot write to %s: the sound recording stops", s->opt->wav_path);
         v2_wav_close(&s->wav);
         s->wav_open = false;
     }
-    v2_audio_queue(s->audio, samples, frames, s->fast);
+    v2_audio_queue(s->audio, samples, frames, s->fast || (s->blank && s->frame_silent));
 }
 
 static void close_wav(session *s)
@@ -1918,7 +1954,6 @@ typedef struct app {
     options base; /* every game's options: the command line's, or the defaults */
     options game; /* those of the game under way */
     char game_language[V2_SETTINGS_CODE];
-    char game_subtitles[V2_SETTINGS_CODE];
     bool first_game; /* the next game is the first: it takes the command line's automation */
     v2_settings settings;
     char settings_path[PATH_CAPACITY]; /* where they are kept (empty: not kept) */
@@ -1930,8 +1965,10 @@ typedef struct app {
     v2_audio *audio;
     v2_gamepads gamepads;
     session *s;
-    bool playing;  /* a game is under way in s */
-    bool inactive; /* the window in the background: the game paused */
+    bool playing;        /* a game is under way in s */
+    bool inactive;       /* the window in the background: the game paused */
+    bool pause_inactive; /* the game paused in the background (not for automated runs) */
+    bool skip_blank;     /* the game's black silent frames run at full speed (blank.h) */
     Uint64 game_start_ns;
     int stick_x, stick_y; /* the left stick's direction in the menu (-1, 0, 1) */
     uint64_t checks_failed; /* replay checkpoints that differed, in all the games */
@@ -2059,20 +2096,19 @@ static bool game_start(app *a, v2_menu_event how)
         g->dump_memory_path = NULL;
     }
     if (how != V2_MENU_EVENT_NONE) {
+        /* The subtitles in the language of the texts (valis2_dev: --subtitles may say otherwise). */
         SDL_strlcpy(a->game_language, a->settings.language, sizeof a->game_language);
-        SDL_strlcpy(a->game_subtitles, a->settings.subtitles, sizeof a->game_subtitles);
         g->lang = a->game_language;
-        g->subtitles = a->game_subtitles[0] != '\0' ? a->game_subtitles : NULL;
         g->skip_opening = a->settings.skip_opening && how != V2_MENU_EVENT_MUSIC_MODE;
         g->music_mode = how == V2_MENU_EVENT_MUSIC_MODE;
-        g->developer_menu = how == V2_MENU_EVENT_DEVELOPER_MENU;
+        g->developer_menu = false;
         g->stage = how == V2_MENU_EVENT_ACT ? v2_menu_act_stage(a->menu.act) : 0;
-        V2_LOGI(LOG_TAG, "menu: %s", g->music_mode       ? "the music mode"
-                                     : g->developer_menu ? "a game with its developer menu"
-                                     : g->stage != 0     ? "a game from an act"
-                                                         : "a game");
+        V2_LOGI(LOG_TAG, "menu: %s", g->music_mode   ? "the music mode"
+                                     : g->stage != 0 ? "a game from an act"
+                                                     : "a game");
     }
     a->first_game = false;
+    a->skip_blank = g->instant_loading;
     if (!start_session(a->s, g, message, sizeof message)) {
         report_fatal(message, true);
         end_session(a->s, 0);
@@ -2121,7 +2157,7 @@ static void menu_close(app *a)
     }
 }
 
-/* A developer function over a game: the game's keys for it, during the action only. */
+/* A cheat over a game (a developer function of the game): its keys, during the action only. */
 static void developer_function(app *a, v2_menu_event event)
 {
     if (!a->playing || v2_phase_now() != V2_PHASE_ACT) {
@@ -2142,7 +2178,6 @@ static bool menu_event(app *a, v2_menu_event event)
     switch (event) {
     case V2_MENU_EVENT_START:
     case V2_MENU_EVENT_MUSIC_MODE:
-    case V2_MENU_EVENT_DEVELOPER_MENU:
     case V2_MENU_EVENT_ACT:
         game_end(a);
         if (game_start(a, event)) {
@@ -2339,7 +2374,7 @@ static bool app_event(app *a, const SDL_Event *event)
         if (a->playing) {
             release_host_keys(a->s);
         }
-        if (a->settings.pause_inactive && !a->inactive) {
+        if (a->pause_inactive && !a->inactive) {
             a->inactive = true;
             v2_audio_pause(a->audio);
             V2_LOGI(LOG_TAG, "window in the background: paused");
@@ -2415,6 +2450,82 @@ static void present(app *a)
     v2_display_present(a->display, picture, width, height, pitch, layer, overlay, lines);
 }
 
+/* The picture of the frame last drawn is all black. */
+static bool picture_black(const session *s)
+{
+    int width;
+    int height;
+    int pitch;
+    const uint32_t *picture = v2_video_picture(s->video, &width, &height, &pitch);
+
+    return v2_picture_black(picture, width, height, pitch);
+}
+
+static void blank_begin(session *s)
+{
+    s->blank = true;
+    s->blank_start = s->machine.raster.frame;
+    s->blank_start_ns = SDL_GetTicksNS();
+}
+
+static void blank_end(session *s)
+{
+    const uint64_t frames = s->machine.raster.frame - s->blank_start;
+
+    s->blank = false;
+    v2_log_write(frames >= BLANK_LOGGED_FRAMES ? V2_LOG_INFO : V2_LOG_DEBUG, LOG_TAG,
+                 "frames %llu-%llu: nothing to see or hear, run at full speed in %.0f ms",
+                 (unsigned long long)s->blank_start, (unsigned long long)s->machine.raster.frame,
+                 (double)(SDL_GetTicksNS() - s->blank_start_ns) / 1e6);
+}
+
+/*
+ * After a frame (drawn or not): a black picture with no sound begins a run of
+ * blank frames (blank.h); a sound, or a picture that is not black, ends it.
+ */
+static void blank_track(session *s, bool drawn)
+{
+    if (!s->blank) {
+        if (drawn && s->frame_silent && picture_black(s)) {
+            blank_begin(s);
+        }
+    } else if (!s->frame_silent || (drawn && !picture_black(s))) {
+        blank_end(s);
+    }
+}
+
+/*
+ * Black and silent frames run one after the other for a slice of host time,
+ * every BLANK_CHECK_FRAMES-th drawn to see whether something shows; the run
+ * ends with the first frame that sounds or the first picture that is not
+ * black. False once the frame limit is reached.
+ */
+static bool run_blank_frames(app *a)
+{
+    session *s = a->s;
+    const Uint64 start = SDL_GetTicksNS();
+
+    for (unsigned i = 0; i < BLANK_MAX_FRAMES; ++i) {
+        const bool draw = i % BLANK_CHECK_FRAMES == BLANK_CHECK_FRAMES - 1;
+
+        if (!run_frame(s, draw)) {
+            blank_end(s);
+            return true;
+        }
+        if (a->game.max_frames > 0 && s->machine.raster.frame >= (uint64_t)a->game.max_frames) {
+            V2_LOGI(LOG_TAG, "frame limit reached");
+            blank_end(s);
+            return false;
+        }
+        blank_track(s, draw);
+        if (!s->blank ||
+            SDL_GetTicksNS() - start >= (Uint64)BLANK_SLICE_MS * SDL_NS_PER_MS) {
+            break;
+        }
+    }
+    return true;
+}
+
 static void run_app(app *a)
 {
     Uint64 pace_start_ns = SDL_GetTicksNS();
@@ -2451,26 +2562,38 @@ static void run_app(app *a)
                 (uint64_t)((double)(now - pace_start_ns) * rate / (double)SDL_NS_PER_SECOND);
             unsigned count = 0;
 
-            if (s->fast) {
-                count = FAST_FRAMES_PER_UPDATE;
-            } else if (due > pace_frames) {
-                count = (unsigned)SDL_min(due - pace_frames, (uint64_t)MAX_FRAMES_PER_UPDATE);
-            }
-            for (unsigned i = 0; i < count; ++i) {
-                if (!run_frame(s, i + 1 == count)) {
-                    break;
-                }
-                ++pace_frames;
-                if (a->game.max_frames > 0 && s->machine.raster.frame >= (uint64_t)a->game.max_frames) {
-                    V2_LOGI(LOG_TAG, "frame limit reached");
-                    running = false;
-                    break;
-                }
-            }
-            if (s->fast || pace_frames + MAX_FRAMES_PER_UPDATE < due) {
-                /* Fell behind or ran ahead: restart the pacing from now. */
+            if (s->blank && !s->fast) {
+                /* Nothing to see or hear: no waiting (blank.h). */
+                running = run_blank_frames(a);
                 pace_start_ns = SDL_GetTicksNS();
                 pace_frames = 0;
+            } else {
+                if (s->fast) {
+                    count = FAST_FRAMES_PER_UPDATE;
+                } else if (due > pace_frames) {
+                    count = (unsigned)SDL_min(due - pace_frames, (uint64_t)MAX_FRAMES_PER_UPDATE);
+                }
+                for (unsigned i = 0; i < count; ++i) {
+                    if (!run_frame(s, i + 1 == count)) {
+                        count = 0;
+                        break;
+                    }
+                    ++pace_frames;
+                    if (a->game.max_frames > 0 && s->machine.raster.frame >= (uint64_t)a->game.max_frames) {
+                        V2_LOGI(LOG_TAG, "frame limit reached");
+                        running = false;
+                        count = 0;
+                        break;
+                    }
+                }
+                if (count != 0 && a->skip_blank && !s->fast) {
+                    blank_track(s, true); /* the last frame, drawn */
+                }
+                if (s->fast || pace_frames + MAX_FRAMES_PER_UPDATE < due) {
+                    /* Fell behind or ran ahead: restart the pacing from now. */
+                    pace_start_ns = SDL_GetTicksNS();
+                    pace_frames = 0;
+                }
             }
             now = SDL_GetTicksNS();
             if (now - rate_start_ns >= SDL_NS_PER_SECOND) {
@@ -2499,19 +2622,18 @@ static void run_app(app *a)
 static void start_settings(app *a, options *opt)
 {
     v2_settings_default(&a->settings);
+    a->pause_inactive = true;
     if (V2_DEVELOPER) {
         if (opt->lang != NULL) {
             SDL_strlcpy(a->settings.language, opt->lang, sizeof a->settings.language);
-        }
-        if (opt->subtitles != NULL) {
-            SDL_strlcpy(a->settings.subtitles, opt->subtitles, sizeof a->settings.subtitles);
         }
         a->settings.skip_opening = opt->skip_opening;
         a->settings.volume = (opt->volume + V2_SETTINGS_VOLUME_STEP / 2) /
                              V2_SETTINGS_VOLUME_STEP * V2_SETTINGS_VOLUME_STEP;
         a->settings.fullscreen = opt->fullscreen;
-        a->settings.pause_inactive = false; /* windowed automated runs go on */
         a->settings.full_equipment = opt->full_equipment;
+        /* Windowed automated runs go on in the background. */
+        a->pause_inactive = opt->max_frames == 0 && opt->replay_path == NULL && opt->press_count == 0;
         return;
     }
     beside_executable(SAVE_DIR_NAME "/" V2_SETTINGS_FILE_NAME, a->settings_path,
@@ -2521,14 +2643,10 @@ static void start_settings(app *a, options *opt)
     } else {
         V2_LOGI(LOG_TAG, "settings: the defaults (no %s yet)", a->settings_path);
     }
-    V2_LOGI(LOG_TAG,
-            "settings: language %s, subtitles %s, opening %s, volume %u %%, %s, %s in the "
-            "background%s",
-            a->settings.language, a->settings.subtitles[0] != '\0' ? a->settings.subtitles : "as the texts",
-            a->settings.skip_opening ? "skipped" : "played", a->settings.volume,
-            a->settings.fullscreen ? "fullscreen" : "window",
-            a->settings.pause_inactive ? "paused" : "running",
-            a->settings.full_equipment ? ", full equipment (developer)" : "");
+    V2_LOGI(LOG_TAG, "settings: language %s (texts and subtitles), opening %s, volume %u %%, %s%s",
+            a->settings.language, a->settings.skip_opening ? "skipped" : "played",
+            a->settings.volume, a->settings.fullscreen ? "fullscreen" : "window",
+            a->settings.full_equipment ? ", full equipment (cheat)" : "");
     opt->volume = a->settings.volume;
     opt->fullscreen = a->settings.fullscreen;
 }
@@ -2620,12 +2738,28 @@ static int run_windowless(const options *opt, session *s)
         end_session(s, 0);
         return 1;
     }
-    /* Only the frames whose picture is wanted are drawn; a replay alone runs to its end. */
+    /*
+     * Only the frames whose picture is wanted are drawn; a replay alone runs to its end. With
+     * instant loading, a picture every few frames tells the runs of blank frames, logged as the
+     * window would run them (the sound counts only when it is made: --wav).
+     */
     limit = opt->max_frames > 0 ? (uint64_t)opt->max_frames : recording_end(&s->replay);
     if (limit == 0) {
         V2_LOGW(LOG_TAG, "the recording has no end: give --frames N");
     }
-    while (s->machine.raster.frame < limit && run_frame(s, s->machine.raster.frame + 1 >= limit)) {
+    while (s->machine.raster.frame < limit) {
+        const uint64_t next = s->machine.raster.frame + 1;
+        const bool look = opt->instant_loading && next % BLANK_CHECK_FRAMES == 0;
+
+        if (!run_frame(s, next >= limit || look)) {
+            break;
+        }
+        if (opt->instant_loading) {
+            blank_track(s, look || next >= limit);
+        }
+    }
+    if (s->blank) {
+        blank_end(s);
     }
     V2_LOGI(LOG_TAG, "%s after %llu frames", v2_hle_stopped(s->hle) ? "stopped" : "frame limit reached",
             (unsigned long long)s->machine.raster.frame);
@@ -2649,6 +2783,7 @@ int main(int argc, char *argv[])
     opt.log_level = V2_LOG_INFO;
     opt.vsync = true;
     opt.window = true;
+    opt.instant_loading = true;
     opt.trace = V2_DEVELOPER; /* the interpreter's trace: a development tool */
     opt.layers = V2_VIDEO_LAYER_ALL;
     opt.ram_mb = 2;

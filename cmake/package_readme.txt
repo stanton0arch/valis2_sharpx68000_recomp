@@ -16,30 +16,32 @@ Run valis2.exe. It opens on its menu:
 
   Start the game    the game, with the settings below
   Music mode        the game's own music mode
-  Settings          languages, opening, volume, display
-  Developer         the game's own developer menu (choice of stage, skipping
-                    the action or the cutscenes, invincibility), a game
-                    started at one of its six acts, or every weapon, suit and
-                    magic at each new game (Full equipment)
+  Settings          language, opening, volume, display
+  Cheats            the game's own developer functions: a game started at
+                    one of its six acts, or every weapon, suit and magic at
+                    each new game (Full equipment)
   Quit
 
 During a game, Esc or Backspace (Back on a gamepad) opens the menu over it,
-the game waiting behind: go on, change the settings, the developer functions
-(refill the health, end the scene, full equipment), end the game (back to the
-start menu) or quit.
+the game waiting behind: go on, change the settings, the cheats (refill the
+health, end the scene, full equipment), end the game (back to the start menu)
+or quit. The game also waits while its window is not in front.
 
 Settings, kept from one launch to the next:
 
-  Language          the language of the texts (English, Japanese: the
-                    original; another one when its folder is in lang/)
-  Subtitles         those of the opening and the ending: as the texts,
-                    another language, or none (the original scenes)
+  Language          the language of the texts and of the subtitles of the
+                    opening and the ending (English; Japanese: the original
+                    texts, no subtitles; another one when its folder is in
+                    lang/)
   Opening           played, or skipped
   Volume            0 to 100 %
   Display           window or fullscreen (also F11, or Alt+Enter)
-  In the background paused, or running, when the window is not in front
 
-The languages and the opening apply to the next game.
+The language and the opening apply to the next game.
+
+Nothing is waited for that only stood for the slowness of the machine: the
+game loads at once, never asks for a disk, and runs on at full speed through
+the moments with nothing to see or hear.
 
 
 Playing

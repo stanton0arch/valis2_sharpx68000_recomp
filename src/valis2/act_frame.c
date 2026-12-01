@@ -526,9 +526,13 @@ static void layer_priority(v2r_ctx *r)
     o_wr16(r, VC_R1, value);
 }
 
-/* Back to the act: the status bar, the weapon, the palette, the scenery, the music. */
+/*
+ * Back to the act: the status bar, the weapon, the palette, the scenery (made
+ * ready in a loading scope, native/rewrite.h), the music.
+ */
 static void equipment_to_act(v2r_ctx *r)
 {
+    v2r_loading_begin(r);
     v2r_call(r, SUPER_ENTER);
     v2r_call(r, STATUS_SETUP);
     layer_priority(r);
@@ -538,6 +542,7 @@ static void equipment_to_act(v2r_ctx *r)
     palette_kept_shown(r);
     v2r_call(r, SUPER_LEAVE);
     v2r_call(r, SCENERY_REDRAW);
+    v2r_loading_end(r);
     faded_bg_on_faded(r);
     frame_counter(r);
     music_back(r);

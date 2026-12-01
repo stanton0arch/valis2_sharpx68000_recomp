@@ -733,6 +733,17 @@ static bool half_width_moji(v2r_ctx *r, const display_library *d, uint32_t at)
 }
 
 /*
+ * The opening's notice that its data is being read: the one text it draws at
+ * the top row (y = 0), before it reads its pictures and its voices (in the
+ * original and in the translation alike). With instant loading
+ * (native/rewrite.h) there is nothing to wait for: it is not drawn.
+ */
+static bool loading_notice(v2r_ctx *r, const display_library *d)
+{
+    return d == &v2_display_glang && v2r_instant_loading(r) && arg(r, d->script, SCRIPT_ARG2) == 0;
+}
+
+/*
  * MOJI: the string after '*' and the opening quote, character by character
  * from x = the first argument, with a delay loop of n times 65536 turns
  * after each (n the fifth argument). Leaves A0 on the closing quote.
@@ -748,6 +759,13 @@ static void command_moji(v2r_ctx *r)
     while (v2r_rd8(r, at++) != '"') {
     }
     v2r_set_a(r, 0, at);
+    if (loading_notice(r, d)) {
+        while (v2r_rd8(r, at) != '"') {
+            ++at;
+        }
+        v2r_set_a(r, 0, at);
+        return;
+    }
     if (glang_language(d)) {
         if (half_width_moji(r, d, at)) {
             return;

@@ -211,9 +211,10 @@ add_library(v2_input STATIC
     input/input.c)
 target_link_libraries(v2_input PUBLIC v2_base PRIVATE v2_options)
 
-# The program's menu, its settings, and the host's controls given to the game by phase: no SDL
-# call (tested without a display).
+# The program's menu, its settings, the host's controls given to the game by phase, and the
+# frames with nothing to see or hear: no SDL call (tested without a display).
 add_library(v2_app STATIC
+    frontend/blank.c
     frontend/controls.c
     frontend/menu.c
     frontend/settings.c)

@@ -95,7 +95,8 @@ static void vboot_start(v2r_ctx *r)
         v2r_wr32(r, k_vboot_vectors[i].vector, v2r_address(r, k_vboot_vectors[i].handler));
     }
 
-    /* GLANG.A68 read whole. */
+    /* GLANG.A68 read whole, then unpacked (a loading scope, native/rewrite.h). */
+    v2r_loading_begin(r);
     v2r_push16(r, 0); /* read only */
     v2r_push32(r, v2r_address(r, VB_GLANG_NAME));
     handle = v2r_dos(r, VB_DOS_OPEN);
@@ -114,6 +115,7 @@ static void vboot_start(v2r_ctx *r)
     v2r_set_a(r, 1, GLANG_PACKED);
     v2r_set_a(r, 2, GLANG_HEADER);
     v2r_call(r, VB_UNPACK);
+    v2r_loading_end(r);
     v2r_call(r, VB_SUPER_LEAVE);
     v2r_call(r, GLANG_HEADER);
 
@@ -209,6 +211,7 @@ static void snd_xdrv_start(v2r_ctx *r)
     v2r_push32(r, v2r_address(r, SX_BANNER));
     v2r_dos(r, SX_DOS_PRINT);
     v2r_drop(r, 4);
+    v2r_loading_begin(r); /* up to its handler and buffers made ready (native/rewrite.h) */
     v2r_call(r, SX_SETUP);
     for (size_t i = 0; i < sizeof k_snd_xdrv_files / sizeof k_snd_xdrv_files[0]; ++i) {
         v2r_set_a(r, 0, v2r_address(r, k_snd_xdrv_files[i].name));
@@ -227,6 +230,7 @@ static void snd_xdrv_start(v2r_ctx *r)
     v2r_set_d(r, 0, 0xFFFFFFF4u); /* -12: D1 = -1 */
     v2r_set_d(r, 1, 0xFFFFFFFFu);
     v2r_trap(r, 0);
+    v2r_loading_end(r);
     v2r_wr32(r, v2r_address(r, SX_TRAP0), v2r_rd32(r, 0x80));
     v2r_wr32(r, v2r_address(r, SX_TRAP1), v2r_rd32(r, 0x84));
     v2r_wr32(r, 0x80, v2r_address(r, SX_NEW_TRAP0));

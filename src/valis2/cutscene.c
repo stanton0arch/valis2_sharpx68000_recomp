@@ -1607,6 +1607,7 @@ static void run(v2r_ctx *r, const cutscene_copy *c)
     const script_engine *s = c->script;
 
     v2_phase_note(c->phase);
+    v2r_loading_begin(r); /* up to the run (native/rewrite.h) */
     wr16(r, c->runner_bgmask, 0);
     variables_cleared(r, c);
     wr16(r, c->display->back_when, 0xFF);
@@ -1627,6 +1628,7 @@ static void run(v2r_ctx *r, const cutscene_copy *c)
     v2r_call(r, s->code.compile);
     v2r_set_a(r, 0, s->code.leave_supervisor);
     v2r_call(r, s->code.leave_supervisor);
+    v2r_loading_end(r);
     interpret(r, c);
     if (rd16(r, c->script_loaded) == 0) {
         v2r_call(r, 0x089428); /* DOS _EXIT */
@@ -1901,7 +1903,8 @@ static const cutscene_copy k_val1 = {
  * The opening (GLANG's program): the text cleared, then, unless its script
  * is already in text VRAM, the screen mode, the text palette, the script
  * (SAMPLE1.TXT), the list of names and the settings read from drive A
- * (opening.c, file_loading.c); the script compiled and run to its end.
+ * (opening.c, file_loading.c); the script compiled and run to its end. Up
+ * to the run, a loading scope (native/rewrite.h).
  * Never compared: the system starts it, and it plays the whole opening.
  */
 static void opening(v2r_ctx *r, const cutscene_copy *c)
@@ -1909,6 +1912,7 @@ static void opening(v2r_ctx *r, const cutscene_copy *c)
     const script_engine *s = c->script;
 
     v2_phase_note(c->phase);
+    v2r_loading_begin(r);
     text_cleared(r, c);
     wr16(r, c->display->back_when, 0xFF);
     wr16(r, s->ended, 0);
@@ -1929,6 +1933,7 @@ static void opening(v2r_ctx *r, const cutscene_copy *c)
     v2r_call(r, s->code.compile);
     v2r_set_a(r, 0, s->code.leave_supervisor);
     v2r_call(r, s->code.leave_supervisor);
+    v2r_loading_end(r);
     interpret(r, c);
 }
 

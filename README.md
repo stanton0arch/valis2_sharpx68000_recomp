@@ -482,11 +482,12 @@ writes is read back and must give the same bytes. Neither the language files
 nor the native code are versioned: they hold the game's texts and the
 translators' work.
 
-The language of the texts is chosen in the menu of `valis2` (default English), or with
-`valis2_dev --lang CODE` (default `en`); it is taken from the `lang`
-directory next to the executable (or `--lang-dir DIR`); `--subtitles CODE`
-takes the subtitles of the opening and the ending from another language
-(default: that of the texts; `off`: none, the original scenes). A missing
+The language of the texts, which is also that of the subtitles, is chosen in the menu of
+`valis2` (default English), or with `valis2_dev --lang CODE` (default `en`);
+it is taken from the `lang` directory next to the executable (or `--lang-dir
+DIR`); `valis2_dev --subtitles CODE` takes the subtitles of the opening and the
+ending from another language (default: that of the texts; `off`: none, the
+original scenes). A missing
 language, file or text is the original Japanese. What a language changes is
 put in areas of main memory the game never uses (`$110000`-`$14FFFF`, 2 MiB of
 memory needed), where the rewritten routines take it in place of the game's
@@ -499,25 +500,46 @@ texts and of the subtitles are kept with a recording (options `lang`,
 ## Running
 
 `valis2` takes no options. It opens on its menu: start the game, the music
-mode, the settings, the game's developer features (its developer menu, a game
+mode, the settings, the cheats (the game's own developer features: a game
 started at one of the six acts, the full equipment at each new game), quit.
 During a game, Esc or Backspace (Back on a gamepad) opens the menu over it, the
-game waiting behind: go on, the settings, the developer features (the health
-refilled, the scene ended, the full equipment), the game ended (back to the
-start menu), quit. The settings are the language of the texts and that of the
-subtitles (or none), the opening played or skipped, the volume, the window or
-fullscreen, and whether the game pauses while its window is in the background;
+game waiting behind: go on, the settings, the cheats (the health refilled, the
+scene ended, the full equipment), the game ended (back to the start menu),
+quit. The game also waits while its window is in the background. The settings
+are the language (of the texts, and of the subtitles of the opening and the
+ending), the opening played or skipped, the volume, the window or fullscreen;
 the program keeps them from one launch to the next (`save/settings.dat`, not
-meant to be edited). The languages and the opening apply to the next game. The
+meant to be edited). The language and the opening apply to the next game. The
 menu is drawn with the character ROM image's 16-dot fonts (as plain text
 without them). Keys in the menu: the arrows (or the D-pad and the left stick),
 Enter, Space or A to choose, Esc, Backspace, B, Start or Back to go back.
+
+Nothing is waited for that only stood for the machine's slowness (instant
+loading):
+
+- disk accesses take no time;
+- what the game loads (files read and unpacked, pictures and scenes made
+  ready, scripts compiled) takes no emulated time: the rewritten routines mark
+  those stretches as loading, and while the rewrites run their memory accesses
+  there cost nothing (`v2r_loading_begin` in `src/native/rewrite.h`); waits for
+  the frame, busy waits and the device registers keep their time, so the fades,
+  the music and the scripted delays are as they were;
+- the window asking for another disk is not shown (the disk is put in at
+  once), nor the opening's notice that its data is being read;
+- a frame whose picture is all black and whose sound is silent is not waited
+  for: such frames run at full speed, a picture drawn every fourth one to see
+  when something shows (`src/frontend/blank.h`), and the log tells each run of
+  them.
+
+`valis2_dev --original-loading` keeps the machine's times (the floppy drive
+model, the CPU time of the loading, the windows and the notice, the black
+silent screens); the references of the regression tests are replayed that way.
 
 `valis2_dev` is the same program run by its command line:
 
 ```
 valis2_dev [--rom DIR] [--patch FILE] [--lang CODE] [--lang-dir DIR] [--subtitles CODE]
-           [--fast-disk]
+           [--original-loading] [--fast-disk]
            [--no-sound] [--volume N]
            [--skip-opening] [--stage N] [--dev-menu] [--full-equipment] [--music-mode]
            [--interpreter] [--native-check]
@@ -541,9 +563,11 @@ find them (or given with `--rom`). Neither the IPL ROM nor Human68k is run: the 
 later program is loaded by the DOS `_EXEC` call from the virtual floppy
 drives. The game runs with two drives; disk changes are made automatically.
 
-Disk accesses take time (1 ms per command and 37 ms per sector), because the
-game uses its loading times as delays, the opening most of all; `--fast-disk`
-makes them instant. `--patch FILE` applies an IPS patch to disk 1 in memory,
+With `--original-loading`, disk accesses take time (1 ms per command and 37 ms
+per sector), because the game uses its loading times as delays, the opening
+most of all; `--fast-disk` then makes them instant. Without it (the default)
+the game loads instantly, as described above; a recording keeps which way it
+was made (option `loading`). `--patch FILE` applies an IPS patch to disk 1 in memory,
 such as the English translation of the game (made for the headerless XDF
 layout; a DIM image is patched correctly as it is). The image file is never
 modified, and a patched game keeps its saves in `save/patch-CRC` and its
@@ -562,10 +586,11 @@ the translated versions are supported):
 | `--stage N` | the stage number the main program reads on its command line: 1 to 9 and 13 to 16 (acts 1 to 6 begin at stages 1, 4, 7, 9, 13 and 16; the other stages need a program that only the stage before them loads) |
 | `--full-equipment` | SHIFT and W held while the game shows its window of a new game ("start", "continue", the program holding them as the game notes that phase): every weapon, suit and magic, invincibility |
 
-The menu of either program gives the same features, and two more over a game,
-which hold the game's developer keys a few frames during the action: SHIFT+H+Y
-refills the heroine's health, SHIFT+M+C ends the scene under way (a part of an
-act). No key of the keyboard gives them any longer.
+The menu of either program (its Cheats pages) gives the act and the full
+equipment, and two more over a game, which hold the game's developer keys a
+few frames during the action: SHIFT+H+Y refills the heroine's health,
+SHIFT+M+C ends the scene under way (a part of an act). No key of the keyboard
+gives them any longer; the game's own developer menu is left to `--dev-menu`.
 
 The game's programs run as native code when the build has it (see
 [Native code](#native-code)). `--interpreter` runs them on the interpreter
