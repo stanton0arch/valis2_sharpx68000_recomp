@@ -83,7 +83,7 @@ needs, at build time, the disk images in `rom/` (the native code and the
 languages are made from them), the English translation patch for English (see
 [Languages](#languages)) and the packages of `third_party/` (the fonts from
 `third_party/bdf`, or `-DV2_FONT_DIR=<path>`). Making it again keeps what the
-player made there (`save/`, `screenshots/`, the log).
+player made there (`save/`, the log).
 
 The folder holds the game's data and the code translated from it: it is for
 the use of whoever made it from their own disk images, and is never to be
@@ -431,6 +431,7 @@ Rewritten so far:
 | `opening.c` | The opening's own routines (GLANG): its script (SAMPLE1.TXT) and its settings (CONFIG.TXT) read, its controls (4 routines; the files of its driver, read through the DOS, are in `sound_glang.c`) |
 | `music_mode.c` | The music mode's main program (MMODE): its picture read, unpacked and shown, then song after song its title (given by the driver) written in sprites, played on a trigger, never left (run only, never compared) (1 routine) |
 | `delays.h` | The busy waits of the game, timed as the 68000 takes them |
+| `phase.c` | The phase of the game, noted by the routines that start each part of it or read its controls (the opening, a cutscene, the window of a new game, another of its menus, the action, a visual scene): a note kept beside the machine, which neither changes the machine nor takes time, from which the program gives the game the host's keys and buttons (see [Running](#running)) |
 | `ending.c` | The ending (ENDING): its body (the scenes, the cast over a scrolling picture, the contest screen and its ticker, never left), the interpreter of its scenes (E_PACHI.ADT: an instant and a command), their pictures, mouths and voices, the text of the cast and of the ticker, the frame interrupt that scrolls the BG; the copies of the visual scenes' decoder and fades (26 routines) |
 
 ## Languages
@@ -499,9 +500,10 @@ texts and of the subtitles are kept with a recording (options `lang`,
 
 `valis2` takes no options. It opens on its menu: start the game, the music
 mode, the settings, the game's developer features (its developer menu, a game
-started at one of the six acts), quit. During a game, Backspace (or Back and
-Start together on a gamepad) opens the menu over it, the game waiting behind:
-go on, the settings, a picture of the screen saved, the game ended (back to the
+started at one of the six acts, the full equipment at each new game), quit.
+During a game, Esc or Backspace (Back on a gamepad) opens the menu over it, the
+game waiting behind: go on, the settings, the developer features (the health
+refilled, the scene ended, the full equipment), the game ended (back to the
 start menu), quit. The settings are the language of the texts and that of the
 subtitles (or none), the opening played or skipped, the volume, the window or
 fullscreen, and whether the game pauses while its window is in the background;
@@ -509,7 +511,7 @@ the program keeps them from one launch to the next (`save/settings.dat`, not
 meant to be edited). The languages and the opening apply to the next game. The
 menu is drawn with the character ROM image's 16-dot fonts (as plain text
 without them). Keys in the menu: the arrows (or the D-pad and the left stick),
-Enter, Space or A to choose, Esc, Backspace or B to go back.
+Enter, Space or A to choose, Esc, Backspace, B, Start or Back to go back.
 
 `valis2_dev` is the same program run by its command line:
 
@@ -517,7 +519,7 @@ Enter, Space or A to choose, Esc, Backspace or B to go back.
 valis2_dev [--rom DIR] [--patch FILE] [--lang CODE] [--lang-dir DIR] [--subtitles CODE]
            [--fast-disk]
            [--no-sound] [--volume N]
-           [--skip-opening] [--stage N] [--dev-menu] [--music-mode]
+           [--skip-opening] [--stage N] [--dev-menu] [--full-equipment] [--music-mode]
            [--interpreter] [--native-check]
            [--rewrites run|run-check|check|probe|off]
            [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
@@ -558,9 +560,12 @@ the translated versions are supported):
 | `--music-mode` | F5 held as the opening program starts: the music mode (`MMODE`) instead of the game |
 | `--dev-menu` | SHIFT and W held as the main program starts: its developer menu (`STAGENO` 1 to 6 starts an act with a matching equipment, `GAME-SKIP` skips the action phases, `VISUAL-SKIP` the cutscenes, `MUTEKI` makes the heroine invincible; trigger A changes a line, trigger B moves on) |
 | `--stage N` | the stage number the main program reads on its command line: 1 to 9 and 13 to 16 (acts 1 to 6 begin at stages 1, 4, 7, 9, 13 and 16; the other stages need a program that only the stage before them loads) |
+| `--full-equipment` | SHIFT and W held while the game shows its window of a new game ("start", "continue", the program holding them as the game notes that phase): every weapon, suit and magic, invincibility |
 
-During a game, SHIFT+H+Y refills the heroine's health and SHIFT+M+C ends the
-current act (developer keys of the game, read on the keyboard).
+The menu of either program gives the same features, and two more over a game,
+which hold the game's developer keys a few frames during the action: SHIFT+H+Y
+refills the heroine's health, SHIFT+M+C ends the scene under way (a part of an
+act). No key of the keyboard gives them any longer.
 
 The game's programs run as native code when the build has it (see
 [Native code](#native-code)). `--interpreter` runs them on the interpreter
@@ -640,29 +645,40 @@ Outputs, next to the executable unless given on the command line:
 | `valis2_trace.tsv` | `valis2_dev` only: instructions the interpreter executed, one per line (`MODULE<TAB>ADDRESS`), numbered as in the `valis2_disasm` listings; accumulated over sessions (with native code, it shows what still ran interpreted) |
 | `save/diskN.sectors` | sectors the game wrote to disk N (its saves); the image files are never modified |
 | `save/settings.dat` | `valis2` only: the settings chosen in its menu |
-| `screenshots/valis2_NNN.png` | `valis2`: pictures saved from the menu or with F12, at the logical resolution (`valis2_dev`: `valis2_screenshot_NNN.png` next to the executable) |
-| `valis2_vram_NNN.png` | `valis2_dev`: raw views of the video memories saved with Shift+F12 (graphic page 0, and the whole text VRAM in a fixed palette); the log then lists the video registers and the displayed sprites |
 
-The keyboard is the X68000 keyboard. The letter keys give the letter printed
-on them, as the host keyboard layout says (the game's letter combinations
-work the same on AZERTY or QWERTZ keyboards; the log names the letters the
-layout moves); the other keys count by position, the X68000 having its digits
-and punctuation where a QWERTY keyboard has them. The arrow keys are the
-exception: they give the numeric keypad 8, 2, 4 and 6, where the game reads its
-directions (it never reads the X68000 cursor keys). Enter and Space are the
-two buttons of the game (Z and X too in its first program), Esc pauses it and
-F1 shows the equipment; X68000 keys missing on a PC keyboard are on Num Lock
-(CLR), the menu key (HELP, the 15/31 kHz switch of the game), Pause (BREAK)
-and Print Screen (COPY); Backspace opens the menu (the X68000 BS key is no
-longer given to the game). Tab (held) runs as fast as
-possible, F12 saves a screenshot, F11 or Alt+Enter toggles fullscreen; close
-the window (or Alt+F4) to quit. The first two gamepads are joysticks 1 and 2:
-D-pad or left stick, bottom and left buttons for trigger A, right and top
-buttons for trigger B, Start for Esc and Back for F1, both together for the
-menu (Start or Back is given to the game once held 4 frames, or for 4 frames
-once let go sooner, so that pressing both never reaches it); they can be
-plugged in at any time. The title bar of `valis2_dev` shows the running
-program, the frame number, the frame rate and the speed.
+The keyboard and the gamepads are no longer the X68000's keyboard and
+joysticks: a few keys and buttons play the game, and the program gives them to
+it as the X68000 keys and joystick it reads, by the part of the game under way
+(`src/frontend/controls.h`; the rewritten routines note that part, see
+`phase.c` above). Every gamepad SDL knows plays (Xbox, PlayStation, Switch
+pads and many others, plugged in at any time; a joystick it cannot map is named
+in the log); their buttons are named here as on an Xbox pad:
+
+| | Keyboard | Gamepad |
+|---|---|---|
+| Move | the arrows, or the keypad's 1 to 9 (diagonals) | D-pad or left stick |
+| Jump | up (keypad 7 and 9: to a side) | A or LT (up too) |
+| Attack | Space or X | B or RT |
+| Magic | Z | X or Y |
+| Equipment screen | Enter | Start |
+| The game's menus (new game, equipment, save, developer menu, music mode) | arrows; Space or X choose; Z or Enter go back | D-pad; A or RT choose; B, X, Y or Start go back |
+| Opening: skip it | Enter | A or Start |
+| Cutscenes: skip them | Enter | B or Start |
+| Visual scenes: leave, go on at once | Enter, Space | B or Start, A |
+| The program's menu | Esc or Backspace | Back |
+| Fullscreen | F11 or Alt+Enter | RB |
+| As fast as possible (held) | Tab | |
+
+The letters follow the host keyboard layout (Z and X are where they are
+printed, on AZERTY or QWERTZ keyboards as well). A key or button held as the
+part of the game changes, or as the menu closes, gives nothing until let go
+(Enter opens the equipment screen, where it also leaves it); the directions
+always go through. The game's own pause (Esc), its 15/31 kHz switch (HELP: the
+game keeps its 31 kHz modes), the music mode key of the opening (F5, the menu
+has the music mode) and its developer keys (the menu has their functions) are
+no longer reachable. The title bar of `valis2_dev` shows the running program,
+the frame number, the frame rate and the speed; its `--press` still gives
+X68000 keys by scan code.
 
 `--record FILE` writes the inputs of a session (keys and joysticks, with the
 frame they change at) and `--replay FILE` plays them back: the emulation being
@@ -700,7 +716,7 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/font/` | The character ROM image: BDF font reader, ROM layout, Shift-JIS codes |
 | `src/lang/` | Languages: the language files, Shift-JIS and UTF-8 conversions (a table of JIS X 0208 kept in the sources), the texts of the main program, the scripts of the scenes, the texts of the ending and the pictures a language replaces, the codes given to characters the game's set lacks |
 | `src/hle/` | The system software in C: IOCS and DOS calls, processes and memory, virtual floppy drives, boot, start options of the game's programs, execution trace |
-| `src/frontend/` | Host layer: entry point (the program with its window, its games, its menu), window, audio output, keyboard, gamepads, raw video memory view; the menu and the settings (no SDL call) |
+| `src/frontend/` | Host layer: entry point (the program with its window, its games, its menu), window, audio output, keyboard, gamepads, raw video memory view; the menu, the settings and the controls given to the game by phase (no SDL call) |
 | `tools/extract/` | The disk image extractor |
 | `tools/disasm/` | The program analyser and source generator, coverage of the analysis by execution traces |
 | `tools/reasm/` | The program rebuilder |

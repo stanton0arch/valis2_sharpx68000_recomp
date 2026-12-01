@@ -2,7 +2,7 @@
 # SDL3.dll, the disk images, the fonts, the languages, the licences and a README. It holds the
 # game's data and code translated from it: it is for its maker's own use, never to be passed on.
 #
-# What the player made there (save/, screenshots/, the log) is kept from one making to the next.
+# What the player made there (save/, the log) is kept from one making to the next.
 
 foreach(var V2_PACKAGE_DIR V2_EXE V2_ROM_DIR V2_FONT_DIR V2_LANG_DIR V2_SDL3_DIR V2_YMFM_DIR
         V2_README V2_VERSION)

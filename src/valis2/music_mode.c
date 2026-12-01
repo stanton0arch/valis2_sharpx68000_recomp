@@ -10,8 +10,10 @@
  * budget); it runs only in place of the translated code (native/rewrite.h).
  * The routines it calls are those of MMODE (the overlays' beginning, its copy
  * of the file reader, of the LZSS decoder and of the visual scenes' text).
+ * Its controls are those of a menu of the game (phase.h).
  */
 #include "valis2/game.h"
+#include "valis2/phase.h"
 
 enum {
     V_EFFECTS_GAME = 0x0FFFD0,  /* long: VAL1's table of the sound effects (game_flow.c) */
@@ -174,6 +176,7 @@ static void show_picture(v2r_ctx *r)
 /* The program: see above. */
 static void music_mode(v2r_ctx *r)
 {
+    v2_phase_note(V2_PHASE_MENU);
     v2r_wr32(r, V_TABLE_GAME, v2r_rd32(r, V_EFFECTS_GAME));
     v2r_set_d(r, 0, 0xFFFFFFFCu); /* the driver's table of the sound effects, in D0 */
     v2r_trap(r, 0);

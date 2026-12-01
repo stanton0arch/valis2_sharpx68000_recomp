@@ -18,13 +18,15 @@ Run valis2.exe. It opens on its menu:
   Music mode        the game's own music mode
   Settings          languages, opening, volume, display
   Developer         the game's own developer menu (choice of stage, skipping
-                    the action or the cutscenes, invincibility), or a game
-                    started at one of its six acts
+                    the action or the cutscenes, invincibility), a game
+                    started at one of its six acts, or every weapon, suit and
+                    magic at each new game (Full equipment)
   Quit
 
-During a game, Backspace (or Back and Start together on a gamepad) opens the
-menu over it, the game waiting behind: go on, change the settings, save a
-picture of the screen, end the game (back to the start menu) or quit.
+During a game, Esc or Backspace (Back on a gamepad) opens the menu over it,
+the game waiting behind: go on, change the settings, the developer functions
+(refill the health, end the scene, full equipment), end the game (back to the
+start menu) or quit.
 
 Settings, kept from one launch to the next:
 
@@ -43,31 +45,36 @@ The languages and the opening apply to the next game.
 Playing
 -------
 
-Keyboard (the keys of the X68000):
+Keyboard:
 
-  arrow keys        move (the numeric keypad works too)
-  X, Space          attack
-  Z, Enter          magic (the power of the item equipped)
-  F1, or down + Z   the equipment screen
-  Esc               pause
+  arrow keys        move (the numeric keypad too: 1, 3, 7, 9 for diagonals)
+  up                jump (keypad 7 or 9: to a side)
+  down              crouch
+  Space, X          attack
+  Z                 magic (the power of the item equipped)
+  Enter             the equipment screen (the game waits meanwhile)
+  Esc, Backspace    the menu
   Tab (held)        as fast as possible
-  F12               save a picture of the screen
-  Backspace         the menu
+  F11, Alt+Enter    fullscreen
 
-Gamepads (the first two are the X68000's joysticks 1 and 2):
+Gamepads (any of them; buttons named as on an Xbox pad):
 
-  D-pad, left stick move
-  bottom, left      trigger A (attack)
-  right, top        trigger B (magic)
-  Start             pause
-  Back              the equipment screen
-  Back + Start      the menu
+  D-pad, left stick move (up jumps too)
+  A, LT             jump
+  B, RT             attack
+  X, Y              magic
+  Start             the equipment screen
+  Back              the menu
+  RB                fullscreen
 
-In the menu: the arrows or the D-pad, Enter or A to choose, Esc or B to go
-back.
+In the equipment screen and the game's other windows: up and down choose,
+Space, X, A or RT take, Z, Enter, B or Start go back (and leave).
 
-The game's own developer keys work too: SHIFT+H+Y refills the health,
-SHIFT+M+C ends the act.
+Opening: Enter, A or Start skip it. Cutscenes: Enter, B or Start skip them.
+Visual scenes: Enter, B or Start leave them, Space or A go on at once.
+
+In the menu: the arrows or the D-pad, Enter, Space or A to choose, Esc,
+Backspace, B, Start or Back to go back.
 
 
 Files
@@ -77,7 +84,6 @@ Files
   fonts/            the bitmap fonts the game's texts are drawn with
   lang/             the languages (lang/README.txt tells how to make one)
   save/             the game's saves, and the settings
-  screenshots/      the pictures saved
   valis2.log        what the last session did (to send along with any
                     problem)
   licenses/         the licences and credits of what the folder holds

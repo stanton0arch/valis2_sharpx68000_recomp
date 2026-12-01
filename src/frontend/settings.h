@@ -5,7 +5,8 @@
  *
  * The settings that change the course of the game (the languages, the
  * opening) apply when a game starts; the others (volume, fullscreen, pause
- * in the background) at once.
+ * in the background) at once; the full equipment at the next window of a new
+ * game.
  */
 #ifndef V2_FRONTEND_SETTINGS_H
 #define V2_FRONTEND_SETTINGS_H
@@ -31,6 +32,7 @@ typedef struct v2_settings {
     unsigned volume;                  /* percent, a multiple of V2_SETTINGS_VOLUME_STEP */
     bool fullscreen;
     bool pause_inactive; /* the game paused while its window is in the background */
+    bool full_equipment; /* developer: every weapon, suit and magic at a new game */
 } v2_settings;
 
 void v2_settings_default(v2_settings *s);

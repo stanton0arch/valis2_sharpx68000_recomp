@@ -8,11 +8,13 @@
  * under what Yuko has lost is refused with a warning.
  *
  * The menus' cursor is a bar of text VRAM inverted on planes 1-3, moved by
- * the keys (or the mouse, never used).
+ * the keys (or the mouse, never used). The screen notes the phase of a menu
+ * (phase.h) as it opens; the act notes its own again once it is left.
  */
 #include "lang/texts.h"
 #include "valis2/act.h"
 #include "valis2/delays.h"
+#include "valis2/phase.h"
 
 enum {
     V_WINDOW_KIND = 0x09035C, /* word: which of the display services' windows */
@@ -1520,6 +1522,7 @@ static void screen_leave(v2r_ctx *r)
 /* The equipment screen: set up, its menus, left. */
 static void equipment_screen(v2r_ctx *r)
 {
+    v2_phase_note(V2_PHASE_MENU);
     screen_enter(r);
     main_menu_call(r);
     screen_leave(r);

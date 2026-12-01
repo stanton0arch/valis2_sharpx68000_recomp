@@ -21,6 +21,9 @@
  *    once), the wait for RETURN when a window is full (its marks drawn, the
  *    colour 10 cycled meanwhile), the part of a page a scroll brings in view
  *    cleared, a picture of words drawn with its lines doubled.
+ *
+ * The runner notes its phase (phase.h) as it starts and each time it reads
+ * the keys: the opening in GLANG, a cutscene in VAL1.
  */
 #include <stddef.h>
 #include <string.h>
@@ -28,6 +31,7 @@
 #include "valis2/delays.h"
 #include "valis2/display.h"
 #include "valis2/game.h"
+#include "valis2/phase.h"
 #include "valis2/routines.h"
 #include "valis2/script.h"
 
@@ -54,6 +58,7 @@ typedef struct cutscene_copy {
     cutscene_code code;
     const script_engine *script;
     const display_library *display;
+    v2_phase phase; /* noted as it starts and as it reads the keys: the opening, a cutscene */
 
     uint32_t skip;     /* word: set: the script stops (a key) */
     uint32_t key_skip; /* word: the magic key, read by read_input */
@@ -234,6 +239,7 @@ static void delay(v2r_ctx *r, const cutscene_copy *c)
 /* The keys: the magic key stops the script; F5 too, asking for the music mode. */
 static void read_keys(v2r_ctx *r, const cutscene_copy *c)
 {
+    v2_phase_note(c->phase);
     wr16(r, c->skip, 0);
     super_enter(r, c);
     v2r_call(r, c->read_input);
@@ -1600,6 +1606,7 @@ static void run(v2r_ctx *r, const cutscene_copy *c)
 {
     const script_engine *s = c->script;
 
+    v2_phase_note(c->phase);
     wr16(r, c->runner_bgmask, 0);
     variables_cleared(r, c);
     wr16(r, c->display->back_when, 0xFF);
@@ -1706,6 +1713,7 @@ static const cutscene_copy k_glang = {
         },
     .script = &v2_script_glang,
     .display = &v2_display_glang,
+    .phase = V2_PHASE_OPENING,
     .skip = 0x04A2D4,
     .key_skip = 0x04E5C6,
     .read_input = 0x0491F4,
@@ -1835,6 +1843,7 @@ static const cutscene_copy k_val1 = {
         },
     .script = &v2_script_val1,
     .display = &v2_display_val1,
+    .phase = V2_PHASE_CUTSCENE,
     .skip = 0x09B7A6,
     .key_skip = 0x09FB7E,
     .read_input = 0x091C22,
@@ -1899,6 +1908,7 @@ static void opening(v2r_ctx *r, const cutscene_copy *c)
 {
     const script_engine *s = c->script;
 
+    v2_phase_note(c->phase);
     text_cleared(r, c);
     wr16(r, c->display->back_when, 0xFF);
     wr16(r, s->ended, 0);

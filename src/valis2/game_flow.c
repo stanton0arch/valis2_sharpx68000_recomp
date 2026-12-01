@@ -6,6 +6,9 @@
  * The main loop ($080000) runs for the whole game: no comparison can follow
  * it (it is skipped, over its budget); it runs only in place of the
  * translated code (native/rewrite.h).
+ *
+ * The window of a new game, the save window, the end of an act and what
+ * follows it note their phase (phase.h).
  */
 #include "valis2/game.h"
 
@@ -13,6 +16,7 @@
 #include "lang/texts.h"
 #include "valis2/act.h"
 #include "valis2/language.h"
+#include "valis2/phase.h"
 
 enum {
     V_SCENE_SHOWN = 0x097B1C, /* word: the scene whose scenery is in memory */
@@ -616,6 +620,7 @@ static void save_choice(v2r_ctx *r)
 /* A new game: "start" or "continue" (the save read), the developer equipment, Yuko's health. */
 static void new_game(v2r_ctx *r)
 {
+    v2_phase_note(V2_PHASE_NEW_GAME);
     text_screen(r);
     start_message(r);
     start_choice(r);
@@ -631,6 +636,7 @@ static void new_game(v2r_ctx *r)
 /* After an act: "save" or not. */
 static void save_menu(v2r_ctx *r)
 {
+    v2_phase_note(V2_PHASE_MENU);
     text_screen(r);
     save_message(r);
     save_choice(r);
@@ -664,6 +670,7 @@ static void stage_kept(v2r_ctx *r)
 /* The end of an act: its music faded, its message, the screen faded out. */
 static void act_end(v2r_ctx *r)
 {
+    v2_phase_note(V2_PHASE_NONE);
     v2r_call(r, MUSIC_FADE);
     wr16(r, V_MUSIC, 6);
     v2r_call(r, MUSIC_START);
@@ -717,6 +724,7 @@ static void cutscene_script(v2r_ctx *r)
  */
 static void scene_after(v2r_ctx *r)
 {
+    v2_phase_note(V2_PHASE_NONE);
     v2r_call(r, MUSIC_FADE);
     v2r_call(r, PALETTES_FADE);
     wr16(r, V_STATUS_MODE, 2);

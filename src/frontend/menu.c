@@ -14,7 +14,8 @@ typedef enum page_id {
     PAGE_START,
     PAGE_GAME,
     PAGE_SETTINGS,
-    PAGE_DEVELOPER,
+    PAGE_DEVELOPER,      /* from the start menu: games that start otherwise */
+    PAGE_GAME_DEVELOPER, /* over a game: what changes it */
     PAGE_CONFIRM_END,
     PAGE_CONFIRM_QUIT
 } page_id;
@@ -26,7 +27,6 @@ typedef enum item_id {
     ITEM_DEVELOPER,
     ITEM_QUIT,
     ITEM_RESUME,
-    ITEM_SCREENSHOT,
     ITEM_END_GAME,
     ITEM_LANGUAGE,
     ITEM_SUBTITLES,
@@ -37,6 +37,9 @@ typedef enum item_id {
     ITEM_BACK,
     ITEM_DEVELOPER_MENU,
     ITEM_ACT,
+    ITEM_FULL_EQUIPMENT,
+    ITEM_REFILL_HEALTH,
+    ITEM_END_SCENE,
     ITEM_NO,
     ITEM_YES
 } item_id;
@@ -48,7 +51,6 @@ static const char *const k_labels[] = {
     [ITEM_DEVELOPER] = "Developer",
     [ITEM_QUIT] = "Quit",
     [ITEM_RESUME] = "Resume",
-    [ITEM_SCREENSHOT] = "Save a picture",
     [ITEM_END_GAME] = "End this game",
     [ITEM_LANGUAGE] = "Language",
     [ITEM_SUBTITLES] = "Subtitles",
@@ -59,18 +61,24 @@ static const char *const k_labels[] = {
     [ITEM_BACK] = "Back",
     [ITEM_DEVELOPER_MENU] = "The game's developer menu",
     [ITEM_ACT] = "Start at act",
+    [ITEM_FULL_EQUIPMENT] = "Full equipment",
+    [ITEM_REFILL_HEALTH] = "Refill the health",
+    [ITEM_END_SCENE] = "End the scene",
     [ITEM_NO] = "No",
     [ITEM_YES] = "Yes",
 };
 
 static const item_id k_start_items[] = {ITEM_START, ITEM_MUSIC, ITEM_SETTINGS, ITEM_DEVELOPER,
                                         ITEM_QUIT};
-static const item_id k_game_items[] = {ITEM_RESUME, ITEM_SETTINGS, ITEM_SCREENSHOT, ITEM_END_GAME,
+static const item_id k_game_items[] = {ITEM_RESUME, ITEM_SETTINGS, ITEM_DEVELOPER, ITEM_END_GAME,
                                        ITEM_QUIT};
 static const item_id k_settings_items[] = {ITEM_LANGUAGE, ITEM_SUBTITLES, ITEM_OPENING,
                                            ITEM_VOLUME,   ITEM_DISPLAY,   ITEM_BACKGROUND,
                                            ITEM_BACK};
-static const item_id k_developer_items[] = {ITEM_DEVELOPER_MENU, ITEM_ACT, ITEM_BACK};
+static const item_id k_developer_items[] = {ITEM_DEVELOPER_MENU, ITEM_ACT, ITEM_FULL_EQUIPMENT,
+                                            ITEM_BACK};
+static const item_id k_game_developer_items[] = {ITEM_REFILL_HEALTH, ITEM_END_SCENE,
+                                                 ITEM_FULL_EQUIPMENT, ITEM_BACK};
 static const item_id k_confirm_items[] = {ITEM_NO, ITEM_YES};
 
 typedef struct page_def {
@@ -80,13 +88,16 @@ typedef struct page_def {
     unsigned count;
 } page_def;
 
+#define ITEMS(list) list, (unsigned)(sizeof list / sizeof list[0])
+
 static const page_def k_pages[] = {
-    {"VALIS II", NULL, k_start_items, 5},
-    {"PAUSE", NULL, k_game_items, 5},
-    {"SETTINGS", NULL, k_settings_items, 7},
-    {"DEVELOPER", NULL, k_developer_items, 3},
-    {"END THIS GAME", "What was not saved is lost.", k_confirm_items, 2},
-    {"QUIT", "What was not saved is lost.", k_confirm_items, 2},
+    [PAGE_START] = {"VALIS II", NULL, ITEMS(k_start_items)},
+    [PAGE_GAME] = {"PAUSE", NULL, ITEMS(k_game_items)},
+    [PAGE_SETTINGS] = {"SETTINGS", NULL, ITEMS(k_settings_items)},
+    [PAGE_DEVELOPER] = {"DEVELOPER", NULL, ITEMS(k_developer_items)},
+    [PAGE_GAME_DEVELOPER] = {"DEVELOPER", NULL, ITEMS(k_game_developer_items)},
+    [PAGE_CONFIRM_END] = {"END THIS GAME", "What was not saved is lost.", ITEMS(k_confirm_items)},
+    [PAGE_CONFIRM_QUIT] = {"QUIT", "What was not saved is lost.", ITEMS(k_confirm_items)},
 };
 
 /* The stages acts 1 to 6 begin at. */
@@ -266,6 +277,9 @@ static v2_menu_event change(v2_menu *m, item_id item, int direction, bool wrap)
     case ITEM_BACKGROUND:
         s->pause_inactive = !s->pause_inactive;
         return V2_MENU_EVENT_SETTINGS;
+    case ITEM_FULL_EQUIPMENT:
+        s->full_equipment = !s->full_equipment;
+        return V2_MENU_EVENT_SETTINGS;
     case ITEM_ACT:
         m->act = step(m->act - 1u, V2_MENU_ACTS, direction) + 1u;
         return V2_MENU_EVENT_NONE;
@@ -276,7 +290,8 @@ static v2_menu_event change(v2_menu *m, item_id item, int direction, bool wrap)
 
 static bool is_choice(item_id item)
 {
-    return (item >= ITEM_LANGUAGE && item <= ITEM_BACKGROUND) || item == ITEM_ACT;
+    return (item >= ITEM_LANGUAGE && item <= ITEM_BACKGROUND) || item == ITEM_ACT ||
+           item == ITEM_FULL_EQUIPMENT;
 }
 
 /* The value shown for a choice, or NULL. */
@@ -307,6 +322,8 @@ static const char *value_of(const v2_menu *m, item_id item, char *out, size_t ca
         return s->fullscreen ? "Fullscreen" : "Window";
     case ITEM_BACKGROUND:
         return s->pause_inactive ? "Paused" : "Running";
+    case ITEM_FULL_EQUIPMENT:
+        return s->full_equipment ? "On" : "Off";
     case ITEM_ACT:
         snprintf(out, capacity, "%u", m->act);
         return out;
@@ -330,7 +347,7 @@ static v2_menu_event choose(v2_menu *m, item_id item)
         go_to(m, PAGE_SETTINGS, 0);
         return V2_MENU_EVENT_NONE;
     case ITEM_DEVELOPER:
-        go_to(m, PAGE_DEVELOPER, 0);
+        go_to(m, m->in_game ? PAGE_GAME_DEVELOPER : PAGE_DEVELOPER, 0);
         return V2_MENU_EVENT_NONE;
     case ITEM_QUIT:
         if (m->in_game) {
@@ -340,8 +357,10 @@ static v2_menu_event choose(v2_menu *m, item_id item)
         return V2_MENU_EVENT_QUIT;
     case ITEM_RESUME:
         return V2_MENU_EVENT_RESUME;
-    case ITEM_SCREENSHOT:
-        return V2_MENU_EVENT_SCREENSHOT;
+    case ITEM_REFILL_HEALTH:
+        return V2_MENU_EVENT_REFILL_HEALTH;
+    case ITEM_END_SCENE:
+        return V2_MENU_EVENT_END_SCENE;
     case ITEM_END_GAME:
         go_to(m, PAGE_CONFIRM_END, 0);
         return V2_MENU_EVENT_NONE;

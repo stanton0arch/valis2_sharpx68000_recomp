@@ -142,6 +142,7 @@ add_library(v2_valis2 STATIC
     valis2/pages.c
     valis2/palettes.c
     valis2/pcg.c
+    valis2/phase.c
     valis2/rectangles.c
     valis2/scenery.c
     valis2/script.c
@@ -210,16 +211,19 @@ add_library(v2_input STATIC
     input/input.c)
 target_link_libraries(v2_input PUBLIC v2_base PRIVATE v2_options)
 
-# Host keyboard to X68000 keys: SDL types only, no SDL call (tested without a display).
-add_library(v2_keymap STATIC
-    frontend/keymap.c)
-target_link_libraries(v2_keymap PUBLIC v2_base SDL3::Headers PRIVATE v2_options)
-
-# The program's menu and settings: no SDL call (tested without a display).
+# The program's menu, its settings, and the host's controls given to the game by phase: no SDL
+# call (tested without a display).
 add_library(v2_app STATIC
+    frontend/controls.c
     frontend/menu.c
     frontend/settings.c)
-target_link_libraries(v2_app PUBLIC v2_font v2_lang v2_base PRIVATE v2_options)
+target_link_libraries(v2_app PUBLIC v2_input v2_font v2_lang v2_base PRIVATE v2_options)
+
+# The keys of the host keyboard the game is played with: SDL types only, no SDL call (tested
+# without a display).
+add_library(v2_keymap STATIC
+    frontend/keymap.c)
+target_link_libraries(v2_keymap PUBLIC v2_app v2_base SDL3::Headers PRIVATE v2_options)
 
 # The executables: valis2, the game (its menu, no command line, a windowed program on
 # Windows), and valis2_dev, the same with the command line (automated runs, diagnosis: a

@@ -7,7 +7,9 @@
  * main program of the players (visual_play and each overlay's preparation)
  * sets CRTC R20, which changes how video memory behaves, and lasts the whole
  * scene: it is never compared, and is written for the time the rewrites run
- * in place of the translated code.
+ * in place of the translated code. The scene and its reading of the controls
+ * note the phase of a visual scene (phase.h); the music mode, which reads them
+ * with the same routine, notes its own.
  */
 #include "valis2/visual.h"
 
@@ -16,6 +18,7 @@
 
 #include "valis2/delays.h"
 #include "valis2/display.h"
+#include "valis2/phase.h"
 
 enum {
     IOCS_BITSNS = 0x04,
@@ -248,6 +251,7 @@ static void read_controls(v2r_ctx *r)
 /* What the player does about the inputs: D0 = -1 to leave (trigger A), 1 to go on now (B), 0. */
 void visual_read_input(v2r_ctx *r)
 {
+    v2_phase_note(V2_PHASE_VISUAL);
     read_controls(r);
     if (v2r_d(r, 0) & 0x40u) {
         v2r_set_d(r, 0, 1);
@@ -1752,6 +1756,7 @@ void visual_play(v2r_ctx *r, const visual_program *g)
 {
     const visual_scene *s = g->scene;
 
+    v2_phase_note(V2_PHASE_VISUAL);
     v2r_wr16(r, s->delay, 0);
     v2r_wr16(r, s->speaking, 0);
     for (unsigned k = 0; k < 3; ++k) {

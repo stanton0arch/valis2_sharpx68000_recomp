@@ -6,11 +6,12 @@
  *
  * The menu waits for the keys: the attack key changes the line, the magic key
  * goes to the next one. Those waits are never compared (nothing changes the
- * keys in a run alone).
+ * keys in a run alone). It notes the phase of a menu (phase.h).
  */
 #include "valis2/game.h"
 
 #include "valis2/act.h"
+#include "valis2/phase.h"
 
 #include "lang/texts.h"
 
@@ -248,6 +249,7 @@ static void menu_choices(v2r_ctx *r)
 
 void developer_menu(v2r_ctx *r)
 {
+    v2_phase_note(V2_PHASE_MENU);
     menu_screen(r);
     menu_lines(r);
     menu_choices(r);

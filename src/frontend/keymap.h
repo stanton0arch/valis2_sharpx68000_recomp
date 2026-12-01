@@ -1,12 +1,9 @@
 /*
- * Host keyboard to X68000 keyboard scan codes (docs/x68000-dev-guide,
- * interrupts.md, "Keyboard Scan Codes").
- *
- * The letter keys follow the letter printed on them, as the host keyboard
- * layout says: what the game names by its letters (its developer combinations,
- * SHIFT+M+C for instance) then works on any layout, AZERTY, QWERTZ or Dvorak.
- * The other keys follow their position: the X68000 keyboard has its digits and
- * most of its punctuation where a QWERTY keyboard has them.
+ * The keys of the host keyboard the game is played with (frontend/controls.h):
+ * the arrows (the keypad's 8, 2, 4 and 6), the keypad's digits, Enter (or the
+ * keypad's), Space, X and Z. The letters follow the letter printed on the
+ * key, as the host keyboard layout says (on AZERTY, Z is where QWERTY has W);
+ * the other keys count by their position.
  *
  * The functions only read SDL types, never call SDL: they can be tested
  * without a display.
@@ -16,16 +13,14 @@
 
 #include <SDL3/SDL.h>
 
-/*
- * X68000 scan code of a host key, or 0 when the key has no counterpart.
- * `key` is what the key gives on the host layout without modifiers
- * (SDL_GetKeyFromScancode with SDL_KMOD_NONE), SDLK_UNKNOWN when unknown: the
- * key then counts by its position. A letter place holding no letter on the
- * host layout gives nothing, its letter being on another key.
- */
-unsigned v2_keymap_key(SDL_Scancode scancode, SDL_Keycode key);
+#include "frontend/controls.h"
 
-/* X68000 scan code of the key at that position of a QWERTY keyboard, or 0. */
-unsigned v2_keymap_scancode(SDL_Scancode scancode);
+/*
+ * The control a host key gives, or 0 for a key the game is not played with.
+ * `key` is what the key gives on the host layout without modifiers
+ * (SDL_GetKeyFromScancode with SDL_KMOD_NONE), SDLK_UNKNOWN when unknown: a
+ * letter then counts by its position.
+ */
+v2_host_controls v2_keymap_control(SDL_Scancode scancode, SDL_Keycode key);
 
 #endif

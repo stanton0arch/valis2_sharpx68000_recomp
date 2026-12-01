@@ -7,8 +7,11 @@
  *    single one);
  *  - attack: SPACE, X or trigger A; magic: RETURN, Z or trigger B;
  *  - F1, or the magic key with down: the equipment screen; and '@'.
+ * The controls of a frame of the act note the phase of the action (phase.h).
  */
 #include "valis2/yuko.h"
+
+#include "valis2/phase.h"
 
 enum {
     V_ACT_ATTACK = 0x097CCC, /* word: set: the attack key also sets V_ACT_ATTACKED */
@@ -147,6 +150,7 @@ void controls_read(v2r_ctx *r)
 /* The controls of a frame of the act. */
 static void act_controls(v2r_ctx *r)
 {
+    v2_phase_note(V2_PHASE_ACT);
     controls_read(r);
     if (rd16(r, V_ATTACK_KEY) != 0 && rd16(r, V_ACT_ATTACK) != 0) {
         wr16(r, V_ACT_ATTACKED, 0xFF);

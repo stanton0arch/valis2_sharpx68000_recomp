@@ -9,10 +9,13 @@
  *
  * The frame loop itself ($080ED2) runs for the whole scene, which no
  * comparison can follow (it is skipped, over its budget): it runs only in
- * place of the translated code (native/rewrite.h).
+ * place of the translated code (native/rewrite.h). It notes the phase of the
+ * action (phase.h) as it starts and at each frame, the equipment screen
+ * noting its own in between.
  */
 #include "valis2/act.h"
 #include "valis2/delays.h"
+#include "valis2/phase.h"
 
 enum {
     V_MESSAGE = 0x099056,
@@ -1155,6 +1158,7 @@ static void starting_frame(v2r_ctx *r)
  */
 static void act_frame(v2r_ctx *r)
 {
+    v2_phase_note(V2_PHASE_ACT);
     v2r_set_d16(r, 1, 0xA);
     v2r_iocs(r, 0x04); /* _BITSNS */
     if ((v2r_d(r, 0) & KEYS_HELP) != 0) {
@@ -1209,6 +1213,7 @@ static void act_loop(v2r_ctx *r)
     if (rd16(r, V_ACTS_SKIPPED) != 0) {
         return;
     }
+    v2_phase_note(V2_PHASE_ACT);
     v2r_call(r, YUKO_START_POSITION);
     v2r_call(r, OBJECTS_CLEAR);
     v2r_call(r, OBJECT_NUMBERS_CLEAR);

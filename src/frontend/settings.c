@@ -23,6 +23,7 @@ void v2_settings_default(v2_settings *s)
     s->volume = 100;
     s->fullscreen = false;
     s->pause_inactive = true;
+    s->full_equipment = false;
 }
 
 /* The value of a key: its one quoted line, or NULL. */
@@ -89,23 +90,27 @@ void v2_settings_parse(v2_settings *s, const char *text, size_t size)
     if (parse_switch(value_of(&f, "pause_inactive"), &flag)) {
         s->pause_inactive = flag;
     }
+    if (parse_switch(value_of(&f, "full_equipment"), &flag)) {
+        s->full_equipment = flag;
+    }
     v2_lang_file_free(&f);
 }
 
 size_t v2_settings_format(const v2_settings *s, char *out, size_t capacity)
 {
-    const int length =
-        snprintf(out, capacity,
-                 "# Valis II: settings kept by the program (chosen in its menu).\n"
-                 "\n"
-                 "language = \"%s\"\n"
-                 "subtitles = \"%s\"\n"
-                 "skip_opening = \"%s\"\n"
-                 "volume = \"%u\"\n"
-                 "fullscreen = \"%s\"\n"
-                 "pause_inactive = \"%s\"\n",
-                 s->language, s->subtitles, s->skip_opening ? "on" : "off", s->volume,
-                 s->fullscreen ? "on" : "off", s->pause_inactive ? "on" : "off");
+    const int length = snprintf(out, capacity,
+                                "# Valis II: settings kept by the program (chosen in its menu).\n"
+                                "\n"
+                                "language = \"%s\"\n"
+                                "subtitles = \"%s\"\n"
+                                "skip_opening = \"%s\"\n"
+                                "volume = \"%u\"\n"
+                                "fullscreen = \"%s\"\n"
+                                "pause_inactive = \"%s\"\n"
+                                "full_equipment = \"%s\"\n",
+                                s->language, s->subtitles, s->skip_opening ? "on" : "off",
+                                s->volume, s->fullscreen ? "on" : "off",
+                                s->pause_inactive ? "on" : "off", s->full_equipment ? "on" : "off");
 
     if (length < 0 || capacity == 0) {
         return 0;
@@ -143,5 +148,6 @@ bool v2_settings_equal(const v2_settings *a, const v2_settings *b)
 {
     return strcmp(a->language, b->language) == 0 && strcmp(a->subtitles, b->subtitles) == 0 &&
            a->skip_opening == b->skip_opening && a->volume == b->volume &&
-           a->fullscreen == b->fullscreen && a->pause_inactive == b->pause_inactive;
+           a->fullscreen == b->fullscreen && a->pause_inactive == b->pause_inactive &&
+           a->full_equipment == b->full_equipment;
 }

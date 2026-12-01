@@ -7,11 +7,14 @@
  * shows the picture drawn line by line by the video renderer; the sound of
  * each frame goes to the audio device (and to a WAV file on request).
  *
+ * The keyboard and the gamepads are given to the game as the part of it under
+ * way wants them (frontend/controls.h).
+ *
  * Built twice:
  *  - valis2, the game: no command line; it opens on its menu (a game, the
- *    music mode, the settings), which also opens over a game (Backspace, or
- *    Back and Start together on a gamepad), and keeps the settings chosen
- *    in a file beside the saves;
+ *    music mode, the settings), which also opens over a game (Esc or
+ *    Backspace, or Back on a gamepad), and keeps the settings chosen in a
+ *    file beside the saves;
  *  - valis2_dev (V2_DEVELOPER): the same program, run by its command line
  *    (automated runs, recordings, diagnosis); a game starts at once, the
  *    menu opens over it (or first, with --menu) and nothing is kept.
@@ -33,6 +36,7 @@
 #include "formats/human_exe.h"
 #include "font/cgrom.h"
 #include "frontend/audio.h"
+#include "frontend/controls.h"
 #include "frontend/display.h"
 #include "frontend/gamepad.h"
 #include "frontend/keymap.h"
@@ -52,6 +56,7 @@
 #include "native/native.h"
 #include "sound/sound.h"
 #include "v2_version.h"
+#include "valis2/phase.h"
 #include "valis2/valis2.h"
 #include "video/video.h"
 
@@ -67,7 +72,6 @@
 #endif
 #define TRACE_FILE_NAME "valis2_trace.tsv"
 #define SAVE_DIR_NAME "save"
-#define SCREENSHOT_DIR_NAME "screenshots"
 #define CGROM_FILE_NAME "CGROM.DAT"
 
 enum {
@@ -79,13 +83,24 @@ enum {
     MAX_CAPTURES = 64,
     PRESS_FRAMES = 6,       /* how long a scripted key stays down */
     CHECKPOINT_PERIOD = 64, /* frames between two state hashes of a recording */
-    /*
-     * A gamepad's Start or Back is given to the game (ESC, F1) once held so
-     * many frames, or for so many frames once let go sooner: both pressed
-     * within that time open the menu instead, the game getting neither.
-     */
-    PAD_HOLD_FRAMES = 4,
+    /* How long the game's developer keys are held for a developer function of the menu. */
+    DEVELOPER_KEY_FRAMES = 8,
     STICK_THRESHOLD = 16000 /* the left stick moving through the menu */
+};
+
+/*
+ * The X68000 keys of the game's developer functions, read on the keyboard:
+ * SHIFT alone of SHIFT, CTRL, OPT.1 and OPT.2, with W at a new game (every
+ * weapon, suit and magic), H and Y (the health refilled) or M and C (the act
+ * ended) during the action.
+ */
+enum {
+    X68_SHIFT = 0x70,
+    X68_W = 0x12,
+    X68_H = 0x23,
+    X68_Y = 0x16,
+    X68_M = 0x30,
+    X68_C = 0x2C
 };
 
 /* Exit code of a run whose replay left the recorded course. */
@@ -141,6 +156,7 @@ typedef struct options {
     unsigned ram_mb;
     unsigned stage;      /* --stage: 0 for the normal start */
     bool developer_menu; /* --dev-menu */
+    bool full_equipment; /* --full-equipment */
     bool skip_opening;   /* --skip-opening */
     bool music_mode;     /* --music-mode */
     bool interpreter;    /* --interpreter: no native code */
@@ -190,6 +206,9 @@ static void print_usage(void)
         "  --dev-menu         open the developer menu of the main program as it starts\n"
         "                     (stage, gameplay and cutscene skipping, invincibility:\n"
         "                     trigger A changes a line, trigger B moves on)\n"
+        "  --full-equipment   every weapon, suit and magic at each new game (SHIFT and W\n"
+        "                     held while the game shows its window of a new game: its\n"
+        "                     own development feature)\n"
         "  --skip-opening     skip the opening (as RETURN held when the game starts)\n"
         "  --music-mode       the game's music mode instead of the game (as F5 held when\n"
         "                     the game starts)\n"
@@ -250,15 +269,16 @@ static void print_usage(void)
         "                     chosen in the menu is kept)\n"
         "  --help             show this help\n"
         "\n"
-        "Keys: the keyboard is the X68000 keyboard (Esc is the game's pause), except the\n"
-        "arrow keys which give the numeric keypad 8, 2, 4 and 6 (where the game reads\n"
-        "its directions), and Backspace, which opens the menu. Tab (held) runs as fast\n"
-        "as possible, F12 saves a screenshot (Shift+F12: raw video memory view), F11 or\n"
-        "Alt+Enter toggles fullscreen. Close the window (or Alt+F4) to quit.\n"
-        "Gamepads: the first two are joysticks 1 and 2 (D-pad or left stick, bottom and\n"
-        "left buttons = trigger A, right and top buttons = trigger B); Start is Esc,\n"
-        "Back is F1, both together open the menu. During a game, SHIFT+H+Y refills the\n"
-        "health and SHIFT+M+C ends the act (developer keys of the game).\n",
+        "Keys, given to the game as the part of it under way wants them: the arrows\n"
+        "or the keypad's 1-9 move (up jumps), Space or X attacks, Z casts the magic,\n"
+        "Enter opens the equipment screen, skips the opening and the cutscenes and\n"
+        "leaves a visual scene (Space goes on in it at once); Esc or Backspace opens\n"
+        "the menu. Tab (held) runs as fast as possible, F11 or Alt+Enter toggles\n"
+        "fullscreen; close the window to quit. Gamepads, all of them (Xbox names):\n"
+        "D-pad or left stick, A or LT jumps, B or RT attacks, X or Y casts the magic,\n"
+        "Start opens the equipment screen, Back the menu, RB toggles fullscreen. The\n"
+        "game's developer functions (health refilled, scene ended, full equipment) are\n"
+        "in the menu.\n",
         PRESS_FRAMES);
 }
 
@@ -302,6 +322,8 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             opt->sound = false;
         } else if (strcmp(arg, "--dev-menu") == 0) {
             opt->developer_menu = true;
+        } else if (strcmp(arg, "--full-equipment") == 0) {
+            opt->full_equipment = true;
         } else if (strcmp(arg, "--skip-opening") == 0) {
             opt->skip_opening = true;
         } else if (strcmp(arg, "--music-mode") == 0) {
@@ -608,13 +630,6 @@ static void report_fatal(const char *message, bool show_dialog)
  * Emulation session
  */
 
-/* A gamepad's Start or Back: frames held, frames still given after a short press, given now. */
-typedef struct pad_button {
-    unsigned held;
-    unsigned tap;
-    bool given;
-} pad_button;
-
 typedef struct session {
     const options *opt;
     v2_disk_set disks;
@@ -635,15 +650,18 @@ typedef struct session {
     bool fast;
     bool stop_logged;
 
-    /* Inputs: the sources of each X68000 key, and what the machine was last given. */
-    bool host_keys[128];                   /* host keyboard */
-    uint8_t held_keys[SDL_SCANCODE_COUNT]; /* X68000 key of each host key held, or 0 */
-    unsigned press_keys[128];              /* scripted presses (--press) in progress */
-    bool pad_start, pad_back;              /* gamepad buttons standing for ESC and F1, as given */
-    pad_button start_button, back_button;  /* those buttons as pressed */
-    bool pad_combo;  /* both pressed (or the menu just closed): neither given until let go */
-    bool menu_asked; /* the gamepad asked for the menu */
-    uint8_t pad_port[2]; /* gamepad joystick port bytes */
+    /*
+     * Inputs: the host's controls (frontend/controls.h) given to the game by phase, the
+     * scripted presses, the developer keys; what the machine was last given.
+     */
+    v2_host_controls key_controls[SDL_SCANCODE_COUNT]; /* the control of each host key held */
+    v2_controls controls;
+    v2_phase phase_logged;
+    unsigned press_keys[128];       /* scripted presses (--press) in progress */
+    uint8_t developer_keys[3];      /* the developer keys of a function of the menu */
+    unsigned developer_frames;      /* the frames they are still held */
+    bool full_equipment;            /* SHIFT and W held at the window of a new game */
+    bool full_equipment_logged;
     bool applied_keys[128];
     uint8_t applied_port[2];
     v2_gamepads *gamepads; /* NULL without a window */
@@ -697,8 +715,6 @@ static void save_raw_view(session *s, const char *path)
     }
     free(pixels);
 }
-
-enum { KEY_ESC = 0x01, KEY_F1 = 0x63 };
 
 /* Scripted key presses (--press). */
 static void update_presses(session *s)
@@ -790,83 +806,87 @@ static void record_checkpoint(session *s)
     }
 }
 
-/* One frame of a gamepad's Start or Back (see PAD_HOLD_FRAMES); returns whether it is given. */
-static bool pad_button_frame(pad_button *b, bool down)
+/* The host's controls held: the keyboard's and the gamepads'. */
+static v2_host_controls host_controls(const session *s)
 {
-    if (down) {
-        if (++b->held >= PAD_HOLD_FRAMES) {
-            b->given = true;
-        }
-    } else {
-        if (b->held > 0 && !b->given) {
-            b->tap = PAD_HOLD_FRAMES; /* a short press, given late but whole */
-        }
-        b->held = 0;
-        b->given = false;
+    v2_host_controls held = 0;
+
+    for (size_t i = 0; i < SDL_SCANCODE_COUNT; ++i) {
+        held |= s->key_controls[i];
     }
-    if (b->tap > 0) {
-        --b->tap;
-        return true;
+    if (s->gamepads != NULL) {
+        held |= v2_gamepads_controls(s->gamepads);
     }
-    return b->given;
+    return held;
 }
 
-/* The gamepads' Start and Back as given to the game; both pressed ask for the menu. */
-static void pad_buttons(session *s, bool start, bool back)
+/* A developer function of the menu: the game's keys for it held a few frames. */
+static void hold_developer_keys(session *s, uint8_t a, uint8_t b, const char *what)
 {
-    if (start && back && !s->pad_combo) {
-        s->pad_combo = true;
-        s->menu_asked = true;
-    }
-    if (s->pad_combo) {
-        if (!start && !back) {
-            s->pad_combo = false;
+    s->developer_keys[0] = X68_SHIFT;
+    s->developer_keys[1] = a;
+    s->developer_keys[2] = b;
+    s->developer_frames = DEVELOPER_KEY_FRAMES;
+    V2_LOGI("input", "frame %llu: %s (the game's developer keys held %d frames)",
+            (unsigned long long)s->machine.raster.frame, what, DEVELOPER_KEY_FRAMES);
+}
+
+/* The developer keys held for this frame: a function of the menu, the full equipment. */
+static void developer_inputs(session *s, v2_phase phase, v2_game_inputs *game)
+{
+    if (s->developer_frames > 0) {
+        --s->developer_frames;
+        for (size_t i = 0; i < V2_ARRAY_COUNT(s->developer_keys); ++i) {
+            game->keys[s->developer_keys[i]] = true;
         }
-        memset(&s->start_button, 0, sizeof s->start_button);
-        memset(&s->back_button, 0, sizeof s->back_button);
-        s->pad_start = s->pad_back = false;
-        return;
     }
-    s->pad_start = pad_button_frame(&s->start_button, start);
-    s->pad_back = pad_button_frame(&s->back_button, back);
+    if (s->full_equipment && phase == V2_PHASE_NEW_GAME) {
+        game->keys[X68_SHIFT] = true;
+        game->keys[X68_W] = true;
+        if (!s->full_equipment_logged) {
+            s->full_equipment_logged = true;
+            V2_LOGI("input", "frame %llu: SHIFT and W held for the new game (full equipment)",
+                    (unsigned long long)s->machine.raster.frame);
+        }
+    } else {
+        s->full_equipment_logged = false;
+    }
 }
 
 /*
  * Before each frame: gives the machine the state of the keys and joystick
- * ports, from the replay, or else from the keyboard, the gamepads and the
- * scripted presses. Inputs therefore only change between two frames, which
- * keeps a session reproducible from its recording.
+ * ports, from the replay, or else from the keyboard and the gamepads (by the
+ * phase of the game), the developer keys and the scripted presses. Inputs
+ * therefore only change between two frames, which keeps a session
+ * reproducible from its recording.
  */
 static void sync_inputs(session *s)
 {
+    const v2_phase phase = v2_phase_now();
+    v2_game_inputs game;
+
     record_checkpoint(s);
     update_presses(s);
+    if (phase != s->phase_logged) {
+        s->phase_logged = phase;
+        V2_LOGI("input", "frame %llu: phase of the game: %s",
+                (unsigned long long)s->machine.raster.frame, v2_phase_name(phase));
+    }
     if (s->replaying) {
         replay_inputs(s);
         return;
     }
-    if (s->gamepads != NULL) {
-        bool start = false;
-        bool back = false;
-
-        for (unsigned port = 0; port < 2; ++port) {
-            s->pad_port[port] = v2_gamepads_port(s->gamepads, port);
-        }
-        v2_gamepads_keys(s->gamepads, &start, &back);
-        pad_buttons(s, start, back);
-    }
+    v2_controls_update(&s->controls, phase, host_controls(s), &game);
+    developer_inputs(s, phase, &game);
     for (unsigned code = 1; code < 128; ++code) {
-        const bool down = s->host_keys[code] || s->press_keys[code] > 0 ||
-                          (code == KEY_ESC && s->pad_start) || (code == KEY_F1 && s->pad_back);
+        const bool down = game.keys[code] || s->press_keys[code] > 0;
 
         if (down != s->applied_keys[code]) {
             give_key(s, code, down);
         }
     }
-    for (unsigned port = 0; port < 2; ++port) {
-        if (s->pad_port[port] != s->applied_port[port]) {
-            give_port(s, port, s->pad_port[port]);
-        }
+    if (game.joystick != s->applied_port[0]) {
+        give_port(s, 0, game.joystick);
     }
 }
 
@@ -919,8 +939,10 @@ static bool start_inputs(session *s, char *message, size_t capacity)
 {
     course_option course[COURSE_OPTIONS];
 
-    s->pad_port[0] = s->pad_port[1] = V2_JOY_IDLE;
     s->applied_port[0] = s->applied_port[1] = V2_JOY_IDLE;
+    v2_controls_init(&s->controls);
+    s->phase_logged = V2_PHASE_NONE;
+    s->full_equipment = s->opt->full_equipment;
     v2_input_log_init(&s->record);
     v2_input_log_init(&s->replay);
     course_options(s, course);
@@ -1570,6 +1592,7 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
 
     memset(s, 0, sizeof *s);
     s->opt = opt;
+    v2_phase_note(V2_PHASE_NONE); /* that of a game before: forgotten */
     if (!mount_disks(s, opt, message, capacity)) {
         return false;
     }
@@ -1830,75 +1853,31 @@ static bool run_frame(session *s, bool draw)
  * Window mode
  */
 
-/* The first free file name PREFIX_NNN.png in a directory (made when needed). */
-static void free_picture_path(const char *dir, const char *prefix, char *out, size_t capacity)
-{
-    v2_fs_make_dirs(dir);
-    for (unsigned n = 1; n < 100000; ++n) {
-        char name[64];
-
-        SDL_snprintf(name, sizeof name, "%s_%03u.png", prefix, n);
-        if (v2_path_join(out, capacity, dir, name) && !v2_fs_is_file(out)) {
-            return;
-        }
-    }
-}
-
-/* Where pictures are saved: next to the executable (valis2_dev), or in its screenshots folder. */
-static void picture_path(const char *prefix, char *out, size_t capacity)
-{
-    char dir[PATH_CAPACITY];
-
-    if (!v2_fs_executable_dir(dir, sizeof dir)) {
-        SDL_strlcpy(dir, ".", sizeof dir);
-    }
-    if (!V2_DEVELOPER) {
-        char sub[PATH_CAPACITY];
-
-        if (v2_path_join(sub, sizeof sub, dir, SCREENSHOT_DIR_NAME)) {
-            SDL_strlcpy(dir, sub, sizeof dir);
-        }
-    }
-    free_picture_path(dir, prefix, out, capacity);
-}
-
 /*
- * A host key pressed or released; the X68000 key is given to the machine before
- * the next frame. Each host key keeps the X68000 key of its press until its
- * release (the layout may change in between), and an X68000 key stays down
- * while another host key giving it is held (the two Shift keys).
+ * A host key pressed or released; the game gets it before the next frame (by
+ * the phase of the game). Each host key keeps the control of its press until
+ * its release (the layout may change in between).
  */
 static void set_host_key(session *s, SDL_Scancode scancode, bool down)
 {
-    unsigned code;
-
     if (down) {
-        code = v2_keymap_key(scancode, SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, true));
-        if (code != 0 && code < 128) {
-            V2_LOGD("input", "host scancode %d gives X68000 key $%02X", (int)scancode, code);
-            s->held_keys[scancode] = (uint8_t)code;
-            s->host_keys[code] = true;
+        const v2_host_controls control =
+            v2_keymap_control(scancode, SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, true));
+
+        if (control != 0) {
+            V2_LOGD("input", "host scancode %d gives control $%06X", (int)scancode,
+                    (unsigned)control);
         }
+        s->key_controls[scancode] = control;
         return;
     }
-    code = s->held_keys[scancode];
-    if (code == 0) {
-        return;
-    }
-    s->held_keys[scancode] = 0;
-    for (size_t i = 0; i < SDL_SCANCODE_COUNT; ++i) {
-        if (s->held_keys[i] == code) {
-            return;
-        }
-    }
-    s->host_keys[code] = false;
+    s->key_controls[scancode] = 0;
 }
 
 /* Every host key let go (their key-up events go elsewhere: another window, the menu). */
 static void release_host_keys(session *s)
 {
-    SDL_memset(s->host_keys, 0, sizeof s->host_keys);
-    SDL_memset(s->held_keys, 0, sizeof s->held_keys);
+    SDL_memset(s->key_controls, 0, sizeof s->key_controls);
     s->fast = false;
 }
 
@@ -2064,6 +2043,7 @@ static bool game_start(app *a, v2_menu_event how)
     char message[512];
 
     *g = a->base;
+    g->full_equipment = a->settings.full_equipment;
     if (!a->first_game) {
         /* What automates a run belongs to the first game only. */
         g->record_path = NULL;
@@ -2136,8 +2116,24 @@ static void menu_close(app *a)
 {
     a->menu_open = false;
     if (a->playing) {
-        a->s->pad_combo = true; /* the gamepad's buttons held go to the game once let go */
+        /* The gamepads' buttons held go to the game once let go (the keys were let go). */
+        v2_controls_hold_back(&a->s->controls, v2_gamepads_controls(&a->gamepads));
     }
+}
+
+/* A developer function over a game: the game's keys for it, during the action only. */
+static void developer_function(app *a, v2_menu_event event)
+{
+    if (!a->playing || v2_phase_now() != V2_PHASE_ACT) {
+        v2_menu_set_message(&a->menu, "Only while Yuko is playing");
+        return;
+    }
+    if (event == V2_MENU_EVENT_REFILL_HEALTH) {
+        hold_developer_keys(a->s, X68_H, X68_Y, "the health refilled from the menu");
+    } else {
+        hold_developer_keys(a->s, X68_M, X68_C, "the scene ended from the menu");
+    }
+    menu_close(a);
 }
 
 /* What the menu chose; false: quit. */
@@ -2158,16 +2154,9 @@ static bool menu_event(app *a, v2_menu_event event)
     case V2_MENU_EVENT_RESUME:
         menu_close(a);
         return true;
-    case V2_MENU_EVENT_SCREENSHOT:
-        if (a->playing) {
-            char path[PATH_CAPACITY];
-            char line[V2_MENU_COLUMNS + 1];
-
-            picture_path("valis2", path, sizeof path);
-            save_picture(a->s, path);
-            SDL_snprintf(line, sizeof line, "Picture saved: %s", v2_path_file_name(path));
-            v2_menu_set_message(&a->menu, line);
-        }
+    case V2_MENU_EVENT_REFILL_HEALTH:
+    case V2_MENU_EVENT_END_SCENE:
+        developer_function(a, event);
         return true;
     case V2_MENU_EVENT_END_GAME:
         game_end(a);
@@ -2179,6 +2168,9 @@ static bool menu_event(app *a, v2_menu_event event)
     case V2_MENU_EVENT_SETTINGS:
         settings_apply(a);
         settings_keep(a);
+        if (a->playing) {
+            a->s->full_equipment = a->settings.full_equipment; /* at the next new game */
+        }
         return true;
     default:
         return true;
@@ -2268,22 +2260,6 @@ static bool stick_menu_key(app *a, Uint8 axis, Sint16 value, v2_menu_key *key)
     return direction != 0;
 }
 
-static void save_screenshot(app *a, bool raw)
-{
-    char path[PATH_CAPACITY];
-
-    if (!a->playing) {
-        return;
-    }
-    if (raw) {
-        picture_path("valis2_vram", path, sizeof path);
-        save_raw_view(a->s, path);
-    } else {
-        picture_path(V2_DEVELOPER ? "valis2_screenshot" : "valis2", path, sizeof path);
-        save_picture(a->s, path);
-    }
-}
-
 /* A key of the keyboard; false: quit. */
 static bool app_key(app *a, const SDL_KeyboardEvent *k)
 {
@@ -2295,10 +2271,6 @@ static bool app_key(app *a, const SDL_KeyboardEvent *k)
                 (int)k->scancode, (unsigned)k->mod);
         if (k->key == SDLK_F11 || (k->key == SDLK_RETURN && (k->mod & SDL_KMOD_ALT) != 0)) {
             v2_display_toggle_fullscreen(a->display);
-            return true;
-        }
-        if (k->key == SDLK_F12) {
-            save_screenshot(a, V2_DEVELOPER && (k->mod & SDL_KMOD_SHIFT) != 0);
             return true;
         }
     }
@@ -2314,7 +2286,7 @@ static bool app_key(app *a, const SDL_KeyboardEvent *k)
     if (!a->playing) {
         return true;
     }
-    if (k->scancode == SDL_SCANCODE_BACKSPACE) {
+    if (k->scancode == SDL_SCANCODE_ESCAPE || k->scancode == SDL_SCANCODE_BACKSPACE) {
         if (down && !k->repeat) {
             menu_show(a, true);
         }
@@ -2346,8 +2318,16 @@ static bool app_event(app *a, const SDL_Event *event)
     case SDL_EVENT_KEY_UP:
         return app_key(a, &event->key);
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        if (a->menu_open && pad_menu_key_of(event->gbutton.button, &key)) {
-            return menu_event(a, v2_menu_press(&a->menu, key));
+        if (event->gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) {
+            v2_display_toggle_fullscreen(a->display);
+            return true;
+        }
+        if (a->menu_open) {
+            if (pad_menu_key_of(event->gbutton.button, &key)) {
+                return menu_event(a, v2_menu_press(&a->menu, key));
+            }
+        } else if (a->playing && event->gbutton.button == SDL_GAMEPAD_BUTTON_BACK) {
+            menu_show(a, true);
         }
         return true;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
@@ -2486,11 +2466,6 @@ static void run_app(app *a)
                     running = false;
                     break;
                 }
-                if (s->menu_asked) {
-                    s->menu_asked = false;
-                    menu_show(a, true);
-                    break;
-                }
             }
             if (s->fast || pace_frames + MAX_FRAMES_PER_UPDATE < due) {
                 /* Fell behind or ran ahead: restart the pacing from now. */
@@ -2536,6 +2511,7 @@ static void start_settings(app *a, options *opt)
                              V2_SETTINGS_VOLUME_STEP * V2_SETTINGS_VOLUME_STEP;
         a->settings.fullscreen = opt->fullscreen;
         a->settings.pause_inactive = false; /* windowed automated runs go on */
+        a->settings.full_equipment = opt->full_equipment;
         return;
     }
     beside_executable(SAVE_DIR_NAME "/" V2_SETTINGS_FILE_NAME, a->settings_path,
@@ -2547,11 +2523,12 @@ static void start_settings(app *a, options *opt)
     }
     V2_LOGI(LOG_TAG,
             "settings: language %s, subtitles %s, opening %s, volume %u %%, %s, %s in the "
-            "background",
+            "background%s",
             a->settings.language, a->settings.subtitles[0] != '\0' ? a->settings.subtitles : "as the texts",
             a->settings.skip_opening ? "skipped" : "played", a->settings.volume,
             a->settings.fullscreen ? "fullscreen" : "window",
-            a->settings.pause_inactive ? "paused" : "running");
+            a->settings.pause_inactive ? "paused" : "running",
+            a->settings.full_equipment ? ", full equipment (developer)" : "");
     opt->volume = a->settings.volume;
     opt->fullscreen = a->settings.fullscreen;
 }

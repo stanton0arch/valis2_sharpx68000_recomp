@@ -1,13 +1,16 @@
 /*
- * Tests of the program's settings and menu (frontend/settings.h, frontend/menu.h).
+ * Tests of the program's settings, menu and controls (frontend/settings.h,
+ * frontend/menu.h, frontend/controls.h).
  */
 #include <stdlib.h>
 #include <string.h>
 
 #include "base/fs.h"
 #include "font/cgrom.h"
+#include "frontend/controls.h"
 #include "frontend/menu.h"
 #include "frontend/settings.h"
+#include "input/input.h"
 #include "test.h"
 
 static void test_settings(void)
@@ -21,6 +24,7 @@ static void test_settings(void)
     CHECK_STR(s.language, "en");
     CHECK_STR(s.subtitles, V2_SUBTITLES_SAME);
     CHECK(!s.skip_opening && s.volume == 100 && !s.fullscreen && s.pause_inactive);
+    CHECK(!s.full_equipment);
 
     /* Written and read back. */
     strcpy(s.language, "ja");
@@ -29,6 +33,7 @@ static void test_settings(void)
     s.volume = 40;
     s.fullscreen = true;
     s.pause_inactive = false;
+    s.full_equipment = true;
     length = v2_settings_format(&s, text, sizeof text);
     CHECK(length > 0 && length < sizeof text);
     v2_settings_default(&back);
@@ -143,7 +148,7 @@ static void test_menu_keys(void)
     v2_menu_press(&m, V2_MENU_BACK);
     CHECK(m.cursor == 2); /* on "Settings" again */
 
-    /* The developer page: an act. */
+    /* The developer page: an act, the full equipment. */
     v2_menu_press(&m, V2_MENU_DOWN);
     v2_menu_press(&m, V2_MENU_CONFIRM);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_DEVELOPER_MENU);
@@ -154,16 +159,34 @@ static void test_menu_keys(void)
     CHECK(m.act == 6); /* round */
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_ACT);
     CHECK(v2_menu_act_stage(6) == 16 && v2_menu_act_stage(3) == 7 && v2_menu_act_stage(1) == 1);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
+    CHECK(s.full_equipment);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_SETTINGS);
+    CHECK(!s.full_equipment);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* back */
+    CHECK(m.cursor == 3);                                            /* on "Developer" again */
 
-    /* Over a game: going on, a picture, the settings for the next game, the questions. */
+    /* Over a game: going on, the developer functions, the settings for the next game, the
+       questions. */
     v2_menu_open(&m, true);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_RESUME);
     CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_RESUME);
     press(&m, V2_MENU_DOWN, 2);
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_SCREENSHOT);
-    v2_menu_set_message(&m, "Picture saved");
-    v2_menu_press(&m, V2_MENU_UP);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_REFILL_HEALTH);
+    v2_menu_set_message(&m, "Only while Yuko is playing");
+    v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(m.message[0] == '\0'); /* until the next key */
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_END_SCENE);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(v2_menu_press(&m, V2_MENU_LEFT) == V2_MENU_EVENT_SETTINGS);
+    CHECK(s.full_equipment);
+    CHECK(!m.later); /* at the next window of a new game, maybe in this one */
+    CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_NONE);
+    CHECK(m.cursor == 2);
+    v2_menu_press(&m, V2_MENU_UP);
     v2_menu_press(&m, V2_MENU_CONFIRM);
     v2_menu_press(&m, V2_MENU_RIGHT);
     CHECK(m.later); /* the language: at the next game */
@@ -241,9 +264,127 @@ static void test_menu_picture(void)
     free(pixels);
 }
 
+/* How many X68000 keys the inputs hold. */
+static unsigned keys_held(const v2_game_inputs *in)
+{
+    unsigned n = 0;
+
+    for (unsigned code = 0; code < 128; ++code) {
+        n += in->keys[code] ? 1u : 0u;
+    }
+    return n;
+}
+
+/* The joystick byte with these bits pressed (input/input.h: active low). */
+static uint8_t pressed(unsigned bits)
+{
+    return (uint8_t)~bits;
+}
+
+enum { X68_KEYPAD_2 = 0x4C, X68_KEYPAD_4 = 0x47, X68_KEYPAD_6 = 0x49, X68_KEYPAD_8 = 0x44 };
+
+static void test_controls_by_phase(void)
+{
+    v2_game_inputs in;
+
+    /* The action, on the keyboard: the keypad, attack, magic, Enter the equipment screen. */
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_KEYPAD(8) | V2_HOST_KEYPAD(4) | V2_HOST_SPACE, &in);
+    CHECK(in.keys[X68_KEYPAD_8] && in.keys[X68_KEYPAD_4] && in.keys[V2_X68_KEY_SPACE]);
+    CHECK(keys_held(&in) == 3 && in.joystick == V2_JOY_IDLE);
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_ENTER | V2_HOST_KEY_Z | V2_HOST_KEY_X, &in);
+    CHECK(in.keys[V2_X68_KEY_F1] && in.keys[V2_X68_KEY_Z] && in.keys[V2_X68_KEY_X]);
+    CHECK(keys_held(&in) == 3); /* not RETURN, the magic key */
+    /* On a gamepad: A or LT jump (up), up too; B or RT attack, X or Y magic; Start F1. */
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_A | V2_HOST_PAD_RIGHT, &in);
+    CHECK(in.joystick == pressed(V2_JOY_UP | V2_JOY_RIGHT) && keys_held(&in) == 0);
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_LT, &in);
+    CHECK(in.joystick == pressed(V2_JOY_UP));
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_UP, &in);
+    CHECK(in.joystick == pressed(V2_JOY_UP));
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_A | V2_HOST_PAD_DOWN, &in);
+    CHECK(in.joystick == V2_JOY_IDLE); /* up and down cancel each other */
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_B, &in);
+    CHECK(in.joystick == pressed(V2_JOY_A));
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_RT | V2_HOST_PAD_Y, &in);
+    CHECK(in.joystick == pressed(V2_JOY_A | V2_JOY_B));
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_X, &in);
+    CHECK(in.joystick == pressed(V2_JOY_B));
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_START, &in);
+    CHECK(in.keys[V2_X68_KEY_F1] && keys_held(&in) == 1 && in.joystick == V2_JOY_IDLE);
+
+    /* The game's menus: Space or A choose, Z, Enter, B or Start go back (the magic key). */
+    v2_controls_map(V2_PHASE_MENU, V2_HOST_ENTER | V2_HOST_KEYPAD(2), &in);
+    CHECK(in.keys[V2_X68_KEY_RETURN] && in.keys[X68_KEYPAD_2] && keys_held(&in) == 2);
+    v2_controls_map(V2_PHASE_MENU, V2_HOST_PAD_A | V2_HOST_PAD_UP, &in);
+    CHECK(in.joystick == pressed(V2_JOY_A | V2_JOY_UP));
+    v2_controls_map(V2_PHASE_MENU, V2_HOST_PAD_START, &in);
+    CHECK(in.joystick == pressed(V2_JOY_B) && keys_held(&in) == 0);
+    v2_controls_map(V2_PHASE_NEW_GAME, V2_HOST_PAD_B | V2_HOST_SPACE, &in);
+    CHECK(in.joystick == pressed(V2_JOY_B) && in.keys[V2_X68_KEY_SPACE]);
+    v2_controls_map(V2_PHASE_NONE, V2_HOST_KEY_Z, &in);
+    CHECK(in.keys[V2_X68_KEY_Z] && keys_held(&in) == 1);
+
+    /* The opening: Enter, A or Start skip it; nothing else goes through. */
+    v2_controls_map(
+        V2_PHASE_OPENING,
+        V2_HOST_ENTER | V2_HOST_SPACE | V2_HOST_KEYPAD(8) | V2_HOST_PAD_B | V2_HOST_PAD_UP, &in);
+    CHECK(in.keys[V2_X68_KEY_RETURN] && keys_held(&in) == 1 && in.joystick == V2_JOY_IDLE);
+    v2_controls_map(V2_PHASE_OPENING, V2_HOST_PAD_A, &in);
+    CHECK(in.joystick == pressed(V2_JOY_B));
+    v2_controls_map(V2_PHASE_OPENING, V2_HOST_PAD_START, &in);
+    CHECK(in.joystick == pressed(V2_JOY_B));
+    /* A cutscene: Enter, B or Start skip it (the magic key); Z or A do nothing. */
+    v2_controls_map(V2_PHASE_CUTSCENE, V2_HOST_PAD_A | V2_HOST_KEY_Z, &in);
+    CHECK(keys_held(&in) == 0 && in.joystick == V2_JOY_IDLE);
+    v2_controls_map(V2_PHASE_CUTSCENE, V2_HOST_PAD_B, &in);
+    CHECK(in.joystick == pressed(V2_JOY_B));
+    v2_controls_map(V2_PHASE_CUTSCENE, V2_HOST_ENTER | V2_HOST_PAD_START, &in);
+    CHECK(in.keys[V2_X68_KEY_RETURN] && in.joystick == pressed(V2_JOY_B));
+    /* A visual scene: Enter, B or Start leave it (trigger A); Space or A go on (trigger B). */
+    v2_controls_map(V2_PHASE_VISUAL, V2_HOST_ENTER | V2_HOST_SPACE | V2_HOST_KEY_X, &in);
+    CHECK(in.keys[V2_X68_KEY_RETURN] && in.keys[V2_X68_KEY_SPACE] && keys_held(&in) == 2);
+    v2_controls_map(V2_PHASE_VISUAL, V2_HOST_PAD_B, &in);
+    CHECK(in.joystick == pressed(V2_JOY_A));
+    v2_controls_map(V2_PHASE_VISUAL, V2_HOST_PAD_START, &in);
+    CHECK(in.joystick == pressed(V2_JOY_A));
+    v2_controls_map(V2_PHASE_VISUAL, V2_HOST_PAD_A | V2_HOST_PAD_LEFT, &in);
+    CHECK(in.joystick == pressed(V2_JOY_B));
+}
+
+static void test_controls_held_back(void)
+{
+    v2_game_inputs in;
+    v2_controls c;
+
+    v2_controls_init(&c);
+    CHECK(!v2_controls_update(&c, V2_PHASE_NONE, 0, &in));
+    /* A direction held as the phase changes keeps going. */
+    CHECK(v2_controls_update(&c, V2_PHASE_ACT, V2_HOST_KEYPAD(6), &in));
+    CHECK(in.keys[X68_KEYPAD_6]);
+    v2_controls_update(&c, V2_PHASE_ACT, V2_HOST_KEYPAD(6) | V2_HOST_ENTER, &in);
+    CHECK(in.keys[V2_X68_KEY_F1]);
+    /* Enter opened the equipment screen: held, it does not leave it. */
+    CHECK(v2_controls_update(&c, V2_PHASE_MENU, V2_HOST_KEYPAD(6) | V2_HOST_ENTER, &in));
+    CHECK(!in.keys[V2_X68_KEY_RETURN] && in.keys[X68_KEYPAD_6]);
+    CHECK(!v2_controls_update(&c, V2_PHASE_MENU, V2_HOST_ENTER, &in));
+    CHECK(!in.keys[V2_X68_KEY_RETURN]);
+    v2_controls_update(&c, V2_PHASE_MENU, 0, &in);
+    v2_controls_update(&c, V2_PHASE_MENU, V2_HOST_ENTER, &in);
+    CHECK(in.keys[V2_X68_KEY_RETURN]); /* pressed again */
+    /* The program's menu closing: what the gamepad holds waits, but its directions. */
+    v2_controls_hold_back(&c, V2_HOST_PAD_B | V2_HOST_PAD_LEFT);
+    v2_controls_update(&c, V2_PHASE_MENU, V2_HOST_PAD_B | V2_HOST_PAD_LEFT, &in);
+    CHECK(in.joystick == pressed(V2_JOY_LEFT));
+    v2_controls_update(&c, V2_PHASE_MENU, 0, &in);
+    v2_controls_update(&c, V2_PHASE_MENU, V2_HOST_PAD_B, &in);
+    CHECK(in.joystick == pressed(V2_JOY_B));
+}
+
 void test_app(void)
 {
     test_settings();
     test_menu_keys();
     test_menu_picture();
+    test_controls_by_phase();
+    test_controls_held_back();
 }
