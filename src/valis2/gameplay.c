@@ -38,6 +38,11 @@ bool gameplay_enhanced(v2r_ctx *r)
     return true;
 }
 
+bool gameplay_airborne(v2r_ctx *r)
+{
+    return g_enhanced && g_body.airborne && gameplay_enhanced(r);
+}
+
 v2_jump_body *gameplay_body(void)
 {
     return &g_body;

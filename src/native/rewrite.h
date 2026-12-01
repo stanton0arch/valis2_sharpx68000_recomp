@@ -223,6 +223,17 @@ void v2r_loading_end(v2r_ctx *r);
  */
 bool v2r_instant_loading(const v2r_ctx *r);
 /*
+ * A stretch made in no time, whatever instant loading says (a part of the
+ * game that would run late on the machine, when the program wants it on
+ * time): as in a loading scope, the memory accesses made between
+ * v2r_untimed_begin and v2r_untimed_end while the rewrites run take no
+ * time; device registers, busy waits and the system's calls keep theirs.
+ * The pair nests, and is forgotten when the routine returns; compared,
+ * nothing changes.
+ */
+void v2r_untimed_begin(v2r_ctx *r);
+void v2r_untimed_end(v2r_ctx *r);
+/*
  * True while the routine runs in place of the translated code; false when it
  * is compared with it (the game as it is, whatever the program's settings).
  */

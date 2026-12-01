@@ -560,7 +560,14 @@ least or not at all: the game redraws both side edges of the screen when it
 is pushed straight sideways, or on a slant after a frame that was not (such
 an act frame takes the time of two), one edge only when it goes on being
 pushed on a slant; its own arc never goes straight sideways, and neither does
-hers, so the top of a jump keeps its pace. The rewritten
+hers, so the top of a jump keeps its pace. A frame that scrolls the screen
+both ways at once (the heroine at a side and at the top or the bottom of it)
+redraws a column and a row and runs late as well: the whole action then goes
+at half its pace, in the game itself. While she is in the air, the act's frame
+makes its scroll and its objects in no time (`v2r_untimed_begin` in
+`src/native/rewrite.h`: the memory accesses of the rewrites take no time,
+device registers and waits keep theirs), so her jumps and falls never slow
+down; on the ground the game keeps its own pace. The rewritten
 routines make it, only while they run (compared with the translated code, and
 in the scenes where she floats, she moves as the game makes her); the choice
 applies at once, even during a game. `valis2_dev --gameplay classic` keeps the

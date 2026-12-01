@@ -189,6 +189,7 @@ struct v2r_ctx {
     bool entry_watched;    /* the watcher of the entry ran already (v2r_watch) */
     unsigned access_cost;  /* v2r_access_cost: cycles per access, 0 for the usual model */
     unsigned loading;      /* v2r_loading_begin: how deep (running only) */
+    unsigned untimed;      /* v2r_untimed_begin: how deep (running only) */
 };
 
 /*
@@ -321,6 +322,10 @@ struct v2_native_rewrites {
     bool instant_loading;
     unsigned loading_slots; /* slots under way inside a loading scope */
     uint64_t loading_free;  /* cycles their accesses would have taken */
+
+    /* Stretches made in no time (v2r_untimed_begin). */
+    unsigned untimed_slots; /* slots under way inside such a scope */
+    uint64_t untimed_free;  /* cycles their accesses would have taken */
 };
 
 /* ---------------------------------------------------------------------------------------------
@@ -1701,12 +1706,19 @@ static run_slot *run_take_slot(v2_native_rewrites *rs)
     return slot;
 }
 
-/* A loading scope the slot's routine left open (it returned, or its program ended): forgotten. */
+/*
+ * A loading (or untimed) scope the slot's routine left open (it returned, or
+ * its program ended): forgotten.
+ */
 static void run_loading_forget(v2_native_rewrites *rs, run_slot *slot)
 {
     if (slot->ctx.loading != 0) {
         slot->ctx.loading = 0;
         --rs->loading_slots;
+    }
+    if (slot->ctx.untimed != 0) {
+        slot->ctx.untimed = 0;
+        --rs->untimed_slots;
     }
 }
 
@@ -2074,6 +2086,20 @@ bool v2r_instant_loading(const v2r_ctx *r)
     return r->slot != NULL && r->rs->instant_loading;
 }
 
+void v2r_untimed_begin(v2r_ctx *r)
+{
+    if (r->slot != NULL && r->untimed++ == 0) {
+        ++r->rs->untimed_slots;
+    }
+}
+
+void v2r_untimed_end(v2r_ctx *r)
+{
+    if (r->slot != NULL && r->untimed != 0 && --r->untimed == 0) {
+        --r->rs->untimed_slots;
+    }
+}
+
 bool v2r_running(const v2r_ctx *r)
 {
     return r->slot != NULL;
@@ -2158,11 +2184,16 @@ static uint32_t run_address(v2r_ctx *r, uint32_t address, unsigned words)
     if (words == 2) {
         cycles += access_cycles(r, address + 2u);
     }
-    if (rs->loading_slots != 0 && rs->instant_loading &&
-        (a < RUN_DEVICES_START || a >= RUN_DEVICES_END)) {
-        /* Loading, instantly (v2r_loading_begin). */
-        rs->loading_free += cycles;
-        cycles = 0;
+    if (a < RUN_DEVICES_START || a >= RUN_DEVICES_END) {
+        if (rs->loading_slots != 0 && rs->instant_loading) {
+            /* Loading, instantly (v2r_loading_begin). */
+            rs->loading_free += cycles;
+            cycles = 0;
+        } else if (rs->untimed_slots != 0) {
+            /* In no time (v2r_untimed_begin). */
+            rs->untimed_free += cycles;
+            cycles = 0;
+        }
     }
     run_spend(r->slot, cycles);
     if (words != 0 && (address & 1u) != 0) {
@@ -2684,6 +2715,11 @@ void v2_native_rewrites_log(const v2_native *n)
             V2_LOGI(LOG_TAG, "  instant loading: %llu cycles of loading (%.1f s) taken as no time",
                     (unsigned long long)rs->loading_free,
                     (double)rs->loading_free / (double)RUN_CLOCK_HZ);
+        }
+        if (rs->untimed_free != 0) {
+            V2_LOGI(LOG_TAG, "  stretches made in no time: %llu cycles (%.1f s)",
+                    (unsigned long long)rs->untimed_free,
+                    (double)rs->untimed_free / (double)RUN_CLOCK_HZ);
         }
     }
     if (rs->run && !rs->run_compared) {

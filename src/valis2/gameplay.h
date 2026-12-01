@@ -5,7 +5,8 @@
  * frame, Yuko then on the ground or falling.
  *
  * The enhanced jumps are made by the rewritten routines of Yuko (her
- * commands, her move, her script's steps), only while they run in place of
+ * commands, her move, her script's steps, the act's frame: no slowdown while
+ * she is in the air), only while they run in place of
  * the translated code and only in the scenes with a gravity: compared with
  * the translated code, and in the scenes where Yuko floats, she moves as the
  * game makes her.
@@ -27,6 +28,9 @@ bool v2_gameplay_enhanced(void);
 
 /* For the rewrites: true when the enhanced jumps move Yuko now (running, chosen, a gravity). */
 bool gameplay_enhanced(v2r_ctx *r);
+
+/* True when the enhanced jumps move Yuko now and she is in the air. */
+bool gameplay_airborne(v2r_ctx *r);
 
 /* Yuko's body in the air. */
 v2_jump_body *gameplay_body(void);

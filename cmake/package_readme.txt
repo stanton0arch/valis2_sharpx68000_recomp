@@ -77,8 +77,10 @@ as far as in the game. Let go early for a small jump; the direction held
 steers her in the air and turns her round, and the speed she had is kept.
 The sword strikes at any time in the air. A jump pressed a little before
 landing is made at the landing, and one pressed just after walking off a
-ledge is still made; holding up does not jump again. The Classic gameplay
-keeps the game's own jumps: a crouch first, then a fixed path.
+ledge is still made; holding up does not jump again. The game no longer
+slows down while she is in the air (it does, on the machine, when the screen
+scrolls); on the ground it keeps its own pace. The Classic gameplay keeps the
+game's own jumps: a crouch first, then a fixed path.
 
 In the equipment screen and the game's other windows: up and down choose,
 Space, X, A or RT take, Z, Enter, B or Start go back (and leave).

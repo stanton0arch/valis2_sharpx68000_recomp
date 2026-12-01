@@ -1167,9 +1167,17 @@ static void starting_frame(v2r_ctx *r)
  * the scene's flags, her command; the scroll, the objects of the map, her
  * controls and the objects; when she was pushed against an object, a frame
  * more for it; the end of the frame.
+ *
+ * With the enhanced jumps (gameplay.h), a frame in which Yuko is in the air
+ * makes its scroll and its objects in no time (v2r_untimed_begin): on the
+ * machine, a frame that scrolls the screen both ways (or sideways alone)
+ * redraws its edges and runs late, the action then at half its pace; her
+ * jumps keep theirs. On the ground the frames keep the game's pace.
  */
 static void act_frame(v2r_ctx *r)
 {
+    bool untimed;
+
     v2_phase_note(V2_PHASE_ACT);
     v2r_set_d16(r, 1, 0xA);
     v2r_iocs(r, 0x04); /* _BITSNS */
@@ -1193,7 +1201,12 @@ static void act_frame(v2r_ctx *r)
     v2r_call(r, YUKO_TIMERS);
     v2r_call(r, YUKO_COUNTER_SPENT);
     stage_flags(r);
+    untimed = gameplay_airborne(r);
     v2r_call(r, YUKO_COMMAND);
+    untimed = untimed || gameplay_airborne(r);
+    if (untimed) {
+        v2r_untimed_begin(r);
+    }
     for (unsigned side = 0; side < 4; ++side) {
         wr16(r, V_SIDES + 2u * side, 0);
     }
@@ -1203,6 +1216,9 @@ static void act_frame(v2r_ctx *r)
     wr16(r, V_DAMAGE, 0);
     v2r_call(r, ACT_CONTROLS);
     objects_frame(r);
+    if (untimed) {
+        v2r_untimed_end(r);
+    }
     if (rd16(r, V_SIDES) != 0 || rd16(r, V_SIDES + 2u) != 0) {
         frame_end(r);
         v2r_call(r, YUKO_PUSHED);
