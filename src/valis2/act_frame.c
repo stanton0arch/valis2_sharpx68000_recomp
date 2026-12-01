@@ -15,6 +15,7 @@
  */
 #include "valis2/act.h"
 #include "valis2/delays.h"
+#include "valis2/gameplay.h"
 #include "valis2/phase.h"
 
 enum {
@@ -1219,6 +1220,7 @@ static void act_loop(v2r_ctx *r)
         return;
     }
     v2_phase_note(V2_PHASE_ACT);
+    gameplay_reset(); /* Yuko on the ground (the enhanced jumps) */
     v2r_call(r, YUKO_START_POSITION);
     v2r_call(r, OBJECTS_CLEAR);
     v2r_call(r, OBJECT_NUMBERS_CLEAR);

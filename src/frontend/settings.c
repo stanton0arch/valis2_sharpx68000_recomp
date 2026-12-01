@@ -17,6 +17,7 @@ enum { SETTINGS_FILE_MAX = 64 * 1024 };
 void v2_settings_default(v2_settings *s)
 {
     memset(s, 0, sizeof *s);
+    s->enhanced_gameplay = true;
     snprintf(s->language, sizeof s->language, "%s", V2_LANGUAGE_DEFAULT);
     s->skip_opening = false;
     s->volume = 100;
@@ -59,6 +60,10 @@ void v2_settings_parse(v2_settings *s, const char *text, size_t size)
         v2_lang_file_free(&f);
         return;
     }
+    value = value_of(&f, "gameplay");
+    if (value != NULL && (strcmp(value, "enhanced") == 0 || strcmp(value, "classic") == 0)) {
+        s->enhanced_gameplay = strcmp(value, "enhanced") == 0;
+    }
     value = value_of(&f, "language");
     if (value != NULL && strlen(value) < sizeof s->language && v2_language_code_valid(value)) {
         snprintf(s->language, sizeof s->language, "%s", value);
@@ -91,12 +96,14 @@ size_t v2_settings_format(const v2_settings *s, char *out, size_t capacity)
     const int length = snprintf(out, capacity,
                                 "# Valis II: settings kept by the program (chosen in its menu).\n"
                                 "\n"
+                                "gameplay = \"%s\"\n"
                                 "language = \"%s\"\n"
                                 "skip_opening = \"%s\"\n"
                                 "volume = \"%u\"\n"
                                 "fullscreen = \"%s\"\n"
                                 "full_equipment = \"%s\"\n",
-                                s->language, s->skip_opening ? "on" : "off", s->volume,
+                                s->enhanced_gameplay ? "enhanced" : "classic", s->language,
+                                s->skip_opening ? "on" : "off", s->volume,
                                 s->fullscreen ? "on" : "off", s->full_equipment ? "on" : "off");
 
     if (length < 0 || capacity == 0) {
@@ -133,7 +140,8 @@ bool v2_settings_save(const v2_settings *s, const char *path)
 
 bool v2_settings_equal(const v2_settings *a, const v2_settings *b)
 {
-    return strcmp(a->language, b->language) == 0 && a->skip_opening == b->skip_opening &&
+    return a->enhanced_gameplay == b->enhanced_gameplay &&
+           strcmp(a->language, b->language) == 0 && a->skip_opening == b->skip_opening &&
            a->volume == b->volume && a->fullscreen == b->fullscreen &&
            a->full_equipment == b->full_equipment;
 }

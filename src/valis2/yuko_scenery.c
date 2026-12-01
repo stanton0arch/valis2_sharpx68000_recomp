@@ -8,8 +8,15 @@
  *    sideways on the ground, she climbs a step of 8 dots if it is free);
  * then she pushes the screen (scroll.c) and is kept within her limits. The
  * same moves carry her when a solid object pushes her.
+ *
+ * In the air, with the enhanced jumps (gameplay.h), her move is made a few
+ * dots at a time, each way on its own: sideways until a corner on that side
+ * meets something, up until her head does, down a row of 4 dots at a time
+ * until her feet do.
  */
 #include "valis2/scenery.h"
+
+#include <string.h>
 
 enum {
     STUCK_STAGE = 0x0E, /* the scene that tests whether Yuko is stuck */
@@ -315,6 +322,143 @@ void yuko_move_in_scenery(v2r_ctx *r)
     if (rd16(r, V_SIDES) != 0) {
         wr16(r, V_ON_GROUND, 0xFF);
     }
+}
+
+/*
+ * A move in the air of the enhanced jumps (gameplay.h)
+ */
+
+enum { AIR_STEP = 4 /* dots at a time, less than a quarter of a block: nothing is passed */ };
+
+/*
+ * A corner of her box on the way of a move sideways (WAY 1 right, 2 left),
+ * the top one and the bottom one, as the game's test of the corners has
+ * them; a floor counts unless she rises.
+ */
+static bool airborne_side_met(v2r_ctx *r, uint16_t way, bool rising)
+{
+    const uint16_t width = rd16(r, V_YUKO_WIDTH);
+    const uint16_t bottom = (uint16_t)(box_top(r) + rd16(r, V_YUKO_HEIGHT));
+
+    wr16(r, V_MOVE_X, way);
+    wr16(r, V_MOVE_Y, rising ? 2 : 0);
+    wr16(r, V_BLOCKED, 0);
+    if (way == 2) {
+        test_point(r, (uint16_t)(box_left(r) + 8u), box_top(r), false);
+        test_point(r, (uint16_t)(box_left(r) + 0xCu), bottom, true);
+    } else {
+        test_point(r, (uint16_t)(box_left(r) + width), box_top(r), false);
+        test_point(r, (uint16_t)(box_left(r) + 4u + width), bottom, true);
+    }
+    return rd16(r, V_BLOCKED) != 0;
+}
+
+/* The corners above her head met something. */
+static bool airborne_head_met(v2r_ctx *r)
+{
+    wr16(r, V_MOVE_X, 0);
+    wr16(r, V_MOVE_Y, 2);
+    wr16(r, V_BLOCKED, 0);
+    test_point(r, (uint16_t)(box_left(r) + 8u), box_top(r), false);
+    test_point(r, (uint16_t)(box_left(r) + rd16(r, V_YUKO_WIDTH)), box_top(r), false);
+    return rd16(r, V_BLOCKED) != 0;
+}
+
+/* Something under her feet (a floor counts). */
+static bool airborne_feet_met(v2r_ctx *r)
+{
+    wr16(r, V_MOVE_X, 0);
+    wr16(r, V_MOVE_Y, 1);
+    yuko_test_feet(r);
+    return rd16(r, V_BLOCKED) != 0;
+}
+
+void yuko_move_airborne(v2r_ctx *r, int dx, int dy, bool rising, yuko_airborne_move *met)
+{
+    const bool carried = rd16(r, V_AUTO_MOVED) != 0;
+    const int step = carried ? (int)(int16_t)rd16(r, V_AUTO_STEP) : 0;
+    int left = dx + step;
+    int moved_x = 0;
+    int moved_y = 0;
+
+    memset(met, 0, sizeof *met);
+    wr16(r, V_CARRIED, carried ? 0xFF : 0);
+    wr16(r, V_STEPPED, 0);
+    /* Sideways (the scene's own scroll carrying her, as the game's move has it). */
+    while (left != 0) {
+        const int part = left > AIR_STEP ? AIR_STEP : left < -AIR_STEP ? -AIR_STEP : left;
+
+        add16(r, V_YUKO_X, (uint16_t)part);
+        if (airborne_side_met(r, part < 0 ? 2 : 1, rising)) {
+            add16(r, V_YUKO_X, (uint16_t)-part);
+            met->wall = true;
+            break;
+        }
+        moved_x += part;
+        left -= part;
+    }
+    if (carried) {
+        add16(r, V_YUKO_X, (uint16_t)-step);
+    }
+    if (dy < 0 || (dy == 0 && rising)) {
+        /* Up, until the head meets something (a floor is passed). */
+        int up = dy;
+
+        while (up != 0) {
+            const int part = up < -AIR_STEP ? -AIR_STEP : up;
+
+            add16(r, V_YUKO_Y, (uint16_t)part);
+            if (airborne_head_met(r)) {
+                add16(r, V_YUKO_Y, (uint16_t)-part);
+                met->ceiling = true;
+                break;
+            }
+            moved_y += part;
+            up -= part;
+        }
+    } else {
+        /*
+         * Down, to the next row of 4 dots of the map at a time, the feet tested
+         * at each: she stands where the game's fall would have stopped her.
+         */
+        int down = dy;
+
+        for (;;) {
+            const uint16_t y = (uint16_t)(rd16(r, V_SCENERY_Y) + rd16(r, V_YUKO_Y));
+
+            if (airborne_feet_met(r)) {
+                const int below = (int)((4u - (y & 3u)) & 3u);
+
+                add16(r, V_YUKO_Y, (uint16_t)below);
+                moved_y += below;
+                met->landed = true;
+                break;
+            }
+            if (down == 0) {
+                break;
+            }
+            {
+                const int to_row = 4 - (int)(y & 3u);
+                const int part = down < to_row ? down : to_row;
+
+                add16(r, V_YUKO_Y, (uint16_t)part);
+                moved_y += part;
+                down -= part;
+            }
+        }
+    }
+    /* The move as the game notes it; she stands only once landed. */
+    wr16(r, V_MOVE_X, moved_x == 0 ? 0 : moved_x < 0 ? 2 : 1);
+    wr16(r, V_MOVE_Y, moved_y == 0 ? 0 : moved_y < 0 ? 2 : 1);
+    wr16(r, V_ON_GROUND, met->landed ? 0xFF : 0);
+    wr16(r, V_PUSH_X, (uint16_t)moved_x);
+    wr16(r, V_PUSH_Y, (uint16_t)moved_y);
+    scroll_pushed_by_yuko(r);
+    yuko_clamp(r);
+    met->moved_x = moved_x;
+    met->moved_y = moved_y;
+    met->x = (int16_t)rd16(r, V_YUKO_X);
+    met->y = (int16_t)rd16(r, V_YUKO_Y);
 }
 
 /* A push of a solid object kept to 4 dots either way (D1: its size, D2: the push). */

@@ -13,8 +13,18 @@
  *    component at most) times her speed in quarters of dots, the rise of a
  *    jump, the scene's own scroll, against the map (scenery.h), without
  *    gravity while she stands on a solid object.
+ *
+ * With the enhanced jumps (gameplay.h), on the ground her step sideways is
+ * her script's, without the drop of the gravity: when nothing holds her up
+ * any more, the jumps' model takes her, as it does from a jump on; in the air
+ * her move is the model's (jump.h), against the map, until she lands (on the
+ * map or on a solid object). Her actions that the game moves otherwise
+ * (beyond those of the controls) keep the game's move.
  */
 #include "valis2/yuko.h"
+
+#include "base/log.h"
+#include "valis2/gameplay.h"
 
 enum {
     YUKO_PATTERN_LIST = 0x098F8C, /* her block's 6 pattern numbers */
@@ -29,7 +39,11 @@ enum {
     HIT_REQUEST = 0x1E,
     LOW_HEALTH = 3,
     LOW_HEALTH_MUSIC = 3,
-    RISE_STEP = 4
+    RISE_STEP = 4,
+    /* Her actions of the controls (the tables of yuko_commands.c), moved by the enhanced jumps. */
+    ACTION_KNOCKED_LAST = 0x13, /* standing to the knock-back facing right */
+    ACTION_KNOCKED_LEFT = 0x16, /* to the strokes in the air */
+    ACTION_AIR_STROKE_LAST = 0x1E
 };
 
 static uint16_t rd16(v2r_ctx *r, uint32_t address)
@@ -226,6 +240,82 @@ static uint32_t step_component(uint16_t step, uint8_t speed)
     return product;
 }
 
+/* The side of the direction held: -1 left, 0, 1 right. */
+static int direction_side(v2r_ctx *r)
+{
+    const uint16_t digit = rd16(r, V_DIRECTION_KEY);
+
+    if (digit == '1' || digit == '4' || digit == '7') {
+        return -1;
+    }
+    return digit == '3' || digit == '6' || digit == '9' ? 1 : 0;
+}
+
+/*
+ * Her move of the frame with the enhanced jumps (the script's step sideways
+ * DX); false when the game's move is to be made (an action of her own).
+ */
+static bool yuko_move_enhanced(v2r_ctx *r, uint16_t dx)
+{
+    v2_jump_body *b = gameplay_body();
+    const uint16_t action = rd16(r, V_YUKO_ACTION);
+
+    if (action == 0 || (action > ACTION_KNOCKED_LAST && action < ACTION_KNOCKED_LEFT) ||
+        action > ACTION_AIR_STROKE_LAST || rd16(r, V_DEAD) != 0) {
+        v2_jump_reset(b);
+        return false;
+    }
+    wr16(r, V_RISE, 0);
+    if (b->airborne && b->vy >= 0 && rd16(r, V_SIDES) != 0) {
+        v2_jump_land(b); /* on a solid object (lifted onto it by the frame before) */
+    }
+    if (!b->airborne) {
+        uint16_t gravity;
+
+        v2r_set_d16(r, 0, dx);
+        v2r_set_d16(r, 1, 0);
+        wr16(r, V_CARRIED, 0);
+        if (rd16(r, V_AUTO_MOVED) != 0) {
+            v2r_set_d16(r, 0, (uint16_t)((uint16_t)v2r_d(r, 0) + rd16(r, V_AUTO_STEP)));
+            wr16(r, V_CARRIED, 0xFF);
+        }
+        gravity = rd16(r, V_GRAVITY);
+        wr16(r, V_GRAVITY, 0);
+        yuko_move_in_scenery(r);
+        wr16(r, V_GRAVITY, gravity);
+        b->vx = (int32_t)(int16_t)dx * V2_JUMP_DOT;
+        if (rd16(r, V_ON_GROUND) == 0) {
+            v2_jump_fall(b, b->vx);
+        }
+        return true;
+    }
+    {
+        int move_x;
+        int move_y;
+        yuko_airborne_move met;
+
+        v2_jump_step(b, direction_side(r), rd16(r, V_DIRECTION_KEY) >= '7',
+                     rd16(r, V_KNOCKED) != 0, &move_x, &move_y);
+        yuko_move_airborne(r, move_x, move_y, move_y < 0 || (move_y == 0 && b->vy < 0), &met);
+        if (met.wall) {
+            v2_jump_wall(b);
+        }
+        if (met.ceiling || (rd16(r, V_SIDES + 2) != 0 && b->vy < 0)) {
+            v2_jump_ceiling(b);
+        }
+        if (met.landed) {
+            v2_jump_land(b);
+        }
+        /* (Nothing more read for the log: the time the game takes does not depend on it.) */
+        V2_LOGD("jump", "%s at %d, %d: moved %+d, %+d of %+d, %+d, speed %+.2f, %+.2f%s%s%s",
+                b->jumped || met.landed ? "jump" : "fall", met.x, met.y, met.moved_x, met.moved_y,
+                move_x, move_y, (double)b->vx / V2_JUMP_DOT, (double)b->vy / V2_JUMP_DOT,
+                met.wall ? ", wall" : "", met.ceiling ? ", ceiling" : "",
+                met.landed ? ", landed" : "");
+    }
+    return true;
+}
+
 /* Her move of the frame along her direction, then against the map. */
 static void yuko_move(v2r_ctx *r, uint32_t fields)
 {
@@ -243,6 +333,9 @@ static void yuko_move(v2r_ctx *r, uint32_t fields)
     v2r_set_d(r, 2, speed);
     v2r_set_d(r, 0, step_component(step_x, speed));
     v2r_set_d(r, 1, step_component(step_y, speed));
+    if (gameplay_enhanced(r) && yuko_move_enhanced(r, (uint16_t)v2r_d(r, 0))) {
+        return;
+    }
     yuko_rise(r);
     wr16(r, V_CARRIED, 0);
     if (rd16(r, V_AUTO_MOVED) != 0) {

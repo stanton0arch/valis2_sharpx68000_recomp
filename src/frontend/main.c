@@ -16,6 +16,10 @@
  * with nothing to see or hear run at full speed (frontend/blank.h).
  * valis2_dev --original-loading keeps the machine's times (the references).
  *
+ * Yuko jumps as the enhanced gameplay has her (valis2/gameplay.h), unless the
+ * settings choose the classic one, the game's own (valis2_dev --gameplay
+ * classic: the references); the choice applies at once, even over a game.
+ *
  * Built twice:
  *  - valis2, the game: no command line; it opens on its menu (a game, the
  *    music mode, the settings), which also opens over a game (Esc or
@@ -63,6 +67,7 @@
 #include "native/native.h"
 #include "sound/sound.h"
 #include "v2_version.h"
+#include "valis2/gameplay.h"
 #include "valis2/phase.h"
 #include "valis2/valis2.h"
 #include "video/video.h"
@@ -152,6 +157,7 @@ typedef struct options {
     bool trace;
     bool fast_disk;
     bool instant_loading; /* loads take no time, nothing waited for (--original-loading: off) */
+    bool enhanced_gameplay; /* Yuko's enhanced jumps (--gameplay classic: off) */
     bool sound;
     unsigned volume; /* percent */
     const char *wav_path;
@@ -221,6 +227,10 @@ static void print_usage(void)
         "  --fast-disk        with --original-loading: disk accesses take no time (the\n"
         "                     game uses its loading times as delays, the opening most of\n"
         "                     all)\n"
+        "  --gameplay MODE    enhanced (default, as valis2): Yuko's jumps leave the ground\n"
+        "                     at once, rise and fall under a gravity, are steered in the\n"
+        "                     air and cut short by letting up go (the rewritten routines\n"
+        "                     running); classic: the game's own jumps\n"
         "  --stage N          the main program starts at stage N, 1 to 9 or 13 to 16 (its\n"
         "                     own development feature; acts 1 to 6 begin at stages 1, 4,\n"
         "                     7, 9, 13 and 16)\n"
@@ -310,7 +320,7 @@ static bool needs_value(const char *arg)
         "--trace",    "--save-dir",  "--press",      "--capture", "--screenshot",
         "--font-dir", "--cgrom",     "--raw-screenshot", "--layers",  "--patch",
         "--capture-every", "--dump-ram", "--record", "--replay", "--wav", "--volume", "--stage",
-        "--dump-memory", "--rewrites", "--lang", "--lang-dir", "--subtitles"};
+        "--dump-memory", "--rewrites", "--lang", "--lang-dir", "--subtitles", "--gameplay"};
 
     for (size_t i = 0; i < V2_ARRAY_COUNT(with_value); ++i) {
         if (strcmp(arg, with_value[i]) == 0) {
@@ -425,6 +435,12 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                 opt->replay_path = value;
             } else if (strcmp(arg, "--wav") == 0) {
                 opt->wav_path = value;
+            } else if (strcmp(arg, "--gameplay") == 0) {
+                if (strcmp(value, "enhanced") != 0 && strcmp(value, "classic") != 0) {
+                    fprintf(stderr, "error: --gameplay takes enhanced or classic\n");
+                    return PARSE_ERROR;
+                }
+                opt->enhanced_gameplay = strcmp(value, "enhanced") == 0;
             } else if (strcmp(arg, "--rewrites") == 0) {
                 if (strcmp(value, "check") == 0 || strcmp(value, "probe") == 0 ||
                     strcmp(value, "run") == 0 || strcmp(value, "run-check") == 0 ||
@@ -672,6 +688,7 @@ typedef struct session {
     char subtitles_language[V2_LANGUAGE_CODE]; /* that of the subtitles */
     bool fast;
     bool stop_logged;
+    bool enhanced;          /* Yuko's enhanced jumps in effect (valis2/gameplay.h) */
     bool frame_silent;      /* the sound of the frame just run is silent (or nobody hears it) */
     bool blank;             /* black and silent: the frames run as fast as they can (blank.h) */
     uint64_t blank_start;   /* the frame where it began */
@@ -929,7 +946,7 @@ static uint64_t recording_end(const v2_input_log *log)
 }
 
 /* Settings that change the course of the game, kept with a recording and checked on replay. */
-enum { COURSE_OPTIONS = 10 };
+enum { COURSE_OPTIONS = 11 };
 
 typedef struct course_option {
     const char *name;
@@ -964,6 +981,8 @@ static void course_options(const session *s, course_option out[COURSE_OPTIONS])
     out[9] = (course_option){"loading", "original", ""};
     SDL_snprintf(out[9].value, sizeof out[9].value, "%s",
                  opt->instant_loading ? "instant" : "original");
+    out[10] = (course_option){"gameplay", "classic", ""};
+    SDL_snprintf(out[10].value, sizeof out[10].value, "%s", s->enhanced ? "enhanced" : "classic");
 }
 
 static bool start_inputs(session *s, char *message, size_t capacity)
@@ -1618,6 +1637,26 @@ static void start_language(session *s)
     v2_language_close(&language);
 }
 
+/*
+ * Yuko's jumps (valis2/gameplay.h): enhanced only when the rewritten
+ * routines run (they make them); HOW tells the log where the choice comes
+ * from.
+ */
+static void set_gameplay(session *s, bool enhanced, const char *how)
+{
+    const options *opt = s->opt;
+    const bool running =
+        s->native != NULL && opt->rewrites && opt->run_rewrites && !opt->native_check;
+
+    s->enhanced = enhanced && running;
+    v2_gameplay_set_enhanced(s->enhanced);
+    V2_LOGI(LOG_TAG, "gameplay%s: %s", how,
+            s->enhanced ? "enhanced (Yuko's jumps under a gravity, steered in the air, cut short "
+                          "by letting up go)"
+            : enhanced  ? "classic (the enhanced jumps need the rewritten routines running)"
+                        : "classic (the game's own jumps)");
+}
+
 static bool start_session(session *s, const options *opt, char *message, size_t capacity)
 {
     char save_dir[PATH_CAPACITY];
@@ -1690,6 +1729,7 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
     if (!start_native(s, message, capacity)) {
         return false;
     }
+    set_gameplay(s, opt->enhanced_gameplay, "");
     if (!v2_hle_boot(s->hle)) {
         SDL_snprintf(message, capacity, "The game could not be started: %s. See the log file.",
                      v2_hle_stop_reason(s->hle));
@@ -2081,6 +2121,7 @@ static bool game_start(app *a, v2_menu_event how)
 
     *g = a->base;
     g->full_equipment = a->settings.full_equipment;
+    g->enhanced_gameplay = a->settings.enhanced_gameplay;
     if (!a->first_game) {
         /* What automates a run belongs to the first game only. */
         g->record_path = NULL;
@@ -2205,6 +2246,19 @@ static bool menu_event(app *a, v2_menu_event event)
         settings_keep(a);
         if (a->playing) {
             a->s->full_equipment = a->settings.full_equipment; /* at the next new game */
+            if (a->game.enhanced_gameplay != a->settings.enhanced_gameplay) {
+                char how[64];
+
+                /* At once, from the next frame. */
+                a->game.enhanced_gameplay = a->settings.enhanced_gameplay;
+                SDL_snprintf(how, sizeof how, " (the menu, frame %llu)",
+                             (unsigned long long)a->s->machine.raster.frame);
+                set_gameplay(a->s, a->game.enhanced_gameplay, how);
+                if (a->s->recording) {
+                    V2_LOGW("input", "the recording keeps the gameplay it started with: its replay "
+                                     "will not follow this game");
+                }
+            }
         }
         return true;
     default:
@@ -2632,6 +2686,7 @@ static void start_settings(app *a, options *opt)
                              V2_SETTINGS_VOLUME_STEP * V2_SETTINGS_VOLUME_STEP;
         a->settings.fullscreen = opt->fullscreen;
         a->settings.full_equipment = opt->full_equipment;
+        a->settings.enhanced_gameplay = opt->enhanced_gameplay;
         /* Windowed automated runs go on in the background. */
         a->pause_inactive = opt->max_frames == 0 && opt->replay_path == NULL && opt->press_count == 0;
         return;
@@ -2643,8 +2698,11 @@ static void start_settings(app *a, options *opt)
     } else {
         V2_LOGI(LOG_TAG, "settings: the defaults (no %s yet)", a->settings_path);
     }
-    V2_LOGI(LOG_TAG, "settings: language %s (texts and subtitles), opening %s, volume %u %%, %s%s",
-            a->settings.language, a->settings.skip_opening ? "skipped" : "played",
+    V2_LOGI(LOG_TAG,
+            "settings: gameplay %s, language %s (texts and subtitles), opening %s, volume %u %%, "
+            "%s%s",
+            a->settings.enhanced_gameplay ? "enhanced" : "classic", a->settings.language,
+            a->settings.skip_opening ? "skipped" : "played",
             a->settings.volume, a->settings.fullscreen ? "fullscreen" : "window",
             a->settings.full_equipment ? ", full equipment (cheat)" : "");
     opt->volume = a->settings.volume;
@@ -2784,6 +2842,7 @@ int main(int argc, char *argv[])
     opt.vsync = true;
     opt.window = true;
     opt.instant_loading = true;
+    opt.enhanced_gameplay = true;
     opt.trace = V2_DEVELOPER; /* the interpreter's trace: a development tool */
     opt.layers = V2_VIDEO_LAYER_ALL;
     opt.ram_mb = 2;

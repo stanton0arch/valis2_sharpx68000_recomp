@@ -3,6 +3,9 @@
  * a function, attached once (one entry per program and address). Whether
  * each rewrite does what its routine does is checked against the translated
  * code, on the game itself (the recordings replayed).
+ *
+ * And the model of the enhanced jumps (jump.h): their measures against the
+ * game's, their controls.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -12,10 +15,177 @@
 #include "valis2/act.h"
 #include "valis2/ending.h"
 #include "valis2/game.h"
+#include "valis2/gameplay.h"
+#include "valis2/jump.h"
 #include "valis2/scenery.h"
 #include "valis2/valis2.h"
 #include "valis2/visual.h"
 #include "valis2/yuko.h"
+
+/* A jump on flat ground: its height, its length, its frames (the control held HELD frames). */
+typedef struct flight {
+    int height;
+    int length;
+    int frames;
+    int first_rise; /* the dots of its first frame up */
+    int fastest_fall;
+} flight;
+
+static flight fly(int held, int direction, int32_t run_up)
+{
+    v2_jump_body b;
+    flight f = {0, 0, 0, 0, 0};
+    int x = 0;
+    int y = 0;
+
+    memset(&b, 0, sizeof b);
+    v2_jump_start(&b, run_up);
+    for (int frame = 1; frame < 200; ++frame) {
+        int dx;
+        int dy;
+
+        v2_jump_step(&b, direction, frame <= held, false, &dx, &dy);
+        x += dx;
+        y += dy;
+        if (frame == 1) {
+            f.first_rise = -dy;
+        }
+        f.fastest_fall = dy > f.fastest_fall ? dy : f.fastest_fall;
+        f.height = -y > f.height ? -y : f.height;
+        if (y >= 0 && frame > 1) {
+            f.length = x;
+            f.frames = frame;
+            break;
+        }
+    }
+    return f;
+}
+
+static void test_jump(void)
+{
+    v2_jump_body b;
+    flight full;
+    flight ahead;
+    flight run;
+    int previous = 0;
+    bool growing = true;
+
+    /* Held: as high as the game's jump (76 dots), at once, quicker than its 52 frames. */
+    full = fly(100, 0, 0);
+    CHECK(full.height >= 74 && full.height <= 78);
+    CHECK(full.first_rise >= 6);
+    CHECK(full.frames >= 40 && full.frames <= 50);
+    CHECK(full.length == 0);
+    CHECK(full.fastest_fall <= V2_JUMP_FALL_MAX / V2_JUMP_DOT);
+    /* Let go sooner: lower, the longer held the higher. */
+    for (int held = 1; held <= 16; ++held) {
+        const flight f = fly(held, 0, 0);
+
+        growing = growing && f.height >= previous && f.height <= full.height;
+        previous = f.height;
+    }
+    CHECK(growing);
+    CHECK(fly(1, 0, 0).height < 25);
+    /* Ahead from a standstill: as far as the game's (94 dots); a run-up: a little further. */
+    ahead = fly(100, 1, 0);
+    CHECK(ahead.length >= 90 && ahead.length <= 100);
+    run = fly(100, 1, 4 * V2_JUMP_DOT);
+    CHECK(run.length > ahead.length && run.length <= 110);
+    {
+        const int back = fly(100, -1, 0).length; /* to the dot (whole dots rounded down) */
+
+        CHECK(back <= -ahead.length + 1 && back >= -ahead.length - 1);
+    }
+
+    /* Turning round in the air: the other way at full speed within the jump. */
+    memset(&b, 0, sizeof b);
+    v2_jump_start(&b, 4 * V2_JUMP_DOT);
+    CHECK(b.vx == V2_JUMP_AIR_SPEED);
+    for (int frame = 0; frame < 14; ++frame) {
+        int dx;
+        int dy;
+
+        v2_jump_step(&b, -1, true, false, &dx, &dy);
+    }
+    CHECK(b.vx == -V2_JUMP_AIR_SPEED);
+    /* Nothing held: slowed down, not stopped at once. */
+    {
+        int dx;
+        int dy;
+
+        v2_jump_step(&b, 0, true, false, &dx, &dy);
+        CHECK(b.vx < 0 && b.vx > -V2_JUMP_AIR_SPEED);
+    }
+    /* Knocked back: no more rise, no more steering. */
+    {
+        int dx;
+        int dy;
+
+        v2_jump_step(&b, -1, true, true, &dx, &dy);
+        CHECK(b.vx == 0 && b.vy >= 0);
+    }
+    /* A ceiling stops the rise, a wall the move sideways, the ground the model. */
+    v2_jump_start(&b, V2_JUMP_AIR_SPEED);
+    v2_jump_ceiling(&b);
+    CHECK(b.vy == 0 && !b.held);
+    v2_jump_wall(&b);
+    CHECK(b.vx == 0);
+    v2_jump_land(&b);
+    CHECK(!b.airborne && !b.jumped && b.vy == 0);
+
+    /* The controls: a press jumps, holding does not jump again. */
+    memset(&b, 0, sizeof b);
+    CHECK(v2_jump_controls(&b, true));
+    v2_jump_start(&b, 0);
+    CHECK(!v2_jump_controls(&b, true));
+    v2_jump_land(&b);
+    CHECK(!v2_jump_controls(&b, true)); /* still held at the landing */
+    CHECK(!v2_jump_controls(&b, false));
+    /* A press in the air waits a few frames for the ground. */
+    v2_jump_start(&b, 0);
+    CHECK(!v2_jump_controls(&b, true));
+    CHECK(!v2_jump_controls(&b, false));
+    v2_jump_land(&b);
+    CHECK(v2_jump_controls(&b, false));
+    v2_jump_start(&b, 0);
+    CHECK(!v2_jump_controls(&b, true));
+    for (int frame = 0; frame < V2_JUMP_BUFFER_FRAMES; ++frame) {
+        v2_jump_controls(&b, false);
+    }
+    v2_jump_land(&b);
+    CHECK(!v2_jump_controls(&b, false)); /* too long ago */
+    /* Off a ledge: a press still jumps a few frames, then no more; no second jump. */
+    v2_jump_fall(&b, 4 * V2_JUMP_DOT);
+    CHECK(b.airborne && !b.jumped && b.vy == V2_JUMP_FALL_START && b.vx == 4 * V2_JUMP_DOT);
+    v2_jump_controls(&b, false);
+    CHECK(v2_jump_controls(&b, true));
+    v2_jump_start(&b, b.vx);
+    CHECK(b.vx == V2_JUMP_AIR_SPEED && b.vy == -V2_JUMP_SPEED);
+    CHECK(!v2_jump_controls(&b, false));
+    CHECK(!v2_jump_controls(&b, true)); /* jumped already */
+    v2_jump_fall(&b, 0);
+    for (int frame = 0; frame < V2_JUMP_COYOTE_FRAMES; ++frame) {
+        v2_jump_controls(&b, false);
+    }
+    CHECK(!v2_jump_controls(&b, true));
+    /* Walking off a ledge: the walk's speed kept sideways while held. */
+    v2_jump_fall(&b, 4 * V2_JUMP_DOT);
+    {
+        int dx;
+        int dy;
+
+        v2_jump_step(&b, 1, false, false, &dx, &dy);
+        CHECK(dx == 4 && dy == 2 && b.vx == 4 * V2_JUMP_DOT);
+    }
+
+    /* The choice of the program: classic by default, the body back on the ground when set. */
+    CHECK(!v2_gameplay_enhanced());
+    gameplay_body()->airborne = true;
+    v2_gameplay_set_enhanced(true);
+    CHECK(v2_gameplay_enhanced() && !gameplay_body()->airborne);
+    v2_gameplay_set_enhanced(false);
+    CHECK(!v2_gameplay_enhanced());
+}
 
 /* Whether the table holds every routine of a file's table. */
 static bool holds(const v2r_routine *all, size_t count, const v2r_routine *part, size_t n)
@@ -211,4 +381,5 @@ void test_valis2(void)
         CHECK(v2_valis2_routines(&again) == all);
         CHECK(again == count);
     }
+    test_jump();
 }

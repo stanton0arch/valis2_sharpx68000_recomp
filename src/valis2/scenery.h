@@ -173,6 +173,24 @@ void scenery_draw_edges(v2r_ctx *r);
 /* yuko_scenery.c */
 void yuko_move_in_scenery(v2r_ctx *r);
 
+/* What a move in the air met (yuko_move_airborne), and where it left Yuko. */
+typedef struct yuko_airborne_move {
+    bool wall;    /* a corner on her side: the move sideways stopped there */
+    bool ceiling; /* her head: the move up stopped there */
+    bool landed;  /* the ground under her feet: she stands */
+    int moved_x;  /* the dots she moved */
+    int moved_y;
+    int x; /* her place on the screen afterwards (the screen pushed) */
+    int y;
+} yuko_airborne_move;
+
+/*
+ * Yuko moved in the air by DX, DY dots (the enhanced jumps; RISING: up, a
+ * floor is passed sideways), against the map, then the screen pushed and her
+ * place kept within her limits.
+ */
+void yuko_move_airborne(v2r_ctx *r, int dx, int dy, bool rising, yuko_airborne_move *met);
+
 /* collisions.c */
 void object_under_yuko(v2r_ctx *r);
 void object_touches_yuko(v2r_ctx *r);

@@ -28,7 +28,8 @@ typedef enum item_id {
     ITEM_QUIT,
     ITEM_RESUME,
     ITEM_END_GAME,
-    ITEM_LANGUAGE, /* the choices of the settings, from here to ITEM_DISPLAY */
+    ITEM_GAMEPLAY, /* the choices of the settings, from here to ITEM_DISPLAY */
+    ITEM_LANGUAGE,
     ITEM_OPENING,
     ITEM_VOLUME,
     ITEM_DISPLAY,
@@ -49,6 +50,7 @@ static const char *const k_labels[] = {
     [ITEM_QUIT] = "Quit",
     [ITEM_RESUME] = "Resume",
     [ITEM_END_GAME] = "End this game",
+    [ITEM_GAMEPLAY] = "Gameplay",
     [ITEM_LANGUAGE] = "Language",
     [ITEM_OPENING] = "Opening",
     [ITEM_VOLUME] = "Volume",
@@ -66,8 +68,8 @@ static const item_id k_start_items[] = {ITEM_START, ITEM_MUSIC, ITEM_SETTINGS, I
                                         ITEM_QUIT};
 static const item_id k_game_items[] = {ITEM_RESUME, ITEM_SETTINGS, ITEM_CHEATS, ITEM_END_GAME,
                                        ITEM_QUIT};
-static const item_id k_settings_items[] = {ITEM_LANGUAGE, ITEM_OPENING, ITEM_VOLUME, ITEM_DISPLAY,
-                                           ITEM_BACK};
+static const item_id k_settings_items[] = {ITEM_GAMEPLAY, ITEM_LANGUAGE, ITEM_OPENING,
+                                           ITEM_VOLUME,   ITEM_DISPLAY,  ITEM_BACK};
 static const item_id k_cheats_items[] = {ITEM_ACT, ITEM_FULL_EQUIPMENT, ITEM_BACK};
 static const item_id k_game_cheats_items[] = {ITEM_REFILL_HEALTH, ITEM_END_SCENE,
                                               ITEM_FULL_EQUIPMENT, ITEM_BACK};
@@ -218,6 +220,9 @@ static v2_menu_event change(v2_menu *m, item_id item, int direction, bool wrap)
     v2_settings *s = m->settings;
 
     switch (item) {
+    case ITEM_GAMEPLAY:
+        s->enhanced_gameplay = !s->enhanced_gameplay;
+        return V2_MENU_EVENT_SETTINGS;
     case ITEM_LANGUAGE:
         change_language(m, direction);
         m->later = m->later || m->in_game;
@@ -249,7 +254,7 @@ static v2_menu_event change(v2_menu *m, item_id item, int direction, bool wrap)
 
 static bool is_choice(item_id item)
 {
-    return (item >= ITEM_LANGUAGE && item <= ITEM_DISPLAY) || item == ITEM_ACT ||
+    return (item >= ITEM_GAMEPLAY && item <= ITEM_DISPLAY) || item == ITEM_ACT ||
            item == ITEM_FULL_EQUIPMENT;
 }
 
@@ -259,6 +264,8 @@ static const char *value_of(const v2_menu *m, item_id item, char *out, size_t ca
     const v2_settings *s = m->settings;
 
     switch (item) {
+    case ITEM_GAMEPLAY:
+        return s->enhanced_gameplay ? "Enhanced" : "Classic";
     case ITEM_LANGUAGE:
         return language_name(m, s->language);
     case ITEM_OPENING:

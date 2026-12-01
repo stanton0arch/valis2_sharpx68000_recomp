@@ -4,6 +4,8 @@
  */
 #include "valis2/objects.h"
 
+#include "valis2/gameplay.h"
+
 enum {
     V_EVENT_TYPE = 0x098EE8, /* word: the type of the event object of the act */
     BANK_HEADER = 0x200,     /* a bank's table of offsets, then its scripts */
@@ -160,6 +162,9 @@ static void object_steps(v2r_ctx *r)
                 continue;
             }
         } else if (kind == 1) {
+            if (gameplay_skips_step(r)) {
+                continue; /* the crouch of an enhanced jump */
+            }
             object_action(r);
             if (o_rd16(r, V_OBJECT_ENDS) == 0) {
                 return;

@@ -25,8 +25,10 @@ static void test_settings(void)
     v2_settings_default(&s);
     CHECK_STR(s.language, "en");
     CHECK(!s.skip_opening && s.volume == 100 && !s.fullscreen && !s.full_equipment);
+    CHECK(s.enhanced_gameplay);
 
     /* Written and read back. */
+    s.enhanced_gameplay = false;
     strcpy(s.language, "ja");
     s.skip_opening = true;
     s.volume = 40;
@@ -35,6 +37,7 @@ static void test_settings(void)
     length = v2_settings_format(&s, text, sizeof text);
     CHECK(length > 0 && length < sizeof text);
     CHECK(strstr(text, "subtitles") == NULL && strstr(text, "pause_inactive") == NULL);
+    CHECK(strstr(text, "gameplay = \"classic\"") != NULL);
     v2_settings_default(&back);
     v2_settings_parse(&back, text, length);
     CHECK(v2_settings_equal(&s, &back));
@@ -48,12 +51,23 @@ static void test_settings(void)
                                   "volume = \"55\"\n"
                                   "fullscreen = \"maybe\"\n"
                                   "colour = \"blue\"\n"
+                                  "gameplay = \"fast\"\n"
                                   "skip_opening = \"on\"\n";
 
         v2_settings_default(&back);
         v2_settings_parse(&back, bad, sizeof bad - 1);
         CHECK_STR(back.language, "en");
         CHECK(back.volume == 100 && !back.fullscreen && back.skip_opening);
+        CHECK(back.enhanced_gameplay);
+    }
+    /* A file of an earlier version, without the gameplay: the enhanced one. */
+    {
+        static const char earlier[] = "language = \"ja\"\n"
+                                      "volume = \"50\"\n";
+
+        v2_settings_default(&back);
+        v2_settings_parse(&back, earlier, sizeof earlier - 1);
+        CHECK(back.enhanced_gameplay && back.volume == 50);
     }
     /* Not text at all. */
     v2_settings_default(&back);
@@ -124,13 +138,19 @@ static void test_menu_keys(void)
           V2_MENU_EVENT_QUIT);                                    /* from the start: no question */
     CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_NONE); /* nowhere to go back to */
 
-    /* The settings: the language (of the texts and the subtitles), the opening, the volume, the
-       display; back where the page was opened. */
+    /* The settings: the gameplay, the language (of the texts and the subtitles), the opening, the
+       volume, the display; back where the page was opened. */
     v2_menu_open(&m, false);
     press(&m, V2_MENU_DOWN, 2);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
     CHECK(menu_shows(&m, "SETTINGS") && menu_shows(&m, "Language"));
     CHECK(!menu_shows(&m, "Subtitles") && !menu_shows(&m, "background"));
+    CHECK(menu_shows(&m, "> Gameplay") && menu_shows(&m, "< Enhanced >"));
+    CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
+    CHECK(!s.enhanced_gameplay && menu_shows(&m, "< Classic >"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_SETTINGS);
+    CHECK(s.enhanced_gameplay);
+    v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
     CHECK_STR(s.language, "fr");
     v2_menu_press(&m, V2_MENU_LEFT);
@@ -196,6 +216,11 @@ static void test_menu_keys(void)
     CHECK(m.cursor == 2);
     v2_menu_press(&m, V2_MENU_UP);
     v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
+    CHECK(!s.enhanced_gameplay && !m.later); /* the gameplay: at once, over a game too */
+    v2_menu_press(&m, V2_MENU_LEFT);
+    CHECK(s.enhanced_gameplay);
+    v2_menu_press(&m, V2_MENU_DOWN);
     v2_menu_press(&m, V2_MENU_RIGHT);
     CHECK(m.later); /* the language: at the next game */
     v2_menu_press(&m, V2_MENU_BACK);

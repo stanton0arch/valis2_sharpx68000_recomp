@@ -432,6 +432,7 @@ Rewritten so far:
 | `music_mode.c` | The music mode's main program (MMODE): its picture read, unpacked and shown, then song after song its title (given by the driver) written in sprites, played on a trigger, never left (run only, never compared) (1 routine) |
 | `delays.h` | The busy waits of the game, timed as the 68000 takes them |
 | `phase.c` | The phase of the game, noted by the routines that start each part of it or read its controls (the opening, a cutscene, the window of a new game, another of its menus, the action, a visual scene): a note kept beside the machine, which neither changes the machine nor takes time, from which the program gives the game the host's keys and buttons (see [Running](#running)) |
+| `jump.c`, `gameplay.c` | The enhanced jumps (see [Running](#running)): their model (speeds and gravity in 1/256 of a dot, the rise cut short, steering and turning in the air, a press waiting for the ground, a jump just off a ledge), the program's choice of gameplay and the heroine's body in the air, kept beside the machine; used by `yuko_commands.c` (the jump started at a press, not ended by the direction held), `yuko.c` (her move in the air), `yuko_scenery.c` (that move against the map) and `objects.c` (the jump's crouch left out), only while the rewrites run |
 | `ending.c` | The ending (ENDING): its body (the scenes, the cast over a scrolling picture, the contest screen and its ticker, never left), the interpreter of its scenes (E_PACHI.ADT: an instant and a command), their pictures, mouths and voices, the text of the cast and of the ticker, the frame interrupt that scrolls the BG; the copies of the visual scenes' decoder and fades (26 routines) |
 
 ## Languages
@@ -506,10 +507,11 @@ During a game, Esc or Backspace (Back on a gamepad) opens the menu over it, the
 game waiting behind: go on, the settings, the cheats (the health refilled, the
 scene ended, the full equipment), the game ended (back to the start menu),
 quit. The game also waits while its window is in the background. The settings
-are the language (of the texts, and of the subtitles of the opening and the
-ending), the opening played or skipped, the volume, the window or fullscreen;
-the program keeps them from one launch to the next (`save/settings.dat`, not
-meant to be edited). The language and the opening apply to the next game. The
+are the gameplay (enhanced or classic jumps, below), the language (of the
+texts, and of the subtitles of the opening and the ending), the opening played
+or skipped, the volume, the window or fullscreen; the program keeps them from
+one launch to the next (`save/settings.dat`, not meant to be edited). The
+language and the opening apply to the next game, the others at once. The
 menu is drawn with the character ROM image's 16-dot fonts (as plain text
 without them). Keys in the menu: the arrows (or the D-pad and the left stick),
 Enter, Space or A to choose, Esc, Backspace, B, Start or Back to go back.
@@ -535,11 +537,34 @@ loading):
 model, the CPU time of the loading, the windows and the notice, the black
 silent screens); the references of the regression tests are replayed that way.
 
+The heroine's jumps are enhanced by default (`src/valis2/jump.h`,
+`gameplay.h`). The game builds a jump from steps of fixed speed in her
+action's script: three frames crouching, a rise of 4 dots a frame, a float at
+the top, a fall of 4 dots a frame at once; a jump ahead follows a fixed arc,
+the speed of a walk is lost as it starts, any other direction held ends it in
+a fall, and the sword waits for its end. With the enhanced gameplay, a jump
+leaves the ground at the frame of the press; it rises under a gravity, as high
+as the game's (76 dots), and falls faster and faster to a limit (5 dots a
+frame); letting up go cuts the rise short; the direction held steers her in
+the air (and turns her round) without ending the jump, and the speed she had
+is kept; a jump ahead goes as far as the game's from a standstill (94 dots), a
+little further with a run-up. A press a little before landing jumps at the
+landing, a press just after walking off a ledge still jumps, holding up does
+not jump again; the sword strikes at any time in the air and there is no
+landing pause. Her move in the air is made a few dots at a time against the
+map, each way on its own, down a row of 4 dots at a time with her feet tested
+at each, so that she lands where the game's fall stops her. The rewritten
+routines make it, only while they run (compared with the translated code, and
+in the scenes where she floats, she moves as the game makes her); the choice
+applies at once, even during a game. `valis2_dev --gameplay classic` keeps the
+game's own jumps (the references of the regression tests are replayed that
+way); a recording keeps the gameplay it was made with (option `gameplay`).
+
 `valis2_dev` is the same program run by its command line:
 
 ```
 valis2_dev [--rom DIR] [--patch FILE] [--lang CODE] [--lang-dir DIR] [--subtitles CODE]
-           [--original-loading] [--fast-disk]
+           [--original-loading] [--fast-disk] [--gameplay enhanced|classic]
            [--no-sound] [--volume N]
            [--skip-opening] [--stage N] [--dev-menu] [--full-equipment] [--music-mode]
            [--interpreter] [--native-check]

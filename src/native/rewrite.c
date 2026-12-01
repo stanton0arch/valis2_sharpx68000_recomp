@@ -2074,6 +2074,11 @@ bool v2r_instant_loading(const v2r_ctx *r)
     return r->slot != NULL && r->rs->instant_loading;
 }
 
+bool v2r_running(const v2r_ctx *r)
+{
+    return r->slot != NULL;
+}
+
 void v2r_watch(v2r_ctx *r, uint32_t listing)
 {
     v2_m68k_cpu *c = r->cpu;

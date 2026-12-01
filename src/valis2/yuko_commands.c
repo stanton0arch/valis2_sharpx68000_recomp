@@ -12,8 +12,18 @@
  * stroke (a table by action, a word each, 0: none); a landing after three
  * frames of fall gives action $0B. The action is the entry's plus the
  * facing less one.
+ *
+ * With the enhanced jumps (gameplay.h), a jump starts at a press of up only
+ * (or one made a little before landing, or a little after walking off a
+ * ledge), whatever Yuko was doing on the ground; up held is otherwise its
+ * side alone. In the air, a jump is not ended by the direction held, only by
+ * a turn (the fall's action, facing the other way), the sword (the strokes in
+ * the air, at any time) or a knock-back; on the ground again, a jump or a
+ * fall ends at once (no landing action).
  */
 #include "valis2/yuko.h"
+
+#include "valis2/gameplay.h"
 
 enum {
     DIRECTIONS = 0x098144,       /* (action, facing) by direction, with gravity */
@@ -31,7 +41,12 @@ enum {
     SHOT_LOW = 8,            /* the type's offset of weapon 4's shot of a stroke crouching */
     SECOND_SCREEN = 0x7D0,   /* added to an X spawned on the screen */
     WEAPON_LOW_SHOT = 4,
-    LEVEL_MAX = 4
+    LEVEL_MAX = 4,
+    JUMP_FIRST = 5, /* the jumps' actions: 5, 6 on the spot, 7, 8 ahead (odd: facing right) */
+    JUMP_LAST = 8,
+    AIR_FIRST = 0x17, /* the falls': $17, $18 straight, $19, $1A sideways */
+    AIR_LAST = 0x1A,
+    KEY_UP = 7 /* the direction up on the keypad (8), from 0; 6 and 8 its diagonals */
 };
 
 static uint16_t rd16(v2r_ctx *r, uint32_t address)
@@ -241,12 +256,17 @@ static bool action_may_hold(v2r_ctx *r, uint16_t action)
     return (action >= 1 && action <= 4) || action == 0xD || action == 0xE;
 }
 
-/* The action the direction held and the keys ask for, in D0. */
-static void yuko_choose_action(v2r_ctx *r, uint32_t table)
+/*
+ * The action the direction held and the keys ask for, in D0 (in the air,
+ * the direction through the air's table, unless AIR is false: a jump).
+ */
+static void choose_action(v2r_ctx *r, uint32_t table, bool air)
 {
     uint16_t action;
 
-    yuko_air_direction(r);
+    if (air) {
+        yuko_air_direction(r);
+    }
     wr16(r, V_LAST_DIRECTION, (uint16_t)v2r_d(r, 0));
     if (rd16(r, V_KNOCKED) != 0) {
         const uint16_t left = (uint16_t)(rd16(r, V_KNOCKED_FRAMES) - 1u);
@@ -280,6 +300,86 @@ static void yuko_choose_action(v2r_ctx *r, uint32_t table)
     }
 }
 
+static void yuko_choose_action(v2r_ctx *r, uint32_t table)
+{
+    choose_action(r, table, true);
+}
+
+static bool is_jump(uint16_t action)
+{
+    return action >= JUMP_FIRST && action <= JUMP_LAST;
+}
+
+static bool is_fall(uint16_t action)
+{
+    return action >= AIR_FIRST && action <= AIR_LAST;
+}
+
+/* The side of a direction of the keypad (0-8, 4: none): -1 left, 0, 1 right. */
+static int key_side(uint16_t key)
+{
+    return key % 3u == 0 ? -1 : key % 3u == 2 ? 1 : 0;
+}
+
+/*
+ * Whether the action running goes on in place of the new one D0 (the event
+ * object running), with the enhanced jumps.
+ */
+static bool enhanced_keeps(v2r_ctx *r, uint16_t action)
+{
+    const uint16_t running = rd16(r, V_YUKO_ACTION);
+    const bool holds = o_rd8(r, V_ACTION_HOLDS) != 0;
+
+    if (action == running) {
+        return true;
+    }
+    if (gameplay_body()->airborne) {
+        if (is_jump(running)) {
+            /* The jump goes on while Yuko faces the same way (the fall's action turns her). */
+            return is_fall(action) && ((running & 1u) != 0) == (rd16(r, V_YUKO_FACING) == 1);
+        }
+        return holds && action_may_hold(r, action);
+    }
+    /* On the ground: a jump or a fall ends there. */
+    return !is_jump(running) && !is_fall(running) && holds && action_may_hold(r, action);
+}
+
+/*
+ * A command of the enhanced jumps: the action asked for (a jump when JUMP,
+ * else the direction held, up as its side alone), then the event object
+ * spawned again for a new action, and a jump made.
+ */
+static void enhanced_command(v2r_ctx *r, uint32_t table, bool jump)
+{
+    const uint16_t key = (uint16_t)v2r_d(r, 0);
+    bool keep = false;
+
+    if (jump) {
+        v2r_set_d16(r, 0, (uint16_t)(KEY_UP + key_side(key)));
+    } else if (key >= KEY_UP - 1 && key <= KEY_UP + 1) {
+        v2r_set_d16(r, 0, (uint16_t)(key - 3u));
+    }
+    choose_action(r, table, !jump);
+    jump = jump && is_jump((uint16_t)v2r_d(r, 0)); /* not knocked back */
+    if (o_rd16(r, V_EVENT_RUNS) != 0) {
+        wr16(r, V_LANDED, 0);
+        keep = !jump && enhanced_keeps(r, (uint16_t)v2r_d(r, 0));
+        if (!keep) {
+            event_remove(r);
+        }
+    }
+    if (!keep) {
+        wr16(r, V_YUKO_ACTION, (uint16_t)v2r_d(r, 0));
+        yuko_fire(r);
+        event_spawn(r);
+    }
+    if (jump) {
+        v2_jump_body *b = gameplay_body();
+
+        v2_jump_start(b, b->vx);
+    }
+}
+
 /* Every object's frame, the banks of scripts as the act's frame has them. */
 static void objects_frame(v2r_ctx *r)
 {
@@ -297,6 +397,14 @@ static void objects_frame(v2r_ctx *r)
  */
 static void yuko_command(v2r_ctx *r)
 {
+    const bool enhanced = gameplay_enhanced(r);
+    bool jump = false;
+
+    if (enhanced) {
+        const uint16_t digit = rd16(r, V_DIRECTION_KEY);
+
+        jump = v2_jump_controls(gameplay_body(), digit == '7' || digit == '8' || digit == '9');
+    }
     wr16(r, V_POINTS_GAINED, 0);
     wr16(r, V_DEAD, 0);
     do {
@@ -308,6 +416,13 @@ static void yuko_command(v2r_ctx *r)
         wr16(r, V_PUSH_Y, 0);
         v2r_set_a(r, 0, table);
         v2r_set_d16(r, 0, (int16_t)key < 0 || key >= 10 ? NO_DIRECTION : key);
+        if (enhanced) {
+            enhanced_command(r, table, jump);
+            jump = false; /* once a frame */
+            yuko_magic(r);
+            objects_frame(r);
+            continue;
+        }
         keep = jump_goes_on(r, (uint16_t)v2r_d(r, 0));
         if (!keep) {
             yuko_choose_action(r, table);

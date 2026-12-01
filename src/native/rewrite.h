@@ -223,6 +223,11 @@ void v2r_loading_end(v2r_ctx *r);
  */
 bool v2r_instant_loading(const v2r_ctx *r);
 /*
+ * True while the routine runs in place of the translated code; false when it
+ * is compared with it (the game as it is, whatever the program's settings).
+ */
+bool v2r_running(const v2r_ctx *r);
+/*
  * The routine gets to a listing address the system software may watch (the
  * watcher is then called, as the CPU would before the instruction there);
  * compared, nothing.

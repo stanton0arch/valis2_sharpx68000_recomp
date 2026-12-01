@@ -16,7 +16,7 @@ Run valis2.exe. It opens on its menu:
 
   Start the game    the game, with the settings below
   Music mode        the game's own music mode
-  Settings          language, opening, volume, display
+  Settings          gameplay, language, opening, volume, display
   Cheats            the game's own developer functions: a game started at
                     one of its six acts, or every weapon, suit and magic at
                     each new game (Full equipment)
@@ -29,6 +29,8 @@ or quit. The game also waits while its window is not in front.
 
 Settings, kept from one launch to the next:
 
+  Gameplay          Enhanced (Yuko's jumps, see below) or Classic (the
+                    game's own jumps); it applies at once, even during a game
   Language          the language of the texts and of the subtitles of the
                     opening and the ending (English; Japanese: the original
                     texts, no subtitles; another one when its folder is in
@@ -68,6 +70,15 @@ Gamepads (any of them; buttons named as on an Xbox pad):
   Start             the equipment screen
   Back              the menu
   RB                fullscreen
+
+The jumps, with the Enhanced gameplay: Yuko leaves the ground as soon as
+up (or A, LT) is pressed, and rises and falls under a gravity, as high and
+as far as in the game. Let go early for a small jump; the direction held
+steers her in the air and turns her round, and the speed she had is kept.
+The sword strikes at any time in the air. A jump pressed a little before
+landing is made at the landing, and one pressed just after walking off a
+ledge is still made; holding up does not jump again. The Classic gameplay
+keeps the game's own jumps: a crouch first, then a fixed path.
 
 In the equipment screen and the game's other windows: up and down choose,
 Space, X, A or RT take, Z, Enter, B or Start go back (and leave).

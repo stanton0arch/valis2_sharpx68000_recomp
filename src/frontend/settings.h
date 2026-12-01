@@ -4,8 +4,8 @@
  * be edited: a value it does not understand is the default again).
  *
  * The settings that change the course of the game (the language, the
- * opening) apply when a game starts; the others (volume, fullscreen) at once;
- * the full equipment at the next window of a new game.
+ * opening) apply when a game starts; the others (the gameplay, volume,
+ * fullscreen) at once; the full equipment at the next window of a new game.
  */
 #ifndef V2_FRONTEND_SETTINGS_H
 #define V2_FRONTEND_SETTINGS_H
@@ -21,6 +21,7 @@ enum {
 #define V2_SETTINGS_FILE_NAME "settings.dat"
 
 typedef struct v2_settings {
+    bool enhanced_gameplay;          /* Yuko's enhanced jumps (valis2/gameplay.h), else classic */
     char language[V2_SETTINGS_CODE]; /* the language of the texts, and of the subtitles */
     bool skip_opening;               /* the game started without its opening */
     unsigned volume;                 /* percent, a multiple of V2_SETTINGS_VOLUME_STEP */
