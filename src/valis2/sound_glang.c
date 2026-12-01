@@ -77,9 +77,23 @@ enum {
     G_HANDLER_END = 0x04A288,   /* the DMA end handler */
     G_HANDLER_ERROR = 0x04A268, /* the DMA error handler */
     G_DELAYS = 0x04A164,        /* words: delay loops before a sample, by rate */
-    G_SONG_LOAD = 0x0494E6,     /* loads the song (DOS: not rewritten) */
+    G_SONG_LOAD = 0x0494E6,     /* loads the song (below: DOS calls) */
     G_TRACK_BANK_LOAD = 0x049428,
     G_EFFECT_BANK_LOAD = 0x049558
+};
+
+/* The files of the driver, read through the DOS. */
+enum {
+    G_SONG_NAMES = 0x04E8B4,   /* longs: the file of each music */
+    G_BANK_NAMES = 0x04E964,   /* longs: the file of each bank of samples */
+    G_FILE_HANDLE = 0x05E9C2,  /* word: the file being read */
+    G_SONG_SIZE = 0x05E9C4,    /* 4 bytes read first: the song's size in bytes 2-3 (low first) */
+    G_SONG_DATA = 0x05E9C8,
+    G_TRACK_BANK_DATA = 0x062C2C, /* the track's samples: $3E0 bytes of header, then the data */
+    G_DOS_SONG_OPEN = 0x049500,
+    G_DOS_SONG_SIZE = 0x049520,
+    G_DOS_SONG_READ = 0x049546,
+    G_DOS_SONG_CLOSE = 0x049552
 };
 
 /* What the script engine's routines use. */
@@ -1328,6 +1342,119 @@ static void command_driver_stop(v2r_ctx *r)
     driver_stop_call(r, v2r_a(r, 7) - CALL);
 }
 
+/* A bank of samples: the header read first, its entries packed, the rest read after them. */
+typedef struct bank_file {
+    uint32_t data;      /* where it is read */
+    uint32_t header;    /* bytes of header: $20, then the entries of $14 bytes */
+    unsigned entries;
+    uint32_t dos_open;  /* the DOS calls of the routine */
+    uint32_t dos_header;
+    uint32_t dos_rest;
+    uint32_t dos_close;
+} bank_file;
+
+static const bank_file k_track_bank = {G_TRACK_BANK_DATA, 0x3E0, 48,
+                                       0x049446, 0x049468, 0x0494D0, 0x0494DC};
+static const bank_file k_effect_bank = {G_EFFECT_BANK, 0x110, 12,
+                                        0x04957E, 0x0495A0, 0x049608, 0x049614};
+
+/* _READ of the file being read: so many bytes to an address. */
+static void file_read(v2r_ctx *r, uint32_t to, uint32_t bytes, uint32_t call)
+{
+    v2r_push32(r, bytes);
+    v2r_push32(r, to);
+    v2r_push16(r, rd16(r, G_FILE_HANDLE));
+    v2r_dos(r, call);
+    v2r_drop(r, 10);
+}
+
+/* _OPEN for reading of the file named by a table, by the number in a word; the handle kept. */
+static bool file_open(v2r_ctx *r, uint32_t names, uint32_t number, uint32_t call)
+{
+    const uint32_t index = (uint16_t)(rd16(r, number) << 2);
+    uint32_t handle;
+
+    v2r_set_d(r, 0, index);
+    v2r_set_a(r, 1, rd32(r, names + (uint32_t)(int32_t)(int16_t)index));
+    v2r_push16(r, 0);
+    v2r_push32(r, v2r_a(r, 1));
+    handle = v2r_dos(r, call);
+    v2r_drop(r, 6);
+    wr16(r, G_FILE_HANDLE, (uint16_t)handle);
+    return (handle & 0x80000000u) == 0;
+}
+
+static void file_close(v2r_ctx *r, uint32_t call)
+{
+    v2r_push16(r, rd16(r, G_FILE_HANDLE));
+    v2r_dos(r, call);
+    v2r_drop(r, 2);
+}
+
+/*
+ * $049428, $049558 (registers kept): the bank of the number MKLOAD set read.
+ * Its header first: of its entries, those in use (first byte not 0) are
+ * moved down to follow one another, and their offsets lowered by the room
+ * the others took; the rest of the file (its size in the header's second
+ * long, the header apart) read after the last one kept.
+ */
+static void bank_load(v2r_ctx *r)
+{
+    const bank_file *bank = v2r_data(r);
+    const registers kept = keep(r);
+    uint32_t to = bank->data + 0x20u;
+    uint32_t from = to;
+    uint32_t moved;
+    uint8_t used = 0;
+    unsigned count;
+
+    if (!file_open(r, G_BANK_NAMES, G_TRACK_BANK_NUMBER, bank->dos_open)) {
+        put_back(r, &kept, ALL_REGISTERS);
+        return;
+    }
+    file_read(r, bank->data, bank->header, bank->dos_header);
+    for (unsigned i = 0; i < bank->entries; ++i, from += 0x14u) {
+        if (rd8(r, from) == 0) {
+            continue;
+        }
+        if (from != to) {
+            for (int b = 0x13; b >= 0; --b) {
+                wr8(r, to + (uint32_t)b, rd8(r, from + (uint32_t)b));
+            }
+        }
+        ++used;
+        to += 0x14u;
+    }
+    /* MOVEQ #entries,D1; SUB.B used,D1; MULU.W #$14,D1; then DBRA from used - 1 (byte). */
+    moved = (uint32_t)(uint8_t)(bank->entries - used) * 0x14u;
+    count = (uint8_t)(used - 1u) + 1u;
+    for (uint32_t offset = bank->data + 0x24u; count > 0; --count, offset += 0x14u) {
+        wr32(r, offset, rd32(r, offset) - moved);
+    }
+    file_read(r, to, rd32(r, bank->data + 2u) - bank->header, bank->dos_rest);
+    file_close(r, bank->dos_close);
+    put_back(r, &kept, ALL_REGISTERS);
+}
+
+/*
+ * $0494E6: the song of the number MSTART set read (D0 and A1 left as its
+ * calls leave them): its first 4 bytes, then the rest of its size (bytes 2-3,
+ * low first, the 4 included).
+ */
+static void song_load(v2r_ctx *r)
+{
+    uint32_t size;
+
+    if (!file_open(r, G_SONG_NAMES, G_MUSIC_NUMBER, G_DOS_SONG_OPEN)) {
+        return;
+    }
+    file_read(r, G_SONG_SIZE, 4, G_DOS_SONG_SIZE);
+    size = (uint16_t)(((uint32_t)rd8(r, G_SONG_SIZE + 3u) << 8 | rd8(r, G_SONG_SIZE + 2u)) - 4u);
+    v2r_set_d(r, 0, size);
+    file_read(r, G_SONG_DATA, size, G_DOS_SONG_READ);
+    file_close(r, G_DOS_SONG_CLOSE);
+}
+
 /* The routines above as the game calls them: their return address on the stack. */
 #define AT_STACK(fn)                                                                               \
     static void fn##_routine(v2r_ctx *r)                                                           \
@@ -1422,6 +1549,13 @@ const v2r_routine v2_sound_glang[] = {
     GR(0x042D34, driver_start, 0, false),
     G(0x040D6A, command_driver_start, 0, false),
     G(0x040D70, command_driver_stop, 0, false),
+    /* Made of DOS calls, never comparable: attached only while the rewrites run. */
+    {"GLANG", G_TRACK_BANK_LOAD, bank_load, "glang_track_bank_load", &k_track_bank, 0, false, 0,
+     false, true},
+    {"GLANG", G_SONG_LOAD, song_load, "glang_song_load", NULL, V2R_D0 | V2R_A1, false, 0, false,
+     true},
+    {"GLANG", G_EFFECT_BANK_LOAD, bank_load, "glang_effect_bank_load", &k_effect_bank, 0, false, 0,
+     false, true},
 };
 
 const size_t v2_sound_glang_count = sizeof v2_sound_glang / sizeof v2_sound_glang[0];

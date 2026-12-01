@@ -42,15 +42,21 @@ static bool is_image_name(const char *name)
 
 bool v2_disk_set_find_rom_dir(char *out, size_t capacity)
 {
-    static const char *const relative[] = {"rom", "../rom", "../../rom", "../../../rom",
+    static const char *const relative[] = {"../rom", "../../rom", "../../../rom",
                                            "../../../../rom"};
     char exe_dir[V2_PATH_CAPACITY];
     char candidate[V2_PATH_CAPACITY];
+    const bool have_exe_dir = v2_fs_executable_dir(exe_dir, sizeof exe_dir);
 
+    /* Next to the executable first: a folder ready to play run from anywhere. */
+    if (have_exe_dir && v2_path_join(candidate, sizeof candidate, exe_dir, "rom") &&
+        v2_fs_is_dir(candidate)) {
+        return v2_fs_absolute(candidate, out, capacity);
+    }
     if (v2_fs_is_dir("rom")) {
         return v2_fs_absolute("rom", out, capacity);
     }
-    if (!v2_fs_executable_dir(exe_dir, sizeof exe_dir)) {
+    if (!have_exe_dir) {
         return false;
     }
     for (size_t i = 0; i < V2_ARRAY_COUNT(relative); ++i) {

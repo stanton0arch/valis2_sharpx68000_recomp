@@ -3,7 +3,7 @@
 A native recompilation of *Mugen Senshi Valis II* (Telenet, 1989) for the
 Sharp X68000, targeting Windows first.
 
-The project is at an early stage. Five programs exist so far:
+The programs:
 
 - `valis2_extract` reads the original disk images, extracts and identifies
   their contents and writes an inventory;
@@ -13,13 +13,20 @@ The project is at an early stage. Five programs exist so far:
 - `valis2_reasm` assembles those sources with vasm and checks that every
   rebuilt program is identical to the original;
 - `valis2_recomp` translates the game's 68000 programs into C, at build time;
-- `valis2` boots the game from the disk images and runs the native code of its
-  programs (or interprets them on a 68000 interpreter), with the X68000 system
-  software (IOCS and Human68k DOS calls) reimplemented in C, draws the picture
-  line by line as the X68000 video circuits do (text, graphic, sprite and BG
-  layers) and plays its music, sound effects and voices (YM2151 FM synthesis
-  and MSM6258 ADPCM). It logs every service or register the game uses that is
-  not handled, and records which instructions ran on the interpreter.
+- `valis2` is the game: it boots the game from the disk images and runs the
+  game's code rewritten in C (or the native code translated from it, or a 68000
+  interpreter), with the X68000 system software (IOCS and Human68k DOS calls)
+  reimplemented in C, draws the picture line by line as the X68000 video
+  circuits do (text, graphic, sprite and BG layers) and plays its music, sound
+  effects and voices (YM2151 FM synthesis and MSM6258 ADPCM). It takes no
+  options: it opens on its menu (a game, the music mode, the settings), which
+  also opens over a game, and keeps the settings chosen;
+- `valis2_dev` is the same program run by its command line, for automated
+  runs, recordings and diagnosis: it logs every service or register the game
+  uses that is not handled, and records which instructions ran on the
+  interpreter;
+- `valis2_lang` writes the language files from the disk images and the
+  English translation patch.
 
 ## Game data
 
@@ -51,7 +58,8 @@ ctest --test-dir build/release
 ```
 
 The executables and `SDL3.dll` are written to `build/release/bin/`. Use the
-`debug` preset for a debug build. The unit tests need no game data.
+`debug` preset for a debug build. The unit tests need no game data. `valis2`
+is a windowed program (no console); `valis2_dev` is a console program.
 
 When the disk images are in the `rom` directory at build time (or in the
 directory given by the CMake variable `V2_ROM_DIR`), the build translates the
@@ -60,6 +68,26 @@ game's programs into C with `valis2_recomp` and compiles them into `valis2`
 derive from the game's code: they are never versioned or distributed. Without
 the images, or with `-DV2_NATIVE=OFF`, `valis2` has no native code and
 interprets the game.
+
+### A folder ready to play
+
+```
+cmake --build --preset release --target valis2_package
+```
+
+makes `build/release/package/Valis2/`, a folder that runs from anywhere:
+`valis2.exe`, `SDL3.dll`, the disk images (`rom/`), the three Shinonome fonts
+the game's texts are drawn with (`fonts/`), the languages (`lang/`), the
+licences of what it holds (`licenses/`) and a `README.txt` for the player. It
+needs, at build time, the disk images in `rom/` (the native code and the
+languages are made from them), the English translation patch for English (see
+[Languages](#languages)) and the packages of `third_party/` (the fonts from
+`third_party/bdf`, or `-DV2_FONT_DIR=<path>`). Making it again keeps what the
+player made there (`save/`, `screenshots/`, the log).
+
+The folder holds the game's data and the code translated from it: it is for
+the use of whoever made it from their own disk images, and is never to be
+distributed.
 
 ## Extracting the disk images
 
@@ -112,12 +140,12 @@ Neither the listings, the report nor the sources are versioned: they are
 derived from the game.
 
 `valis2_disasm --raw FILE BASE START END` disassembles a memory image instead
-(for instance one saved by `valis2 --dump-ram`, whose BASE is 0), linearly from
+(for instance one saved by `valis2_dev --dump-ram`, whose BASE is 0), linearly from
 START to END (hexadecimal addresses), to the standard output: this shows code
 that only exists in memory, such as the programs a patch unpacks.
 
 `valis2_disasm --coverage TRACE` (repeatable) also reads execution traces
-written by `valis2` and adds two files:
+written by `valis2_dev` and adds two files:
 
 | File | Contents |
 |---|---|
@@ -289,10 +317,21 @@ including those that go to the system's stack after a return to user mode.
 With `--rewrites run` (the default, and `run-check`, which compares each
 routine first as above), the rewrites run in place of the translated code:
 each routine entered from the translated code runs its rewrite instead, and
-what it calls in C runs with it. The game then runs on the C. The translated
-code that remains is what reads files through the DOS (the starts of VBOOT and
-SND_XDRV, the files of the opening's sound driver) and the branch of GLANG's
-header: a whole walk through the game runs 183 translated instructions.
+what it calls in C runs with it. The game then runs on the C. The only
+translated code that remains is the branch of GLANG's header (an address the
+system software watches, which the boot program calls): a whole walk through
+the game runs one translated instruction.
+
+A rewrite makes a DOS call as the game's code does (`v2r_dos`): it pushes the
+call's arguments on the stack (`v2r_push16`, `v2r_push32`, then `v2r_drop`) and
+names the line-F instruction of the call in its program; the system software
+reads the call's number there and serves it as the game's own, a program it
+starts (`_EXEC`) running to its end in the meantime, and a call that ends the
+program (`_EXIT`, `_KEEPPR`) not coming back. That is how the boot program, the
+start of the sound driver, the files of the opening's driver and the
+developer's recording of the keys (`C:\KYSMP.DAT`) are rewritten; such
+routines cannot be compared (a DOS call cannot be made without its effects),
+so they are attached only while the rewrites run.
 
 A rewrite runs on a stack of its own (a fiber, `src/native/fiber.c`: the
 system's fibers on Windows, `ucontext` elsewhere). Its accesses go through the
@@ -355,7 +394,7 @@ Rewritten so far:
 | `display_libraries.c` | Where each copy of the display library keeps its things (62 routines in GLANG, 72 in VAL1, the two waits for the frame attached only while the rewrites run) |
 | `sound_driver.c` | The game's sound driver (SND_XDRV, and the copy of its core in ENDING): its commands (songs, ADPCM samples, FM effects, 32 functions), the music's tick (FM, rhythm and effect tracks: notes, voices, volumes, pan, detune, order lists), timer D (fades, FM effect steps, the OPM's timer watched), ADPCM through DMA channel 3, its installation and release; SND_XDRV's outer TRAP #0 handler (a music by number, unpacked from its archive) and ENDING's (35 routines in SND_XDRV, 36 in ENDING) |
 | `sound_drivers.c` | Where each copy of the game's driver keeps its things |
-| `sound_glang.c` | The opening's own driver (GLANG): 9 tracks (FM, ADPCM, FM percussion), voices with LFO, pitch in 32nds of a semitone, fade, ADPCM effects of two banks, supervisor mode around the chips; the routines its script engine calls (44 routines) |
+| `sound_glang.c` | The opening's own driver (GLANG): 9 tracks (FM, ADPCM, FM percussion), voices with LFO, pitch in 32nds of a semitone, fade, ADPCM effects of two banks, supervisor mode around the chips; the routines its script engine calls; its files read through the DOS (the songs, the banks of samples: run only) (47 routines) |
 | `sound_calls.c` | VAL1's calls to the game's driver, used by its script engine and its own code (14 routines) |
 | `objects.c` | VAL1's object engine (the acts): the 63 slots of objects in text VRAM, objects spawned (after a parent, with its fields), the frame of every object, its script found in one of five banks and its steps run (instant commands, then an action that lasts), the sprites left over hidden (18 routines) |
 | `object_commands.c` | The commands of the object scripts: fields set (kind, size, colour, palette, speed, direction, patterns of the frames, flags), loops, sounds, scenery scrolls, objects spawned, a direction aimed at Yuko or at an enemy, the list of the objects met, the actions and their durations (50 routines) |
@@ -383,13 +422,13 @@ Rewritten so far:
 | `yuko_death.c` | The scene played when Yuko dies: two figures of six sprites moved along lists of steps or toward points, a step every few frames (17 routines) |
 | `equipment.c` | The equipment screen: its three menus and their cursor (keys, or the mouse), the weapon, suit and magic chosen (a suit refused under the health lost), the suit's numbers, its pictures, palettes turned by a frame interrupt, the CRTC and screen set up and back (90 routines) |
 | `map_objects.c` | The objects placed on the map of a scene: the blocks that come into view at the edges looked at by the scanners of the scene, the objects found spawned (16 routines) |
-| `act_frame.c` | The act around its frame loop: a scene prepared (music, scroll margins, maps, objects, the screen faded in), the end of a frame (the scene's end, the developer keys, the wait for the frame, the scroll registers, the points), the pause, the way to and from the equipment screen, the HELP key's two modes, the sequence when Yuko dies; the frame loop itself (three starting frames, then the controls, F1, ESC and HELP, Yuko, the scroll, the objects, until the scene ends: run only, never compared) (60 routines) |
+| `act_frame.c` | The act around its frame loop: a scene prepared (music, scroll margins, maps, objects, the screen faded in), the end of a frame (the scene's end, the developer keys, the wait for the frame, the scroll registers, the points), the pause, the way to and from the equipment screen, the HELP key's two modes, the sequence when Yuko dies, the developer's recording of the keys (C:\KYSMP.DAT, DOS calls: run only); the frame loop itself (three starting frames, then the controls, F1, ESC and HELP, Yuko, the scroll, the objects, until the scene ends: run only, never compared) (65 routines) |
 | `game_flow.c` | VAL1's main loop (the screen and drives made ready, the start, then the scenes one after the other: run only, never compared), its start (the command line, the developer menu asked for, the disks, the sound effects loaded, the music mode asked for by the opening), the sequence of the scenes (a scene replayed after a death, what follows an act: its disks, its cutscene or its overlay), the save (the boot sector of disk B) and its menus, a check of the program's own data (50 routines) |
 | `developer_menu.c` | The developer menu (the scene to start from with its equipment, GAME-SKIP, VISUAL-SKIP, MUTEKI, written with the console) and the developer equipment (20 routines) |
 | `overlays.c` | An overlay loaded and run by VAL1; the disk reader that VAL1 and each overlay carry (the FAT and directory of a drive, a file read cluster after cluster, the disk asked for again after a read error: 6 copies; the reads tried again until they work, attached only while the rewrites run); the start shared by ACT3, ACT4, ACT5 and MMODE (vectors, video, palettes, the 31 kHz mode); the overlays' exception handlers (100 routines) |
 | `cutscene.c` | VAL1's script runner (the script read, compiled, run up to its end or a key), the picture commands, MODE, the special effects of TOKUSHU (a picture unrolled, a dissolve of filled rectangles, pages scrolled, a zoom whose column steps are written into its own code, a sample), BGMASK, the window scrolled up a line, the wait for RETURN when a window is full; the opening's start (69 routines in GLANG, 77 in VAL1) |
-| `boot.c` | VBOOT: its exception handlers and its switches to supervisor mode, and the same switches in SND_XDRV (7 routines; their starts, made of DOS calls, stay translated) |
-| `opening.c` | The opening's own routines (GLANG): its script (SAMPLE1.TXT) and its settings (CONFIG.TXT) read, its controls (4 routines; the files of its driver, read through the DOS, stay translated) |
+| `boot.c` | VBOOT, the boot program: its start (GLANG read through the DOS, unpacked and run, then SND_XDRV and VAL1 run by `_EXEC`), its exception handlers and its switches to supervisor mode; the start of SND_XDRV (its banner, its four files read through the DOS, its TRAP #0, `_KEEPPR`) and its same switches (10 routines; the starts and the file reader, made of DOS calls, run only) |
+| `opening.c` | The opening's own routines (GLANG): its script (SAMPLE1.TXT) and its settings (CONFIG.TXT) read, its controls (4 routines; the files of its driver, read through the DOS, are in `sound_glang.c`) |
 | `music_mode.c` | The music mode's main program (MMODE): its picture read, unpacked and shown, then song after song its title (given by the driver) written in sprites, played on a trigger, never left (run only, never compared) (1 routine) |
 | `delays.h` | The busy waits of the game, timed as the 68000 takes them |
 | `ending.c` | The ending (ENDING): its body (the scenes, the cast over a scrolling picture, the contest screen and its ticker, never left), the interpreter of its scenes (E_PACHI.ADT: an instant and a command), their pictures, mouths and voices, the text of the cast and of the ticker, the frame interrupt that scrolls the BG; the copies of the visual scenes' decoder and fades (26 routines) |
@@ -442,7 +481,8 @@ writes is read back and must give the same bytes. Neither the language files
 nor the native code are versioned: they hold the game's texts and the
 translators' work.
 
-`valis2 --lang CODE` (default `en`) takes the language from the `lang`
+The language of the texts is chosen in the menu of `valis2` (default English), or with
+`valis2_dev --lang CODE` (default `en`); it is taken from the `lang`
 directory next to the executable (or `--lang-dir DIR`); `--subtitles CODE`
 takes the subtitles of the opening and the ending from another language
 (default: that of the texts; `off`: none, the original scenes). A missing
@@ -457,23 +497,44 @@ texts and of the subtitles are kept with a recording (options `lang`,
 
 ## Running
 
+`valis2` takes no options. It opens on its menu: start the game, the music
+mode, the settings, the game's developer features (its developer menu, a game
+started at one of the six acts), quit. During a game, Backspace (or Back and
+Start together on a gamepad) opens the menu over it, the game waiting behind:
+go on, the settings, a picture of the screen saved, the game ended (back to the
+start menu), quit. The settings are the language of the texts and that of the
+subtitles (or none), the opening played or skipped, the volume, the window or
+fullscreen, and whether the game pauses while its window is in the background;
+the program keeps them from one launch to the next (`save/settings.dat`, not
+meant to be edited). The languages and the opening apply to the next game. The
+menu is drawn with the character ROM image's 16-dot fonts (as plain text
+without them). Keys in the menu: the arrows (or the D-pad and the left stick),
+Enter, Space or A to choose, Esc, Backspace or B to go back.
+
+`valis2_dev` is the same program run by its command line:
+
 ```
-valis2 [--rom DIR] [--patch FILE] [--lang CODE] [--lang-dir DIR] [--subtitles CODE]
-       [--fast-disk]
-       [--no-sound] [--volume N]
-       [--skip-opening] [--stage N] [--dev-menu] [--music-mode]
-       [--interpreter] [--native-check]
-       [--rewrites run|run-check|check|probe|off]
-       [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
-       [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
-       [--fullscreen] [--no-vsync] [--record FILE] [--replay FILE] [--frames N]
-       [--no-window] [--press FRAME:CODE[:N]] [--capture FRAME:FILE]
-       [--capture-every N:PREFIX] [--screenshot FILE] [--raw-screenshot FILE]
-       [--dump-ram FILE] [--dump-memory START:LENGTH:FILE] [--layers LIST]
+valis2_dev [--rom DIR] [--patch FILE] [--lang CODE] [--lang-dir DIR] [--subtitles CODE]
+           [--fast-disk]
+           [--no-sound] [--volume N]
+           [--skip-opening] [--stage N] [--dev-menu] [--music-mode]
+           [--interpreter] [--native-check]
+           [--rewrites run|run-check|check|probe|off]
+           [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
+           [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
+           [--fullscreen] [--no-vsync] [--record FILE] [--replay FILE] [--frames N]
+           [--no-window] [--press FRAME:CODE[:N]] [--capture FRAME:FILE]
+           [--capture-every N:PREFIX] [--screenshot FILE] [--raw-screenshot FILE]
+           [--dump-ram FILE] [--dump-memory START:LENGTH:FILE] [--layers LIST] [--menu]
 ```
 
-The disk images are found like the other tools find them (or given with
-`--rom`). Neither the IPL ROM nor Human68k is run: the boot program named by
+A game starts at once with these options (with `--menu`, the start menu
+first, the options staying those of every game started from it); the menu
+opens over it as in `valis2`, and nothing chosen there is kept. The rest of
+this section describes the options.
+
+The disk images are found next to the executable, then like the other tools
+find them (or given with `--rom`). Neither the IPL ROM nor Human68k is run: the boot program named by
 `TITLE.SYS` (VBOOT.X) is loaded the way Human68k starts a program, and every
 later program is loaded by the DOS `_EXEC` call from the virtual floppy
 drives. The game runs with two drives; disk changes are made automatically.
@@ -575,11 +636,12 @@ Outputs, next to the executable unless given on the command line:
 
 | File | Contents |
 |---|---|
-| `valis2.log` | the session: programs loaded, DOS calls, first use of each IOCS call, anything not handled, statistics, every I/O register accessed |
-| `valis2_trace.tsv` | instructions the interpreter executed, one per line (`MODULE<TAB>ADDRESS`), numbered as in the `valis2_disasm` listings; accumulated over sessions (with native code, it shows what still ran interpreted) |
+| `valis2.log` (`valis2_dev.log`) | the session: programs loaded, DOS calls, first use of each IOCS call, anything not handled, statistics, every I/O register accessed |
+| `valis2_trace.tsv` | `valis2_dev` only: instructions the interpreter executed, one per line (`MODULE<TAB>ADDRESS`), numbered as in the `valis2_disasm` listings; accumulated over sessions (with native code, it shows what still ran interpreted) |
 | `save/diskN.sectors` | sectors the game wrote to disk N (its saves); the image files are never modified |
-| `valis2_screenshot_NNN.png` | pictures saved with F12, at the logical resolution |
-| `valis2_vram_NNN.png` | raw views of the video memories saved with Shift+F12 (graphic page 0, and the whole text VRAM in a fixed palette); the log then lists the video registers and the displayed sprites |
+| `save/settings.dat` | `valis2` only: the settings chosen in its menu |
+| `screenshots/valis2_NNN.png` | `valis2`: pictures saved from the menu or with F12, at the logical resolution (`valis2_dev`: `valis2_screenshot_NNN.png` next to the executable) |
+| `valis2_vram_NNN.png` | `valis2_dev`: raw views of the video memories saved with Shift+F12 (graphic page 0, and the whole text VRAM in a fixed palette); the log then lists the video registers and the displayed sprites |
 
 The keyboard is the X68000 keyboard. The letter keys give the letter printed
 on them, as the host keyboard layout says (the game's letter combinations
@@ -591,12 +653,16 @@ directions (it never reads the X68000 cursor keys). Enter and Space are the
 two buttons of the game (Z and X too in its first program), Esc pauses it and
 F1 shows the equipment; X68000 keys missing on a PC keyboard are on Num Lock
 (CLR), the menu key (HELP, the 15/31 kHz switch of the game), Pause (BREAK)
-and Print Screen (COPY). Tab (held) runs as fast as possible, F12 saves a
-screenshot, F11 or Alt+Enter toggles fullscreen; close the window (or Alt+F4)
-to quit. The first two gamepads are joysticks 1 and 2: D-pad or left stick,
-bottom and left buttons for trigger A, right and top buttons for trigger B,
-Start for Esc and Back for F1; they can be plugged in at any time. The title
-bar shows the running program, the frame number, the frame rate and the speed.
+and Print Screen (COPY); Backspace opens the menu (the X68000 BS key is no
+longer given to the game). Tab (held) runs as fast as
+possible, F12 saves a screenshot, F11 or Alt+Enter toggles fullscreen; close
+the window (or Alt+F4) to quit. The first two gamepads are joysticks 1 and 2:
+D-pad or left stick, bottom and left buttons for trigger A, right and top
+buttons for trigger B, Start for Esc and Back for F1, both together for the
+menu (Start or Back is given to the game once held 4 frames, or for 4 frames
+once let go sooner, so that pressing both never reaches it); they can be
+plugged in at any time. The title bar of `valis2_dev` shows the running
+program, the frame number, the frame rate and the speed.
 
 `--record FILE` writes the inputs of a session (keys and joysticks, with the
 frame they change at) and `--replay FILE` plays them back: the emulation being
@@ -634,7 +700,7 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/font/` | The character ROM image: BDF font reader, ROM layout, Shift-JIS codes |
 | `src/lang/` | Languages: the language files, Shift-JIS and UTF-8 conversions (a table of JIS X 0208 kept in the sources), the texts of the main program, the scripts of the scenes, the texts of the ending and the pictures a language replaces, the codes given to characters the game's set lacks |
 | `src/hle/` | The system software in C: IOCS and DOS calls, processes and memory, virtual floppy drives, boot, start options of the game's programs, execution trace |
-| `src/frontend/` | Host layer: entry point, window, audio output, keyboard, gamepads, raw video memory view |
+| `src/frontend/` | Host layer: entry point (the program with its window, its games, its menu), window, audio output, keyboard, gamepads, raw video memory view; the menu and the settings (no SDL call) |
 | `tools/extract/` | The disk image extractor |
 | `tools/disasm/` | The program analyser and source generator, coverage of the analysis by execution traces |
 | `tools/reasm/` | The program rebuilder |
@@ -642,6 +708,7 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `tools/lang/` | The language files tool: the packed files of the English translation patch, the writing of the languages (texts, scripts, ending, pictures, each read back); the generator of the Shift-JIS table |
 | `tools/common/` | Shared by the tools: running another program |
 | `tests/` | Unit tests; `tests/cpu/` holds the sources of the 68000 test programs |
+| `cmake/` | The making of the folder ready to play, and its README |
 | `third_party/` | Locally provided third-party packages (not versioned) |
 
 ## Third-party components

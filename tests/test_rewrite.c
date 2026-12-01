@@ -1310,19 +1310,72 @@ enum {
     DONE = SYSTEM + 0x300, /* the return address of the runs: the system's hook stops the CPU */
     FILLED = 0x9000,       /* rw_fill's words */
     FILL_WORDS = 2000,
-    DELAYED = 0x5400
+    DELAYED = 0x5400,
+    LINE_F_ENTRY = SYSTEM + 0x200 + 2 * V2_VEC_LINE_F, /* where the DOS calls go */
+    DOS_READ_AT = 0x5600, /* a DOS call of the game ($FF3F), then one that ends it ($FF00) */
+    DOS_EXIT_AT = 0x5602
 };
 
 static v2_m68k_cpu *g_run_cpu;
+static v2_native *g_run_native;
 static unsigned g_watched;
+static uint32_t g_dos_at;    /* where the last DOS call's instruction was found */
+static bool g_dos_ended;     /* the program ended by a DOS call */
 
-/* The system's hook of the runs: TRAP #15 completed (D0 = $1234 + A1), DONE stops the CPU. */
+/*
+ * A DOS call as the system software serves it: its instruction where the
+ * return address stands for it (v2_native_return_site), its arguments at
+ * the user stack or above the frame. $FF3F: D0 = the long + the word that
+ * follows it, back after the instruction; $FF00: the program ends (the CPU
+ * stops).
+ */
+static void t_dos(v2_m68k_cpu *cpu)
+{
+    const uint32_t frame = cpu->a[7];
+    uint16_t sr;
+    uint32_t pc;
+    uint32_t args;
+    uint32_t at;
+    uint16_t opcode;
+
+    if (frame + 6u > RAM) {
+        cpu->halted = true;
+        return;
+    }
+    sr = v2_read_be16(g_mem.ram + frame);
+    pc = v2_read_be32(g_mem.ram + frame + 2);
+    args = (sr & V2_SR_S) ? frame + 6 : cpu->usp;
+    at = v2_native_return_site(g_run_native, pc + 2) - 2;
+    if (args + 6u > RAM || at + 2u > RAM) {
+        cpu->halted = true;
+        return;
+    }
+    opcode = v2_read_be16(g_mem.ram + at);
+    g_dos_at = at;
+    if (opcode == 0xFF00) {
+        g_dos_ended = true;
+        cpu->halted = true;
+        return;
+    }
+    cpu->d[0] = v2_read_be32(g_mem.ram + args) + v2_read_be16(g_mem.ram + args + 4);
+    v2_write_be32(g_mem.ram + frame + 2, pc + 2);
+    v2_m68k_return_from_exception(cpu);
+}
+
+/*
+ * The system's hook of the runs: TRAP #15 completed (D0 = $1234 + A1), a DOS
+ * call served (t_dos), DONE stops the CPU.
+ */
 static bool t_run_hook(void *context, v2_m68k_cpu *cpu, uint32_t pc)
 {
     (void)context;
     if (pc == TRAP15_ENTRY) {
         cpu->d[0] = 0x1234u + cpu->a[1];
         v2_m68k_return_from_exception(cpu);
+        return true;
+    }
+    if (pc == LINE_F_ENTRY) {
+        t_dos(cpu);
         return true;
     }
     cpu->halted = true;
@@ -1366,6 +1419,22 @@ static void rw_watching(v2r_ctx *r)
 {
     v2r_watch(r, 0x2000);
     v2r_watch(r, 0x2002);
+}
+
+/* A DOS call with a word and a long pushed, its result in D3. */
+static void rw_dos(v2r_ctx *r)
+{
+    v2r_push16(r, 7);
+    v2r_push32(r, 0x12345678u);
+    v2r_set_d(r, 3, v2r_dos(r, DOS_READ_AT));
+    v2r_drop(r, 6);
+}
+
+/* A DOS call that ends the program: nothing after it runs. */
+static void rw_dos_exit(v2r_ctx *r)
+{
+    v2r_dos(r, DOS_EXIT_AT);
+    v2r_set_d(r, 3, 0xDEAD);
 }
 
 typedef struct run_outcome {
@@ -1416,11 +1485,18 @@ static void run_call(uint32_t entry, const v2r_routine *routines, size_t count, 
     g_watched = 0;
     CHECK(v2_native_attach_rewrites(n, routines, count) == count);
     CHECK(v2_native_run_rewrites(n, compared));
+    g_run_native = n;
+    g_dos_at = 0;
+    g_dos_ended = false;
     v2_write_be32(g_mem.ram + STACK, DONE);
     v2_write_be32(g_mem.ram + 4 * (V2_VEC_AUTOVECTOR + 6), 0x2F80); /* toy_tick */
+    v2_write_be32(g_mem.ram + 4 * V2_VEC_LINE_F, LINE_F_ENTRY);
+    v2_write_be16(g_mem.ram + DOS_READ_AT, 0xFF3F);
+    v2_write_be16(g_mem.ram + DOS_EXIT_AT, 0xFF00);
     v2_write_be16(g_mem.ram + COUNT, 1);
     cpu.sr = sr;
     cpu.a[7] = STACK;
+    cpu.ssp = (sr & V2_SR_S) ? 0 : 0x7000u; /* in user mode, the system's stack */
     cpu.a[0] = 0x4000;
     cpu.d[0] = 0x11223344u;
     cpu.d[1] = 0x0000BEEFu;
@@ -1450,6 +1526,35 @@ static void run_call(uint32_t entry, const v2r_routine *routines, size_t count, 
     v2_native_destroy(n);
     v2_m68k_free(&cpu);
     g_run_cpu = NULL;
+    g_run_native = NULL;
+}
+
+/* DOS calls from a rewrite: the arguments pushed, the system's answer, the end of a program. */
+static void test_running_dos(void)
+{
+    const v2r_routine dos = {"TOY", 0x2000, rw_dos, "rw_dos", NULL, 0, false, 0, false, true};
+    const v2r_routine dos_exit = {"TOY", 0x2000, rw_dos_exit, "rw_dos_exit", NULL, 0, false, 0,
+                                  false, true};
+    run_outcome out;
+
+    /* Served as the game's own call at its instruction, back to the rewrite after it. */
+    run_call(0x2000, &dos, 1, false, V2_SR_S | 0x0700, 100000, false, &out);
+    CHECK(out.done && g_dos_at == DOS_READ_AT);
+    CHECK(out.o.cpu.d[3] == 0x12345678u + 7u && out.o.cpu.d[0] == out.o.cpu.d[3]);
+    CHECK(out.o.cpu.a[7] == STACK + 4 && out.o.cpu.sr == (V2_SR_S | 0x0700));
+    CHECK(v2_read_be32(out.o.memory.ram + STACK - 6) == 0x12345678u); /* the pushes, as made */
+    CHECK(v2_read_be16(out.o.memory.ram + STACK - 2) == 7);
+    /* From user mode: the arguments on the user stack, the frame on the system's. */
+    run_call(0x2000, &dos, 1, false, 0x0000, 100000, false, &out);
+    CHECK(out.done && out.o.cpu.d[3] == 0x12345678u + 7u && out.o.cpu.sr == 0);
+    /* Compared first (run-check): skipped, a DOS call cannot be compared; then it runs. */
+    run_call(0x2000, &dos, 1, true, V2_SR_S | 0x0700, 100000, false, &out);
+    CHECK(out.done && out.o.skipped == 1 && out.o.differed == 0);
+    CHECK(out.o.cpu.d[3] == 0x12345678u + 7u);
+    /* A call that ends the program: the exception of its own instruction, no coming back. */
+    run_call(0x2000, &dos_exit, 1, false, V2_SR_S | 0x0700, 100000, false, &out);
+    CHECK(g_dos_ended && g_dos_at == DOS_EXIT_AT && !out.done);
+    CHECK(out.o.cpu.d[3] != 0xDEAD);
 }
 
 static void test_running(void)
@@ -1563,6 +1668,7 @@ void test_rewrite(void)
     make_toy_entries();
     test_running();
     test_running_time();
+    test_running_dos();
     test_run_only();
     test_store();
     test_video_memory();

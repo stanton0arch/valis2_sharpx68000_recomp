@@ -17,8 +17,11 @@ struct v2_display {
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_Texture *texture;
+    SDL_Texture *layer; /* NULL without a layer */
     int max_width;
     int max_height;
+    int layer_width;
+    int layer_height;
     int aspect_num;
     int aspect_den;
     bool vsync;
@@ -190,6 +193,21 @@ v2_display *v2_display_create(const v2_display_config *config)
         V2_LOGD(LOG_TAG, "pixel-art scaling unavailable, using nearest neighbor");
         SDL_SetTextureScaleMode(display->texture, SDL_SCALEMODE_NEAREST);
     }
+    if (config->layer_width > 0 && config->layer_height > 0) {
+        display->layer_width = config->layer_width;
+        display->layer_height = config->layer_height;
+        display->layer =
+            SDL_CreateTexture(display->renderer, SDL_PIXELFORMAT_ARGB8888,
+                              SDL_TEXTUREACCESS_STREAMING, config->layer_width, config->layer_height);
+        if (display->layer == NULL) {
+            V2_LOGW(LOG_TAG, "no layer over the picture (the menu): %s", SDL_GetError());
+        } else {
+            SDL_SetTextureBlendMode(display->layer, SDL_BLENDMODE_BLEND);
+            if (!SDL_SetTextureScaleMode(display->layer, SDL_SCALEMODE_PIXELART)) {
+                SDL_SetTextureScaleMode(display->layer, SDL_SCALEMODE_NEAREST);
+            }
+        }
+    }
 
     {
         int px_w = 0;
@@ -218,6 +236,9 @@ void v2_display_destroy(v2_display *display)
     if (display->texture != NULL) {
         SDL_DestroyTexture(display->texture);
     }
+    if (display->layer != NULL) {
+        SDL_DestroyTexture(display->layer);
+    }
     if (display->renderer != NULL) {
         SDL_DestroyRenderer(display->renderer);
     }
@@ -228,7 +249,8 @@ void v2_display_destroy(v2_display *display)
 }
 
 void v2_display_present(v2_display *display, const uint32_t *pixels, int width, int height,
-                        int pitch, const char *const *overlay, int overlay_count)
+                        int pitch, const uint32_t *layer, const char *const *overlay,
+                        int overlay_count)
 {
     SDL_Renderer *renderer = display->renderer;
     SDL_Rect area;
@@ -239,18 +261,28 @@ void v2_display_present(v2_display *display, const uint32_t *pixels, int width, 
     area.y = 0;
     area.w = SDL_clamp(width, 1, display->max_width);
     area.h = SDL_clamp(height, 1, display->max_height);
-    SDL_UpdateTexture(display->texture, &area, pixels, pitch * (int)sizeof(uint32_t));
+    if (pixels != NULL) {
+        SDL_UpdateTexture(display->texture, &area, pixels, pitch * (int)sizeof(uint32_t));
+    }
+    if (layer != NULL && display->layer != NULL) {
+        SDL_UpdateTexture(display->layer, NULL, layer, display->layer_width * (int)sizeof(uint32_t));
+    }
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
     if (SDL_GetCurrentRenderOutputSize(renderer, &out_w, &out_h) && out_w > 0 && out_h > 0) {
         const SDL_FRect dst = fit_rect(out_w, out_h, display->aspect_num, display->aspect_den);
         SDL_FRect src;
 
-        src.x = 0.0f;
-        src.y = 0.0f;
-        src.w = (float)area.w;
-        src.h = (float)area.h;
-        SDL_RenderTexture(renderer, display->texture, &src, &dst);
+        if (pixels != NULL) {
+            src.x = 0.0f;
+            src.y = 0.0f;
+            src.w = (float)area.w;
+            src.h = (float)area.h;
+            SDL_RenderTexture(renderer, display->texture, &src, &dst);
+        }
+        if (layer != NULL && display->layer != NULL) {
+            SDL_RenderTexture(renderer, display->layer, NULL, &dst);
+        }
         draw_overlay(renderer, out_h, overlay, overlay_count);
     }
     SDL_RenderPresent(renderer);
@@ -270,6 +302,18 @@ void v2_display_toggle_fullscreen(v2_display *display)
     } else {
         V2_LOGW(LOG_TAG, "cannot change fullscreen state: %s", SDL_GetError());
     }
+}
+
+void v2_display_set_fullscreen(v2_display *display, bool fullscreen)
+{
+    if (v2_display_is_fullscreen(display) != fullscreen) {
+        v2_display_toggle_fullscreen(display);
+    }
+}
+
+bool v2_display_is_fullscreen(const v2_display *display)
+{
+    return (SDL_GetWindowFlags(display->window) & SDL_WINDOW_FULLSCREEN) != 0;
 }
 
 bool v2_display_is_minimized(const v2_display *display)

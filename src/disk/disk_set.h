@@ -36,8 +36,9 @@ typedef struct v2_disk_set {
 } v2_disk_set;
 
 /*
- * Finds the "rom" directory: in the current directory, then next to the
- * executable and up to four levels above it. Writes its absolute path.
+ * Finds the "rom" directory: next to the executable, in the current
+ * directory, then up to four levels above the executable. Writes its
+ * absolute path.
  */
 bool v2_disk_set_find_rom_dir(char *out, size_t capacity);
 

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.29)
 
 project(valis2_recomp
-    VERSION 0.27.0
+    VERSION 0.28.0
     DESCRIPTION "Native recompilation of Valis II for the Sharp X68000"
     LANGUAGES C CXX)
 
@@ -24,7 +24,6 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 
-option(V2_CONSOLE "Build the Windows executable as a console program (log visible live)" ON)
 option(V2_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(V2_BUILD_TESTS "Build the unit tests (run them with ctest)" ON)
 option(V2_NATIVE "Translate the game's programs into C when the disk images are present" ON)
@@ -63,6 +62,32 @@ endif()
 
 add_subdirectory(src)
 add_subdirectory(tools)
+
+# The folder ready to play, made locally from one's own disk images (cmake --build --preset
+# release --target valis2_package): never distributed, it holds the game's data and the code
+# translated from it.
+set(V2_FONT_DIR "${PROJECT_SOURCE_DIR}/third_party/bdf"
+    CACHE PATH "BDF fonts copied into the folder ready to play")
+set(V2_PACKAGE_DIR "${PROJECT_BINARY_DIR}/package/Valis2")
+add_custom_target(valis2_package
+    COMMAND "${CMAKE_COMMAND}"
+            "-DV2_PACKAGE_DIR=${V2_PACKAGE_DIR}"
+            "-DV2_EXE=$<TARGET_FILE:valis2>"
+            "-DV2_ROM_DIR=${V2_ROM_DIR}"
+            "-DV2_FONT_DIR=${V2_FONT_DIR}"
+            "-DV2_LANG_DIR=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/lang"
+            "-DV2_SDL3_DIR=${V2_SDL3_DIR}"
+            "-DV2_YMFM_DIR=${V2_YMFM_DIR}"
+            "-DV2_TRANSLATION_PATCH=${V2_TRANSLATION_PATCH}"
+            "-DV2_README=${PROJECT_SOURCE_DIR}/cmake/package_readme.txt"
+            "-DV2_VERSION=${PROJECT_VERSION}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/package.cmake"
+    DEPENDS valis2
+    COMMENT "Making the folder ready to play"
+    VERBATIM)
+if(TARGET valis2_languages)
+    add_dependencies(valis2_package valis2_languages)
+endif()
 
 if(V2_BUILD_TESTS)
     enable_testing()

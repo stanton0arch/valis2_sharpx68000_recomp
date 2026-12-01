@@ -92,6 +92,25 @@ void v2_audio_close(v2_audio *a)
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
+void v2_audio_pause(v2_audio *a)
+{
+    if (a == NULL || !a->started) {
+        return;
+    }
+    SDL_PauseAudioStreamDevice(a->stream);
+    SDL_ClearAudioStream(a->stream);
+    a->started = false;
+    a->average = a->target;
+}
+
+void v2_audio_set_volume(v2_audio *a, float volume)
+{
+    if (a != NULL) {
+        SDL_SetAudioStreamGain(a->stream, volume);
+        V2_LOGI(LOG_TAG, "volume %.0f %%", volume * 100.0);
+    }
+}
+
 void v2_audio_queue(v2_audio *a, const int16_t *samples, size_t frames, bool fast)
 {
     int queued;

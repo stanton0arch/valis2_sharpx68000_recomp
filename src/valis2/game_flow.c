@@ -78,7 +78,7 @@ enum {
     MENU_X = 0x08CF12,
     MENU_Y = 0x08CF18,
     MENU_CHOICE = 0x08CF08,
-    KYSMP_READ = 0x082ABE, /* translated: reads C:\KYSMP.DAT (DOS) */
+    KYSMP_READ = 0x082ABE, /* reads C:\KYSMP.DAT (DOS calls, act_frame.c) */
     FILE_NAME_PLAY = 0x097BB8,
     FILE_NAME_EFFECTS = 0x097BC6,
     FS_FOUND = 0x08C838, /* word: $FFFF when the file was not found */
@@ -1018,7 +1018,6 @@ static void val1_main(v2r_ctx *r)
 /* Long busy loops, files read, a whole cutscene or overlay: a larger budget. */
 #define LONG(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 300000000u, false, false}
 
-/* Not rewritten: $082ABE, which calls code kept in the data (a DOS call of KYSMP.DAT). */
 const v2r_routine v2_game_flow_table[] = {
     S(0x080000, val1_main),
     S(0x08008E, stage_kept),

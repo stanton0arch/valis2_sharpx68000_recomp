@@ -6,6 +6,15 @@
  * emulated frame at the frame rate the CRTC is programmed for). The window
  * shows the picture drawn line by line by the video renderer; the sound of
  * each frame goes to the audio device (and to a WAV file on request).
+ *
+ * Built twice:
+ *  - valis2, the game: no command line; it opens on its menu (a game, the
+ *    music mode, the settings), which also opens over a game (Backspace, or
+ *    Back and Start together on a gamepad), and keeps the settings chosen
+ *    in a file beside the saves;
+ *  - valis2_dev (V2_DEVELOPER): the same program, run by its command line
+ *    (automated runs, recordings, diagnosis); a game starts at once, the
+ *    menu opens over it (or first, with --menu) and nothing is kept.
  */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -27,7 +36,9 @@
 #include "frontend/display.h"
 #include "frontend/gamepad.h"
 #include "frontend/keymap.h"
+#include "frontend/menu.h"
 #include "frontend/preview.h"
+#include "frontend/settings.h"
 #include "game/patch.h"
 #include "hle/hle.h"
 #include "input/input.h"
@@ -44,10 +55,19 @@
 #include "valis2/valis2.h"
 #include "video/video.h"
 
+#ifndef V2_DEVELOPER
+#define V2_DEVELOPER 0
+#endif
+
 #define LOG_TAG "main"
+#if V2_DEVELOPER
+#define LOG_FILE_NAME "valis2_dev.log"
+#else
 #define LOG_FILE_NAME "valis2.log"
+#endif
 #define TRACE_FILE_NAME "valis2_trace.tsv"
 #define SAVE_DIR_NAME "save"
+#define SCREENSHOT_DIR_NAME "screenshots"
 #define CGROM_FILE_NAME "CGROM.DAT"
 
 enum {
@@ -57,8 +77,15 @@ enum {
     FAST_FRAMES_PER_UPDATE = 16,
     MAX_PRESSES = 64,
     MAX_CAPTURES = 64,
-    PRESS_FRAMES = 6,      /* how long a scripted key stays down */
-    CHECKPOINT_PERIOD = 64 /* frames between two state hashes of a recording */
+    PRESS_FRAMES = 6,       /* how long a scripted key stays down */
+    CHECKPOINT_PERIOD = 64, /* frames between two state hashes of a recording */
+    /*
+     * A gamepad's Start or Back is given to the game (ESC, F1) once held so
+     * many frames, or for so many frames once let go sooner: both pressed
+     * within that time open the menu instead, the game getting neither.
+     */
+    PAD_HOLD_FRAMES = 4,
+    STICK_THRESHOLD = 16000 /* the left stick moving through the menu */
 };
 
 /* Exit code of a run whose replay left the recorded course. */
@@ -122,16 +149,20 @@ typedef struct options {
     bool probes;         /* --rewrites probe: and those not called, from states of the game */
     bool run_rewrites;   /* --rewrites run: they run in place of the translated code */
     bool run_compared;   /* --rewrites run-check: and each one is compared with it first */
+    bool menu;           /* --menu: the start menu first (valis2 always) */
 } options;
 
+#if V2_DEVELOPER
 typedef enum parse_result { PARSE_OK, PARSE_EXIT, PARSE_ERROR } parse_result;
 
 static void print_usage(void)
 {
     printf(
-        "%s %s\n"
+        "%s %s (developer build)\n"
         "\n"
-        "Usage: valis2 [options]\n"
+        "Usage: valis2_dev [options]\n"
+        "\n"
+        "The game itself is valis2, which takes no options: everything is in its menu.\n"
         "\n"
         "  --rom DIR          directory of the disk images (default: rom/ found next to\n"
         "                     the executable or above it)\n"
@@ -214,17 +245,20 @@ static void print_usage(void)
         "                     when quitting\n"
         "  --layers LIST      layers to show, any of t (text), g (graphics), s (sprites)\n"
         "                     and b (BG); default tgsb (diagnosis)\n"
+        "  --menu             open the start menu first, as valis2 does (the options\n"
+        "                     above stay those of every game started from it; nothing\n"
+        "                     chosen in the menu is kept)\n"
         "  --help             show this help\n"
         "\n"
         "Keys: the keyboard is the X68000 keyboard (Esc is the game's pause), except the\n"
         "arrow keys which give the numeric keypad 8, 2, 4 and 6 (where the game reads\n"
-        "its directions). Tab (held) runs as fast as possible, F12 saves a screenshot\n"
-        "(Shift+F12: raw video memory view), F11 or Alt+Enter toggles fullscreen.\n"
-        "Close the window (or Alt+F4) to quit.\n"
+        "its directions), and Backspace, which opens the menu. Tab (held) runs as fast\n"
+        "as possible, F12 saves a screenshot (Shift+F12: raw video memory view), F11 or\n"
+        "Alt+Enter toggles fullscreen. Close the window (or Alt+F4) to quit.\n"
         "Gamepads: the first two are joysticks 1 and 2 (D-pad or left stick, bottom and\n"
         "left buttons = trigger A, right and top buttons = trigger B); Start is Esc,\n"
-        "Back is F1. During a game, SHIFT+H+Y refills the health and SHIFT+M+C ends the\n"
-        "act (developer keys of the game).\n",
+        "Back is F1, both together open the menu. During a game, SHIFT+H+Y refills the\n"
+        "health and SHIFT+M+C ends the act (developer keys of the game).\n",
         PRESS_FRAMES);
 }
 
@@ -276,6 +310,8 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             opt->interpreter = true;
         } else if (strcmp(arg, "--native-check") == 0) {
             opt->native_check = true;
+        } else if (strcmp(arg, "--menu") == 0) {
+            opt->menu = true;
         } else if (needs_value(arg)) {
             if (value == NULL) {
                 fprintf(stderr, "error: %s needs a value\n", arg);
@@ -474,8 +510,13 @@ static parse_result parse_options(int argc, char **argv, options *opt)
         fprintf(stderr, "error: --native-check needs the native code: no --interpreter\n");
         return PARSE_ERROR;
     }
+    if (opt->menu && !opt->window) {
+        fprintf(stderr, "error: --menu needs the window: no --no-window\n");
+        return PARSE_ERROR;
+    }
     return PARSE_OK;
 }
+#endif /* V2_DEVELOPER */
 
 /* Forwards SDL's own messages to the project log. */
 static void SDLCALL sdl_log_bridge(void *userdata, int category, SDL_LogPriority priority,
@@ -567,6 +608,13 @@ static void report_fatal(const char *message, bool show_dialog)
  * Emulation session
  */
 
+/* A gamepad's Start or Back: frames held, frames still given after a short press, given now. */
+typedef struct pad_button {
+    unsigned held;
+    unsigned tap;
+    bool given;
+} pad_button;
+
 typedef struct session {
     const options *opt;
     v2_disk_set disks;
@@ -586,18 +634,19 @@ typedef struct session {
     char subtitles_language[V2_LANGUAGE_CODE]; /* that of the subtitles */
     bool fast;
     bool stop_logged;
-    unsigned screenshots;
 
     /* Inputs: the sources of each X68000 key, and what the machine was last given. */
     bool host_keys[128];                   /* host keyboard */
     uint8_t held_keys[SDL_SCANCODE_COUNT]; /* X68000 key of each host key held, or 0 */
     unsigned press_keys[128];              /* scripted presses (--press) in progress */
-    bool pad_start, pad_back;              /* gamepad buttons standing for ESC and F1 */
-    uint8_t pad_port[2];                   /* gamepad joystick port bytes */
+    bool pad_start, pad_back;              /* gamepad buttons standing for ESC and F1, as given */
+    pad_button start_button, back_button;  /* those buttons as pressed */
+    bool pad_combo;  /* both pressed (or the menu just closed): neither given until let go */
+    bool menu_asked; /* the gamepad asked for the menu */
+    uint8_t pad_port[2]; /* gamepad joystick port bytes */
     bool applied_keys[128];
     uint8_t applied_port[2];
-    v2_gamepads gamepads;
-    bool gamepads_open;
+    v2_gamepads *gamepads; /* NULL without a window */
     v2_input_log record; /* --record */
     v2_input_log replay; /* --replay */
     bool recording;
@@ -741,6 +790,47 @@ static void record_checkpoint(session *s)
     }
 }
 
+/* One frame of a gamepad's Start or Back (see PAD_HOLD_FRAMES); returns whether it is given. */
+static bool pad_button_frame(pad_button *b, bool down)
+{
+    if (down) {
+        if (++b->held >= PAD_HOLD_FRAMES) {
+            b->given = true;
+        }
+    } else {
+        if (b->held > 0 && !b->given) {
+            b->tap = PAD_HOLD_FRAMES; /* a short press, given late but whole */
+        }
+        b->held = 0;
+        b->given = false;
+    }
+    if (b->tap > 0) {
+        --b->tap;
+        return true;
+    }
+    return b->given;
+}
+
+/* The gamepads' Start and Back as given to the game; both pressed ask for the menu. */
+static void pad_buttons(session *s, bool start, bool back)
+{
+    if (start && back && !s->pad_combo) {
+        s->pad_combo = true;
+        s->menu_asked = true;
+    }
+    if (s->pad_combo) {
+        if (!start && !back) {
+            s->pad_combo = false;
+        }
+        memset(&s->start_button, 0, sizeof s->start_button);
+        memset(&s->back_button, 0, sizeof s->back_button);
+        s->pad_start = s->pad_back = false;
+        return;
+    }
+    s->pad_start = pad_button_frame(&s->start_button, start);
+    s->pad_back = pad_button_frame(&s->back_button, back);
+}
+
 /*
  * Before each frame: gives the machine the state of the keys and joystick
  * ports, from the replay, or else from the keyboard, the gamepads and the
@@ -755,11 +845,15 @@ static void sync_inputs(session *s)
         replay_inputs(s);
         return;
     }
-    if (s->gamepads_open) {
+    if (s->gamepads != NULL) {
+        bool start = false;
+        bool back = false;
+
         for (unsigned port = 0; port < 2; ++port) {
-            s->pad_port[port] = v2_gamepads_port(&s->gamepads, port);
+            s->pad_port[port] = v2_gamepads_port(s->gamepads, port);
         }
-        v2_gamepads_keys(&s->gamepads, &s->pad_start, &s->pad_back);
+        v2_gamepads_keys(s->gamepads, &start, &back);
+        pad_buttons(s, start, back);
     }
     for (unsigned code = 1; code < 128; ++code) {
         const bool down = s->host_keys[code] || s->press_keys[code] > 0 ||
@@ -964,8 +1058,10 @@ static bool mount_disks(session *s, const options *opt, char *message, size_t ca
         SDL_strlcpy(s->rom_dir, opt->rom_dir, sizeof s->rom_dir);
     } else if (!v2_disk_set_find_rom_dir(s->rom_dir, sizeof s->rom_dir)) {
         SDL_snprintf(message, capacity,
-                     "The disk images were not found: put them in a folder named rom next to "
-                     "the executable, or give the folder with --rom.");
+                     V2_DEVELOPER ? "The disk images were not found: put them in a folder named "
+                                    "rom next to the executable, or give the folder with --rom."
+                                  : "The disk images of the game were not found: put them in a "
+                                    "folder named rom next to the program.");
         return false;
     }
     mounted = v2_disk_set_open_dir(&s->disks, s->rom_dir);
@@ -1734,12 +1830,36 @@ static bool run_frame(session *s, bool draw)
  * Window mode
  */
 
-static void screenshot_path(session *s, const char *prefix, char *out, size_t capacity)
+/* The first free file name PREFIX_NNN.png in a directory (made when needed). */
+static void free_picture_path(const char *dir, const char *prefix, char *out, size_t capacity)
 {
-    char name[64];
+    v2_fs_make_dirs(dir);
+    for (unsigned n = 1; n < 100000; ++n) {
+        char name[64];
 
-    SDL_snprintf(name, sizeof name, "%s_%03u.png", prefix, ++s->screenshots);
-    beside_executable(name, out, capacity);
+        SDL_snprintf(name, sizeof name, "%s_%03u.png", prefix, n);
+        if (v2_path_join(out, capacity, dir, name) && !v2_fs_is_file(out)) {
+            return;
+        }
+    }
+}
+
+/* Where pictures are saved: next to the executable (valis2_dev), or in its screenshots folder. */
+static void picture_path(const char *prefix, char *out, size_t capacity)
+{
+    char dir[PATH_CAPACITY];
+
+    if (!v2_fs_executable_dir(dir, sizeof dir)) {
+        SDL_strlcpy(dir, ".", sizeof dir);
+    }
+    if (!V2_DEVELOPER) {
+        char sub[PATH_CAPACITY];
+
+        if (v2_path_join(sub, sizeof sub, dir, SCREENSHOT_DIR_NAME)) {
+            SDL_strlcpy(dir, sub, sizeof dir);
+        }
+    }
+    free_picture_path(dir, prefix, out, capacity);
 }
 
 /*
@@ -1774,6 +1894,14 @@ static void set_host_key(session *s, SDL_Scancode scancode, bool down)
     s->host_keys[code] = false;
 }
 
+/* Every host key let go (their key-up events go elsewhere: another window, the menu). */
+static void release_host_keys(session *s)
+{
+    SDL_memset(s->host_keys, 0, sizeof s->host_keys);
+    SDL_memset(s->held_keys, 0, sizeof s->held_keys);
+    s->fast = false;
+}
+
 /* Logs the letters that the host layout puts elsewhere than QWERTY does. */
 static void log_keyboard_layout(void)
 {
@@ -1802,10 +1930,412 @@ static void log_keyboard_layout(void)
     }
 }
 
-/* Returns false when the program should quit. */
-static bool handle_event(session *s, v2_display *display, const SDL_Event *event)
+/*
+ * The program with its window: the menu, the games started from it, the
+ * settings, the window, the sound device and the gamepads, which outlive
+ * the games.
+ */
+typedef struct app {
+    options base; /* every game's options: the command line's, or the defaults */
+    options game; /* those of the game under way */
+    char game_language[V2_SETTINGS_CODE];
+    char game_subtitles[V2_SETTINGS_CODE];
+    bool first_game; /* the next game is the first: it takes the command line's automation */
+    v2_settings settings;
+    char settings_path[PATH_CAPACITY]; /* where they are kept (empty: not kept) */
+    v2_menu menu;
+    bool menu_open;
+    uint8_t *font;   /* character ROM image the menu is drawn with, NULL without fonts */
+    uint32_t *layer; /* the menu's picture */
+    v2_display *display;
+    v2_audio *audio;
+    v2_gamepads gamepads;
+    session *s;
+    bool playing;  /* a game is under way in s */
+    bool inactive; /* the window in the background: the game paused */
+    Uint64 game_start_ns;
+    int stick_x, stick_y; /* the left stick's direction in the menu (-1, 0, 1) */
+    uint64_t checks_failed; /* replay checkpoints that differed, in all the games */
+} app;
+
+static void settings_keep(app *a)
 {
-    if (s->gamepads_open && v2_gamepads_event(&s->gamepads, event)) {
+    if (a->settings_path[0] == '\0') {
+        return;
+    }
+    if (!v2_settings_save(&a->settings, a->settings_path)) {
+        V2_LOGW(LOG_TAG, "cannot write the settings to %s", a->settings_path);
+    }
+}
+
+/* The settings that apply at once: the volume, fullscreen. */
+static void settings_apply(app *a)
+{
+    v2_audio_set_volume(a->audio, (float)a->settings.volume / 100.0f);
+    v2_display_set_fullscreen(a->display, a->settings.fullscreen);
+}
+
+typedef struct language_list {
+    char codes[V2_MENU_LANGUAGES][V2_SETTINGS_CODE];
+    unsigned count;
+} language_list;
+
+static bool collect_language(void *context, const char *name, bool is_dir)
+{
+    language_list *list = context;
+
+    if (is_dir && list->count < V2_MENU_LANGUAGES && strlen(name) < V2_SETTINGS_CODE &&
+        v2_language_code_valid(name)) {
+        SDL_strlcpy(list->codes[list->count++], name, V2_SETTINGS_CODE);
+    }
+    return true;
+}
+
+/* The languages of the lang directory, for the menu. */
+static void menu_languages(app *a)
+{
+    char root[PATH_CAPACITY];
+    language_list list;
+
+    if (a->base.lang_dir != NULL) {
+        SDL_strlcpy(root, a->base.lang_dir, sizeof root);
+    } else if (!v2_language_find_root(root, sizeof root)) {
+        V2_LOGI(LOG_TAG, "menu: no lang directory, the texts of the game only");
+        return;
+    }
+    SDL_zero(list);
+    v2_fs_list_dir(root, collect_language, &list);
+    for (unsigned i = 0; i < list.count; ++i) {
+        v2_language language;
+
+        if (v2_language_open(&language, root, list.codes[i], NULL, NULL)) {
+            v2_menu_add_language(&a->menu, language.code, language.name);
+            v2_language_close(&language);
+        }
+    }
+    V2_LOGI(LOG_TAG, "menu: %u languages in %s", a->menu.language_count, root);
+}
+
+/* The character ROM image the menu is drawn with: a dump, or the BDF fonts. */
+static void load_menu_font(app *a)
+{
+    char path[PATH_CAPACITY];
+    char rom_dir[PATH_CAPACITY];
+    v2_cgrom_report report;
+    bool loaded = false;
+
+    a->font = calloc(1, V2_CGROM_IMAGE_SIZE);
+    if (a->font == NULL) {
+        return;
+    }
+    if (a->base.cgrom_path != NULL) {
+        loaded = v2_cgrom_load_dump(a->font, a->base.cgrom_path, &report);
+    } else {
+        if ((a->base.rom_dir != NULL || v2_disk_set_find_rom_dir(rom_dir, sizeof rom_dir)) &&
+            v2_path_join(path, sizeof path, a->base.rom_dir != NULL ? a->base.rom_dir : rom_dir,
+                         CGROM_FILE_NAME) &&
+            v2_fs_is_file(path)) {
+            loaded = v2_cgrom_load_dump(a->font, path, &report);
+        }
+        if (!loaded) {
+            beside_executable(CGROM_FILE_NAME, path, sizeof path);
+            loaded = v2_fs_is_file(path) && v2_cgrom_load_dump(a->font, path, &report);
+        }
+    }
+    if (!loaded) {
+        if (a->base.font_dir != NULL) {
+            SDL_strlcpy(path, a->base.font_dir, sizeof path);
+            loaded = v2_cgrom_build_from_bdf_dir(a->font, path, &report);
+        } else if (find_font_dir(path, sizeof path)) {
+            loaded = v2_cgrom_build_from_bdf_dir(a->font, path, &report);
+        }
+    }
+    if (!loaded) {
+        V2_LOGW(LOG_TAG, "menu: no fonts, drawn as plain text");
+        free(a->font);
+        a->font = NULL;
+    }
+}
+
+/* Starts a game: from the menu (how: what was chosen), or the first one of the command line. */
+static bool game_start(app *a, v2_menu_event how)
+{
+    options *g = &a->game;
+    char message[512];
+
+    *g = a->base;
+    if (!a->first_game) {
+        /* What automates a run belongs to the first game only. */
+        g->record_path = NULL;
+        g->replay_path = NULL;
+        g->wav_path = NULL;
+        g->press_count = 0;
+        g->capture_count = 0;
+        g->capture_every = 0;
+        g->max_frames = 0;
+        g->screenshot_path = NULL;
+        g->raw_screenshot_path = NULL;
+        g->dump_ram_path = NULL;
+        g->dump_memory_path = NULL;
+    }
+    if (how != V2_MENU_EVENT_NONE) {
+        SDL_strlcpy(a->game_language, a->settings.language, sizeof a->game_language);
+        SDL_strlcpy(a->game_subtitles, a->settings.subtitles, sizeof a->game_subtitles);
+        g->lang = a->game_language;
+        g->subtitles = a->game_subtitles[0] != '\0' ? a->game_subtitles : NULL;
+        g->skip_opening = a->settings.skip_opening && how != V2_MENU_EVENT_MUSIC_MODE;
+        g->music_mode = how == V2_MENU_EVENT_MUSIC_MODE;
+        g->developer_menu = how == V2_MENU_EVENT_DEVELOPER_MENU;
+        g->stage = how == V2_MENU_EVENT_ACT ? v2_menu_act_stage(a->menu.act) : 0;
+        V2_LOGI(LOG_TAG, "menu: %s", g->music_mode       ? "the music mode"
+                                     : g->developer_menu ? "a game with its developer menu"
+                                     : g->stage != 0     ? "a game from an act"
+                                                         : "a game");
+    }
+    a->first_game = false;
+    if (!start_session(a->s, g, message, sizeof message)) {
+        report_fatal(message, true);
+        end_session(a->s, 0);
+        return false;
+    }
+    a->s->gamepads = &a->gamepads;
+    a->s->audio = a->audio;
+    if (a->audio == NULL && !a->s->wav_open && a->s->sound != NULL) {
+        /* Nothing would hear or record it. */
+        v2_sound_destroy(a->s->sound);
+        a->s->sound = NULL;
+    }
+    a->playing = true;
+    a->game_start_ns = SDL_GetTicksNS();
+    return true;
+}
+
+static void game_end(app *a)
+{
+    if (!a->playing) {
+        return;
+    }
+    end_session(a->s, (double)(SDL_GetTicksNS() - a->game_start_ns) / (double)SDL_NS_PER_SECOND);
+    a->checks_failed += a->s->checks_failed;
+    a->playing = false;
+    v2_audio_pause(a->audio);
+}
+
+static void menu_show(app *a, bool in_game)
+{
+    v2_menu_open(&a->menu, in_game);
+    a->menu_open = true;
+    a->stick_x = a->stick_y = 0;
+    if (a->playing) {
+        release_host_keys(a->s);
+        v2_audio_pause(a->audio);
+    }
+}
+
+static void menu_close(app *a)
+{
+    a->menu_open = false;
+    if (a->playing) {
+        a->s->pad_combo = true; /* the gamepad's buttons held go to the game once let go */
+    }
+}
+
+/* What the menu chose; false: quit. */
+static bool menu_event(app *a, v2_menu_event event)
+{
+    switch (event) {
+    case V2_MENU_EVENT_START:
+    case V2_MENU_EVENT_MUSIC_MODE:
+    case V2_MENU_EVENT_DEVELOPER_MENU:
+    case V2_MENU_EVENT_ACT:
+        game_end(a);
+        if (game_start(a, event)) {
+            a->menu_open = false;
+        } else {
+            v2_menu_set_message(&a->menu, "The game could not start: see valis2.log");
+        }
+        return true;
+    case V2_MENU_EVENT_RESUME:
+        menu_close(a);
+        return true;
+    case V2_MENU_EVENT_SCREENSHOT:
+        if (a->playing) {
+            char path[PATH_CAPACITY];
+            char line[V2_MENU_COLUMNS + 1];
+
+            picture_path("valis2", path, sizeof path);
+            save_picture(a->s, path);
+            SDL_snprintf(line, sizeof line, "Picture saved: %s", v2_path_file_name(path));
+            v2_menu_set_message(&a->menu, line);
+        }
+        return true;
+    case V2_MENU_EVENT_END_GAME:
+        game_end(a);
+        menu_show(a, false);
+        return true;
+    case V2_MENU_EVENT_QUIT:
+        V2_LOGI(LOG_TAG, "quit chosen in the menu");
+        return false;
+    case V2_MENU_EVENT_SETTINGS:
+        settings_apply(a);
+        settings_keep(a);
+        return true;
+    default:
+        return true;
+    }
+}
+
+static bool menu_key_of(SDL_Scancode scancode, v2_menu_key *key)
+{
+    switch (scancode) {
+    case SDL_SCANCODE_UP:
+    case SDL_SCANCODE_KP_8:
+        *key = V2_MENU_UP;
+        return true;
+    case SDL_SCANCODE_DOWN:
+    case SDL_SCANCODE_KP_2:
+        *key = V2_MENU_DOWN;
+        return true;
+    case SDL_SCANCODE_LEFT:
+    case SDL_SCANCODE_KP_4:
+        *key = V2_MENU_LEFT;
+        return true;
+    case SDL_SCANCODE_RIGHT:
+    case SDL_SCANCODE_KP_6:
+        *key = V2_MENU_RIGHT;
+        return true;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER:
+    case SDL_SCANCODE_SPACE:
+        *key = V2_MENU_CONFIRM;
+        return true;
+    case SDL_SCANCODE_ESCAPE:
+    case SDL_SCANCODE_BACKSPACE:
+        *key = V2_MENU_BACK;
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool pad_menu_key_of(Uint8 button, v2_menu_key *key)
+{
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP:
+        *key = V2_MENU_UP;
+        return true;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+        *key = V2_MENU_DOWN;
+        return true;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+        *key = V2_MENU_LEFT;
+        return true;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+        *key = V2_MENU_RIGHT;
+        return true;
+    case SDL_GAMEPAD_BUTTON_SOUTH:
+        *key = V2_MENU_CONFIRM;
+        return true;
+    case SDL_GAMEPAD_BUTTON_EAST:
+    case SDL_GAMEPAD_BUTTON_START:
+    case SDL_GAMEPAD_BUTTON_BACK:
+        *key = V2_MENU_BACK;
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* The left stick in the menu: a key each time it leaves the middle in a direction. */
+static bool stick_menu_key(app *a, Uint8 axis, Sint16 value, v2_menu_key *key)
+{
+    const int direction = value > STICK_THRESHOLD ? 1 : (value < -STICK_THRESHOLD ? -1 : 0);
+    int *last;
+
+    if (axis == SDL_GAMEPAD_AXIS_LEFTX) {
+        last = &a->stick_x;
+        *key = direction < 0 ? V2_MENU_LEFT : V2_MENU_RIGHT;
+    } else if (axis == SDL_GAMEPAD_AXIS_LEFTY) {
+        last = &a->stick_y;
+        *key = direction < 0 ? V2_MENU_UP : V2_MENU_DOWN;
+    } else {
+        return false;
+    }
+    if (direction == *last) {
+        return false;
+    }
+    *last = direction;
+    return direction != 0;
+}
+
+static void save_screenshot(app *a, bool raw)
+{
+    char path[PATH_CAPACITY];
+
+    if (!a->playing) {
+        return;
+    }
+    if (raw) {
+        picture_path("valis2_vram", path, sizeof path);
+        save_raw_view(a->s, path);
+    } else {
+        picture_path(V2_DEVELOPER ? "valis2_screenshot" : "valis2", path, sizeof path);
+        save_picture(a->s, path);
+    }
+}
+
+/* A key of the keyboard; false: quit. */
+static bool app_key(app *a, const SDL_KeyboardEvent *k)
+{
+    const bool down = k->type == SDL_EVENT_KEY_DOWN;
+    session *s = a->s;
+
+    if (down && !k->repeat) {
+        V2_LOGD("input", "key down: %s (scancode %d, modifiers 0x%04x)", SDL_GetKeyName(k->key),
+                (int)k->scancode, (unsigned)k->mod);
+        if (k->key == SDLK_F11 || (k->key == SDLK_RETURN && (k->mod & SDL_KMOD_ALT) != 0)) {
+            v2_display_toggle_fullscreen(a->display);
+            return true;
+        }
+        if (k->key == SDLK_F12) {
+            save_screenshot(a, V2_DEVELOPER && (k->mod & SDL_KMOD_SHIFT) != 0);
+            return true;
+        }
+    }
+    if (a->menu_open) {
+        v2_menu_key key;
+
+        /* The arrows repeat while held; the other keys do not. */
+        if (down && menu_key_of(k->scancode, &key) && (!k->repeat || key <= V2_MENU_RIGHT)) {
+            return menu_event(a, v2_menu_press(&a->menu, key));
+        }
+        return true;
+    }
+    if (!a->playing) {
+        return true;
+    }
+    if (k->scancode == SDL_SCANCODE_BACKSPACE) {
+        if (down && !k->repeat) {
+            menu_show(a, true);
+        }
+        return true;
+    }
+    if (k->scancode == SDL_SCANCODE_TAB) {
+        s->fast = down;
+        return true;
+    }
+    if (!k->repeat && k->scancode < SDL_SCANCODE_COUNT) {
+        set_host_key(s, k->scancode, down);
+    }
+    return true;
+}
+
+/* An event of the window, keyboard or gamepads; false: quit. */
+static bool app_event(app *a, const SDL_Event *event)
+{
+    v2_menu_key key;
+
+    if (v2_gamepads_event(&a->gamepads, event)) {
         return true;
     }
     switch (event->type) {
@@ -1813,140 +2343,320 @@ static bool handle_event(session *s, v2_display *display, const SDL_Event *event
         V2_LOGI(LOG_TAG, "quit requested");
         return false;
     case SDL_EVENT_KEY_DOWN:
-    case SDL_EVENT_KEY_UP: {
-        const bool down = event->type == SDL_EVENT_KEY_DOWN;
-
-        if (down && !event->key.repeat) {
-            V2_LOGD("input", "key down: %s (scancode %d, modifiers 0x%04x)",
-                    SDL_GetKeyName(event->key.key), (int)event->key.scancode,
-                    (unsigned)event->key.mod);
-            if (event->key.key == SDLK_F11 ||
-                (event->key.key == SDLK_RETURN && (event->key.mod & SDL_KMOD_ALT) != 0)) {
-                v2_display_toggle_fullscreen(display);
-                break;
-            }
-            if (event->key.key == SDLK_F12) {
-                char path[PATH_CAPACITY];
-
-                if (event->key.mod & SDL_KMOD_SHIFT) {
-                    screenshot_path(s, "valis2_vram", path, sizeof path);
-                    save_raw_view(s, path);
-                } else {
-                    screenshot_path(s, "valis2_screenshot", path, sizeof path);
-                    save_picture(s, path);
-                }
-                break;
-            }
+    case SDL_EVENT_KEY_UP:
+        return app_key(a, &event->key);
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        if (a->menu_open && pad_menu_key_of(event->gbutton.button, &key)) {
+            return menu_event(a, v2_menu_press(&a->menu, key));
         }
-        if (event->key.scancode == SDL_SCANCODE_TAB) {
-            s->fast = down;
-            break;
+        return true;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        if (a->menu_open && stick_menu_key(a, event->gaxis.axis, event->gaxis.value, &key)) {
+            return menu_event(a, v2_menu_press(&a->menu, key));
         }
-        if (!event->key.repeat && event->key.scancode < SDL_SCANCODE_COUNT) {
-            set_host_key(s, event->key.scancode, down);
-        }
-        break;
-    }
+        return true;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
-        /* Release every key: their key-up events go to another window. */
-        SDL_memset(s->host_keys, 0, sizeof s->host_keys);
-        SDL_memset(s->held_keys, 0, sizeof s->held_keys);
-        s->fast = false;
-        break;
-    default:
-        break;
+        if (a->playing) {
+            release_host_keys(a->s);
+        }
+        if (a->settings.pause_inactive && !a->inactive) {
+            a->inactive = true;
+            v2_audio_pause(a->audio);
+            V2_LOGI(LOG_TAG, "window in the background: paused");
+        }
+        return true;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        if (a->inactive) {
+            a->inactive = false;
+            V2_LOGI(LOG_TAG, "window in front again: going on");
+        }
+        return true;
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: {
+        const bool fullscreen = event->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+
+        if (a->settings.fullscreen != fullscreen) {
+            a->settings.fullscreen = fullscreen;
+            settings_keep(a);
+        }
+        return true;
     }
-    return true;
+    default:
+        return true;
+    }
 }
 
-static void run_window(session *s, v2_display *display, const options *opt)
+/* The title bar of valis2_dev: the program under way, the frame, the speed. */
+static void update_title(app *a, double rate, double speed)
 {
-    const Uint64 start_ns = SDL_GetTicksNS();
-    Uint64 pace_start_ns = start_ns;
+    char where[64];
+    char title[192];
+    session *s = a->s;
+
+    v2_hle_describe(s->hle, where, sizeof where);
+    SDL_snprintf(title, sizeof title, "%s %s - %s - frame %llu - %.2f Hz - x%.2f", V2_PROJECT_TITLE,
+                 V2_VERSION_STRING, where, (unsigned long long)s->machine.raster.frame, rate, speed);
+    v2_display_set_title(a->display, title);
+}
+
+static void present(app *a)
+{
+    static char menu_lines[16][V2_MENU_COLUMNS + 1];
+    const char *overlay[18];
+    char stop_line[320];
+    int lines = 0;
+    const uint32_t *picture = NULL;
+    const uint32_t *layer = NULL;
+    int width = 0;
+    int height = 0;
+    int pitch = 0;
+
+    if (a->playing) {
+        picture = v2_video_picture(a->s->video, &width, &height, &pitch);
+        if (v2_hle_stopped(a->s->hle)) {
+            SDL_snprintf(stop_line, sizeof stop_line, "STOPPED: %s", v2_hle_stop_reason(a->s->hle));
+            overlay[lines++] = stop_line;
+        }
+    }
+    if (a->menu_open) {
+        if (a->font != NULL) {
+            v2_menu_draw(&a->menu, a->font, a->layer);
+            layer = a->layer;
+        } else {
+            const size_t count = v2_menu_text(&a->menu, menu_lines, 16);
+
+            for (size_t i = 0; i < count; ++i) {
+                overlay[lines++] = menu_lines[i];
+            }
+        }
+    } else if (a->inactive && a->playing) {
+        overlay[lines++] = "Paused: the window is in the background";
+    }
+    v2_display_present(a->display, picture, width, height, pitch, layer, overlay, lines);
+}
+
+static void run_app(app *a)
+{
+    Uint64 pace_start_ns = SDL_GetTicksNS();
     uint64_t pace_frames = 0;
     uint64_t rate_frame = 0;
-    Uint64 rate_start_ns = start_ns;
-    char stop_line[320];
-    const char *overlay[1];
+    Uint64 rate_start_ns = pace_start_ns;
     bool running = true;
 
-    overlay[0] = stop_line;
     while (running) {
         SDL_Event event;
-        Uint64 now;
-        double rate;
-        uint64_t due;
-        unsigned count = 0;
+        bool advance;
 
         while (SDL_PollEvent(&event)) {
-            if (!handle_event(s, display, &event)) {
+            if (!app_event(a, &event)) {
                 running = false;
             }
         }
         if (!running) {
             break;
         }
-
-        /* Frames due at the emulated frame rate since pacing started; only the last is drawn. */
-        now = SDL_GetTicksNS();
-        rate = v2_machine_frame_rate(&s->machine);
-        due = (uint64_t)((double)(now - pace_start_ns) * rate / (double)SDL_NS_PER_SECOND);
-        if (s->fast) {
-            count = FAST_FRAMES_PER_UPDATE;
-        } else if (due > pace_frames) {
-            count = (unsigned)SDL_min(due - pace_frames, (uint64_t)MAX_FRAMES_PER_UPDATE);
-        }
-        for (unsigned i = 0; i < count; ++i) {
-            if (!run_frame(s, i + 1 == count)) {
-                break;
-            }
-            ++pace_frames;
-            if (opt->max_frames > 0 && s->machine.raster.frame >= (uint64_t)opt->max_frames) {
-                V2_LOGI(LOG_TAG, "frame limit reached");
-                running = false;
-                break;
-            }
-        }
-        if (s->fast || pace_frames + MAX_FRAMES_PER_UPDATE < due) {
-            /* Fell behind or ran ahead: restart the pacing from now. */
+        advance = a->playing && !a->menu_open && !a->inactive;
+        if (!advance) {
+            /* Paused or no game: the pacing starts again when the game goes on. */
             pace_start_ns = SDL_GetTicksNS();
             pace_frames = 0;
-        }
+            rate_start_ns = pace_start_ns;
+            rate_frame = a->playing ? a->s->machine.raster.frame : 0;
+        } else {
+            session *s = a->s;
+            const double rate = v2_machine_frame_rate(&s->machine);
+            Uint64 now = SDL_GetTicksNS();
+            /* Frames due at the emulated frame rate since pacing started; only the last is drawn. */
+            const uint64_t due =
+                (uint64_t)((double)(now - pace_start_ns) * rate / (double)SDL_NS_PER_SECOND);
+            unsigned count = 0;
 
-        now = SDL_GetTicksNS();
-        if (now - rate_start_ns >= SDL_NS_PER_SECOND) {
-            const double seconds = (double)(now - rate_start_ns) / (double)SDL_NS_PER_SECOND;
-            const double speed = (double)(s->machine.raster.frame - rate_frame) / (rate * seconds);
-            char where[64];
-            char title[192];
-
-            v2_hle_describe(s->hle, where, sizeof where);
-            SDL_snprintf(title, sizeof title, "%s %s - %s - frame %llu - %.2f Hz - x%.2f",
-                         V2_PROJECT_TITLE, V2_VERSION_STRING, where,
-                         (unsigned long long)s->machine.raster.frame, rate, speed);
-            v2_display_set_title(display, title);
-            rate_frame = s->machine.raster.frame;
-            rate_start_ns = now;
-        }
-        if (!v2_display_is_minimized(display)) {
-            int width;
-            int height;
-            int pitch;
-            const uint32_t *picture = v2_video_picture(s->video, &width, &height, &pitch);
-            const bool stopped = v2_hle_stopped(s->hle);
-
-            if (stopped) {
-                SDL_snprintf(stop_line, sizeof stop_line, "STOPPED: %s",
-                             v2_hle_stop_reason(s->hle));
+            if (s->fast) {
+                count = FAST_FRAMES_PER_UPDATE;
+            } else if (due > pace_frames) {
+                count = (unsigned)SDL_min(due - pace_frames, (uint64_t)MAX_FRAMES_PER_UPDATE);
             }
-            v2_display_present(display, picture, width, height, pitch, overlay, stopped ? 1 : 0);
+            for (unsigned i = 0; i < count; ++i) {
+                if (!run_frame(s, i + 1 == count)) {
+                    break;
+                }
+                ++pace_frames;
+                if (a->game.max_frames > 0 && s->machine.raster.frame >= (uint64_t)a->game.max_frames) {
+                    V2_LOGI(LOG_TAG, "frame limit reached");
+                    running = false;
+                    break;
+                }
+                if (s->menu_asked) {
+                    s->menu_asked = false;
+                    menu_show(a, true);
+                    break;
+                }
+            }
+            if (s->fast || pace_frames + MAX_FRAMES_PER_UPDATE < due) {
+                /* Fell behind or ran ahead: restart the pacing from now. */
+                pace_start_ns = SDL_GetTicksNS();
+                pace_frames = 0;
+            }
+            now = SDL_GetTicksNS();
+            if (now - rate_start_ns >= SDL_NS_PER_SECOND) {
+                const double seconds = (double)(now - rate_start_ns) / (double)SDL_NS_PER_SECOND;
+
+                if (V2_DEVELOPER) {
+                    update_title(a, rate,
+                                 (double)(s->machine.raster.frame - rate_frame) / (rate * seconds));
+                }
+                rate_frame = s->machine.raster.frame;
+                rate_start_ns = now;
+            }
+        }
+        if (!v2_display_is_minimized(a->display)) {
+            present(a);
         } else {
             SDL_Delay(10);
         }
-        if (!v2_display_has_vsync(display) && !s->fast) {
-            SDL_Delay(1);
+        if (!v2_display_has_vsync(a->display) && !(advance && a->s->fast)) {
+            SDL_Delay(advance ? 1 : 10);
         }
     }
+}
+
+/* The settings at the start: those kept (valis2), or those of the command line (valis2_dev). */
+static void start_settings(app *a, options *opt)
+{
+    v2_settings_default(&a->settings);
+    if (V2_DEVELOPER) {
+        if (opt->lang != NULL) {
+            SDL_strlcpy(a->settings.language, opt->lang, sizeof a->settings.language);
+        }
+        if (opt->subtitles != NULL) {
+            SDL_strlcpy(a->settings.subtitles, opt->subtitles, sizeof a->settings.subtitles);
+        }
+        a->settings.skip_opening = opt->skip_opening;
+        a->settings.volume = (opt->volume + V2_SETTINGS_VOLUME_STEP / 2) /
+                             V2_SETTINGS_VOLUME_STEP * V2_SETTINGS_VOLUME_STEP;
+        a->settings.fullscreen = opt->fullscreen;
+        a->settings.pause_inactive = false; /* windowed automated runs go on */
+        return;
+    }
+    beside_executable(SAVE_DIR_NAME "/" V2_SETTINGS_FILE_NAME, a->settings_path,
+                      sizeof a->settings_path);
+    if (v2_settings_load(&a->settings, a->settings_path)) {
+        V2_LOGI(LOG_TAG, "settings read from %s", a->settings_path);
+    } else {
+        V2_LOGI(LOG_TAG, "settings: the defaults (no %s yet)", a->settings_path);
+    }
+    V2_LOGI(LOG_TAG,
+            "settings: language %s, subtitles %s, opening %s, volume %u %%, %s, %s in the "
+            "background",
+            a->settings.language, a->settings.subtitles[0] != '\0' ? a->settings.subtitles : "as the texts",
+            a->settings.skip_opening ? "skipped" : "played", a->settings.volume,
+            a->settings.fullscreen ? "fullscreen" : "window",
+            a->settings.pause_inactive ? "paused" : "running");
+    opt->volume = a->settings.volume;
+    opt->fullscreen = a->settings.fullscreen;
+}
+
+/* The program with its window, up to the end; returns the exit code. */
+static int run_with_window(const options *opt, session *s)
+{
+    static app a;
+    v2_display_config config;
+    char title[96];
+    int exit_code = 0;
+
+    SDL_zero(a);
+    a.base = *opt;
+    a.s = s;
+    a.first_game = true;
+    start_settings(&a, &a.base);
+    v2_menu_init(&a.menu, &a.settings, V2_VERSION_STRING);
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+        char message[512];
+
+        SDL_snprintf(message, sizeof message, "SDL_Init failed: %s", SDL_GetError());
+        report_fatal(message, true);
+        return 1;
+    }
+    V2_LOGI(LOG_TAG, "video driver: %s", SDL_GetCurrentVideoDriver());
+    if (V2_DEVELOPER) {
+        SDL_snprintf(title, sizeof title, "%s %s", V2_PROJECT_TITLE, V2_VERSION_STRING);
+    } else {
+        SDL_strlcpy(title, V2_PROJECT_TITLE, sizeof title);
+    }
+    config.title = title;
+    config.max_width = V2_VIDEO_MAX_WIDTH;
+    config.max_height = V2_VIDEO_MAX_HEIGHT;
+    config.aspect_num = 4;
+    config.aspect_den = 3;
+    config.window_height = WINDOW_HEIGHT;
+    config.layer_width = V2_MENU_WIDTH;
+    config.layer_height = V2_MENU_HEIGHT;
+    config.fullscreen = a.base.fullscreen;
+    config.vsync = a.base.vsync;
+    a.display = v2_display_create(&config);
+    a.layer = calloc((size_t)V2_MENU_WIDTH * V2_MENU_HEIGHT, sizeof *a.layer);
+    if (a.display == NULL || a.layer == NULL) {
+        report_fatal("Cannot create the game window. See the log file for details.", true);
+        v2_display_destroy(a.display);
+        free(a.layer);
+        SDL_Quit();
+        return 1;
+    }
+    log_keyboard_layout();
+    v2_gamepads_open(&a.gamepads);
+    if (a.base.sound) {
+        a.audio = v2_audio_open(V2_SOUND_RATE, V2_SOUND_CHANNELS, (float)a.base.volume / 100.0f);
+    }
+    load_menu_font(&a);
+    menu_languages(&a);
+    if (a.base.menu) {
+        menu_show(&a, false);
+    } else if (!game_start(&a, V2_MENU_EVENT_NONE)) {
+        exit_code = 1;
+    }
+    if (exit_code == 0) {
+        run_app(&a);
+    }
+    game_end(&a);
+    v2_audio_close(a.audio);
+    v2_gamepads_close(&a.gamepads);
+    v2_display_destroy(a.display);
+    free(a.layer);
+    free(a.font);
+    SDL_Quit();
+    if (exit_code == 0 && a.checks_failed != 0) {
+        exit_code = EXIT_REPLAY_DIVERGED;
+    }
+    return exit_code;
+}
+
+/* valis2_dev without a window: one game, its frames up to the limit or the end of the replay. */
+static int run_windowless(const options *opt, session *s)
+{
+    char message[512];
+    const Uint64 start_ns = SDL_GetTicksNS();
+    uint64_t limit;
+    int exit_code = 0;
+
+    if (!start_session(s, opt, message, sizeof message)) {
+        report_fatal(message, false);
+        end_session(s, 0);
+        return 1;
+    }
+    /* Only the frames whose picture is wanted are drawn; a replay alone runs to its end. */
+    limit = opt->max_frames > 0 ? (uint64_t)opt->max_frames : recording_end(&s->replay);
+    if (limit == 0) {
+        V2_LOGW(LOG_TAG, "the recording has no end: give --frames N");
+    }
+    while (s->machine.raster.frame < limit && run_frame(s, s->machine.raster.frame + 1 >= limit)) {
+    }
+    V2_LOGI(LOG_TAG, "%s after %llu frames", v2_hle_stopped(s->hle) ? "stopped" : "frame limit reached",
+            (unsigned long long)s->machine.raster.frame);
+    end_session(s, (double)(SDL_GetTicksNS() - start_ns) / (double)SDL_NS_PER_SECOND);
+    if (s->checks_failed != 0) {
+        exit_code = EXIT_REPLAY_DIVERGED;
+    }
+    return exit_code;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1957,16 +2667,12 @@ int main(int argc, char *argv[])
 {
     static options opt;
     session *s;
-    char message[512];
-    bool interactive;
-    Uint64 start_ns;
-    double seconds = 0.0;
-    int exit_code = 0;
+    int exit_code;
 
     opt.log_level = V2_LOG_INFO;
     opt.vsync = true;
     opt.window = true;
-    opt.trace = true;
+    opt.trace = V2_DEVELOPER; /* the interpreter's trace: a development tool */
     opt.layers = V2_VIDEO_LAYER_ALL;
     opt.ram_mb = 2;
     opt.sound = true;
@@ -1974,6 +2680,8 @@ int main(int argc, char *argv[])
     opt.rewrites = true;
     opt.run_rewrites = true; /* --rewrites run */
     opt.run_compared = false;
+    opt.menu = !V2_DEVELOPER;
+#if V2_DEVELOPER
     switch (parse_options(argc, argv, &opt)) {
     case PARSE_EXIT:
         return 0;
@@ -1982,7 +2690,7 @@ int main(int argc, char *argv[])
     case PARSE_OK:
         break;
     }
-    interactive = opt.window && opt.max_frames == 0;
+#endif
 
     open_log(&opt);
     SDL_SetLogOutputFunction(sdl_log_bridge, NULL);
@@ -1991,93 +2699,19 @@ int main(int argc, char *argv[])
                                                            : SDL_LOG_PRIORITY_DEBUG);
     }
     log_startup(argc, argv);
+    if (!V2_DEVELOPER && argc > 1) {
+        V2_LOGW(LOG_TAG, "the command line is ignored: valis2 has its menu (valis2_dev takes "
+                         "options)");
+    }
     SDL_SetAppMetadata(V2_PROJECT_TITLE, V2_VERSION_STRING, NULL);
 
     s = calloc(1, sizeof *s);
     if (s == NULL) {
-        report_fatal("Not enough memory.", interactive);
+        report_fatal("Not enough memory.", opt.window);
         v2_log_close();
         return 1;
     }
-    start_ns = SDL_GetTicksNS();
-    if (!start_session(s, &opt, message, sizeof message)) {
-        report_fatal(message, interactive);
-        end_session(s, 0);
-        free(s);
-        v2_log_close();
-        return 1;
-    }
-
-    if (opt.window) {
-        v2_display_config config;
-        v2_display *display;
-        char title[96];
-
-        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
-            SDL_snprintf(message, sizeof message, "SDL_Init failed: %s", SDL_GetError());
-            report_fatal(message, interactive);
-            end_session(s, 0);
-            free(s);
-            v2_log_close();
-            return 1;
-        }
-        V2_LOGI(LOG_TAG, "video driver: %s", SDL_GetCurrentVideoDriver());
-        SDL_snprintf(title, sizeof title, "%s %s", V2_PROJECT_TITLE, V2_VERSION_STRING);
-        config.title = title;
-        config.max_width = V2_VIDEO_MAX_WIDTH;
-        config.max_height = V2_VIDEO_MAX_HEIGHT;
-        config.aspect_num = 4;
-        config.aspect_den = 3;
-        config.window_height = WINDOW_HEIGHT;
-        config.fullscreen = opt.fullscreen;
-        config.vsync = opt.vsync;
-        display = v2_display_create(&config);
-        if (display == NULL) {
-            report_fatal("Cannot create the game window. See the log file for details.",
-                         interactive);
-            exit_code = 1;
-        } else {
-            log_keyboard_layout();
-            v2_gamepads_open(&s->gamepads);
-            s->gamepads_open = true;
-            if (opt.sound) {
-                s->audio =
-                    v2_audio_open(V2_SOUND_RATE, V2_SOUND_CHANNELS, (float)opt.volume / 100.0f);
-                if (s->audio == NULL && !s->wav_open && s->sound != NULL) {
-                    /* Nothing would hear or record it. */
-                    v2_sound_destroy(s->sound);
-                    s->sound = NULL;
-                }
-            }
-            run_window(s, display, &opt);
-            v2_audio_close(s->audio);
-            s->audio = NULL;
-            v2_gamepads_close(&s->gamepads);
-            s->gamepads_open = false;
-            v2_display_destroy(display);
-        }
-        seconds = (double)(SDL_GetTicksNS() - start_ns) / (double)SDL_NS_PER_SECOND;
-        SDL_Quit();
-    } else {
-        /* Only the frames whose picture is wanted are drawn; a replay alone runs to its end. */
-        const uint64_t limit =
-            opt.max_frames > 0 ? (uint64_t)opt.max_frames : recording_end(&s->replay);
-
-        if (limit == 0) {
-            V2_LOGW(LOG_TAG, "the recording has no end: give --frames N");
-        }
-        while (s->machine.raster.frame < limit && run_frame(s, s->machine.raster.frame + 1 >= limit)) {
-        }
-        V2_LOGI(LOG_TAG, "%s after %llu frames",
-                v2_hle_stopped(s->hle) ? "stopped" : "frame limit reached",
-                (unsigned long long)s->machine.raster.frame);
-        seconds = (double)(SDL_GetTicksNS() - start_ns) / (double)SDL_NS_PER_SECOND;
-    }
-
-    end_session(s, seconds);
-    if (exit_code == 0 && s->checks_failed != 0) {
-        exit_code = EXIT_REPLAY_DIVERGED;
-    }
+    exit_code = opt.window ? run_with_window(&opt, s) : run_windowless(&opt, s);
     free(s);
     V2_LOGI(LOG_TAG, "shutdown complete");
     v2_log_close();

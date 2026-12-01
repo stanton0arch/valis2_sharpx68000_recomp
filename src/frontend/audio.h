@@ -24,4 +24,11 @@ void v2_audio_close(v2_audio *a);
 /* Queues frames of interleaved samples; fast: the emulation runs faster than real time. */
 void v2_audio_queue(v2_audio *a, const int16_t *samples, size_t frames, bool fast);
 
+/* The emulation pauses: the device stops, what was queued is dropped; it starts again when the
+ * queue is full again. */
+void v2_audio_pause(v2_audio *a);
+
+/* Volume, 0 to 1. */
+void v2_audio_set_volume(v2_audio *a, float volume);
+
 #endif

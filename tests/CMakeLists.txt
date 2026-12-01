@@ -9,6 +9,7 @@ add_custom_command(
 
 add_executable(valis2_tests
     test_main.c
+    test_app.c
     test_base.c
     test_cpu.c
     test_disk.c
@@ -30,7 +31,7 @@ add_executable(valis2_tests
     "${V2_CORPUS}")
 # The packed files of the translation patch are read by a tool (tools/lang).
 target_include_directories(valis2_tests PRIVATE "${PROJECT_SOURCE_DIR}/tools")
-target_link_libraries(valis2_tests PRIVATE v2_hle v2_video v2_sound v2_font v2_input v2_keymap
+target_link_libraries(valis2_tests PRIVATE v2_app v2_hle v2_video v2_sound v2_font v2_input v2_keymap
     v2_valis2 v2_lang v2_native v2_machine v2_disk v2_formats v2_m68k v2_x68k v2_base v2_options)
 
 add_test(NAME unit_tests COMMAND valis2_tests WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")

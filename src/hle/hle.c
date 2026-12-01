@@ -625,20 +625,26 @@ static void dispatch_line_f(v2_hle *h)
     const uint32_t frame = cpu->a[7];
     const uint16_t sr = hle_read16(h, frame);
     const uint32_t pc = hle_read32(h, frame + 2);
-    const uint16_t opcode = hle_read16(h, pc);
+    /*
+     * The instruction of the call: at the stacked PC, unless the call comes
+     * from the game's code rewritten in C, whose return address stands for
+     * the game's own instruction (see v2_hle_set_return_site).
+     */
+    const uint32_t at = (hle_return_site(h, pc + 2) - 2) & V2_M68K_ADDRESS_MASK;
+    const uint16_t opcode = hle_read16(h, at);
     const uint32_t args = (sr & V2_SR_S) ? frame + 6 : cpu->usp;
     uint32_t result = 0;
 
     if ((opcode & 0xFF00u) != 0xFF00u) {
-        hle_fatal(h, "line-F instruction $%04X at $%06X (%s) is not a DOS call", opcode, pc,
-                  hle_module_at(h, pc));
+        hle_fatal(h, "line-F instruction $%04X at $%06X (%s) is not a DOS call", opcode, at,
+                  hle_module_at(h, at));
         return;
     }
     if (!is_retry(h, HLE_CALL_DOS + (opcode & 0xFFu))) {
         ++h->dos_count[opcode & 0xFFu];
     }
-    h->dos_caller = pc;
-    cpu->last_pc = pc;
+    h->dos_caller = at;
+    cpu->last_pc = at;
     if (dos_call(h, opcode & 0xFFu, args, &result)) {
         cpu->d[0] = result;
         hle_write32(h, frame + 2, pc + 2);

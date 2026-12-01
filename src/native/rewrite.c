@@ -202,6 +202,7 @@ struct run_slot {
     uint32_t address; /* its resume address */
     bool busy;        /* a routine is under way */
     bool done;        /* it has returned */
+    bool ended;       /* it made a DOS call that ends its program: it never comes back */
     v2r_ctx ctx;
     uint32_t sp;      /* the stack pointer it was entered with */
     uint32_t site;    /* v2r_site: the return address its call stands for, 0: none */
@@ -1702,6 +1703,15 @@ static void run_resume(v2_native_rewrites *rs, run_slot *slot)
     rs->running = slot;
     v2_fiber_switch(rs->thread, slot->fiber);
     rs->running = NULL;
+    if (slot->ended) {
+        /* Its program ends with the DOS call just made: the slot is free again. */
+        v2_fiber_destroy(slot->fiber);
+        slot->fiber = NULL;
+        slot->ended = false;
+        slot->busy = false;
+        ++rs->run_reclaimed;
+        return;
+    }
     if (!slot->done) {
         return;
     }
@@ -1781,6 +1791,7 @@ static bool run_enter(v2_native_rewrites *rs, v2_native_rewrite *rw, uint32_t pc
     }
     slot->busy = true;
     slot->done = false;
+    slot->ended = false;
     slot->sp = sp;
     slot->site = 0;
     slot->ctx.rs = rs;
@@ -2261,6 +2272,90 @@ void v2r_iocs(v2r_ctx *r, uint32_t d0)
 {
     v2r_set_d(r, 0, d0);
     v2r_trap(r, 15);
+}
+
+void v2r_push16(v2r_ctx *r, uint16_t value)
+{
+    v2_m68k_cpu *c = r->cpu;
+
+    c->a[7] -= 2u; /* first: an interrupt taken during the write stacks below it */
+    v2r_wr16(r, c->a[7], value);
+}
+
+void v2r_push32(v2r_ctx *r, uint32_t value)
+{
+    v2_m68k_cpu *c = r->cpu;
+
+    c->a[7] -= 4u;
+    v2r_wr32(r, c->a[7], value);
+}
+
+void v2r_drop(v2r_ctx *r, uint32_t bytes)
+{
+    r->cpu->a[7] += bytes;
+}
+
+void v2r_set_stack(v2r_ctx *r, uint32_t sp)
+{
+    r->cpu->a[7] = sp;
+}
+
+/* A program's word read without taking time (the opcode of a DOS call). */
+static uint16_t code_word(const v2_m68k_cpu *c, uint32_t address)
+{
+    if (address + 1u < c->fast_read_size) {
+        return v2_read_be16(c->fast_ram + address);
+    }
+    return c->bus.read16(c->bus.context, address);
+}
+
+uint32_t v2r_dos(v2r_ctx *r, uint32_t listing)
+{
+    v2_native_rewrites *rs = r->rs;
+    v2_m68k_cpu *c = r->cpu;
+    const uint32_t at = v2r_address(r, listing) & ADDRESS_MASK;
+    const uint16_t opcode = code_word(c, at);
+    unsigned number;
+
+    if ((opcode & 0xFF00u) != 0xFF00u) {
+        if (r->slot != NULL) {
+            run_problem(rs, r->rw, "DOS call where the program has no DOS call: not made", at);
+        } else {
+            shadow_abort(rs, SKIP_REWRITE, at);
+        }
+        return c->d[0];
+    }
+    if (r->slot == NULL) {
+        shadow_abort(rs, SKIP_SYSTEM, at);
+        return c->d[0];
+    }
+    if ((v2_m68k_get_ssp(c) & 1u) != 0) {
+        run_problem(rs, r->rw, "DOS call with the system stack at an odd address: not made",
+                    v2_m68k_get_ssp(c));
+        return c->d[0];
+    }
+    number = opcode & 0xFFu;
+    if (number == 0x00u || number == 0x31u || number == 0x4Cu) {
+        /*
+         * The program ends: the line-F exception of the routine's own
+         * instruction, as the CPU makes it; the slot is free again at once.
+         */
+        r->slot->ended = true;
+        v2_m68k_exception(c, V2_VEC_LINE_F, at);
+        run_yield(r->slot);
+        return c->d[0]; /* never reached */
+    }
+    /*
+     * The line-F exception of the call, its stacked PC two bytes before the
+     * slot's resume address: the system software, back from the call, goes on
+     * after the instruction, there. It reads the call's number at the
+     * routine's own instruction, which the slot's site names.
+     */
+    r->slot->site = (at + 2u) & ADDRESS_MASK;
+    v2_m68k_exception(c, V2_VEC_LINE_F, r->slot->address - 2u);
+    run_yield(r->slot);
+    r->slot->site = 0;
+    return c->d[0];
 }
 
 /* ---------------------------------------------------------------------------------------------

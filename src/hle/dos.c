@@ -742,7 +742,8 @@ static void end_process(v2_hle *h, uint32_t code, bool keep, uint32_t keep_size,
     }
     V2_LOGI(LOG_TAG, "%s ended (%s, code %u)%s; back to %s at $%06X", p->name, how, (unsigned)code,
             keep ? ", staying resident" : "",
-            h->process_count >= 2 ? h->process[h->process_count - 2].name : "?", p->return_pc);
+            h->process_count >= 2 ? h->process[h->process_count - 2].name : "?",
+            (unsigned)hle_return_site(h, p->return_pc));
 
     /*
      * Human68k does not give the parent its registers back: D1-D7 and A0-A6

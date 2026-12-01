@@ -119,7 +119,7 @@ void test_valis2(void)
             {v2_yuko_death_table, &v2_yuko_death_table_count, 17},
             {v2_equipment_table, &v2_equipment_table_count, 90},
             {v2_map_objects_table, &v2_map_objects_table_count, 16},
-            {v2_act_frame_table, &v2_act_frame_table_count, 60}, /* the frame loop included */
+            {v2_act_frame_table, &v2_act_frame_table_count, 65}, /* the frame loop, KYSMP.DAT */
         };
         size_t total = 0;
         unsigned handlers_act = 0;
@@ -132,7 +132,7 @@ void test_valis2(void)
                 handlers_act += act[t].table[i].handler ? 1u : 0u;
             }
         }
-        CHECK(total == 241);
+        CHECK(total == 246);
         /* The readers of files and pictures, made at run time: VAL1's and the opening's. */
         CHECK(v2_file_system_routines(NULL) == 13 * 2 + 5);
         CHECK(v2_file_loading_routines(NULL) == 11 * 2 + 4 + 2);
@@ -149,7 +149,7 @@ void test_valis2(void)
             {v2_game_flow_table, &v2_game_flow_table_count, 50}, /* the main loop included */
             {v2_developer_menu_table, &v2_developer_menu_table_count, 20},
             {v2_overlays_table, &v2_overlays_table_count, 87 + 13}, /* + the reads tried again */
-            {v2_boot_table, &v2_boot_table_count, 7},
+            {v2_boot_table, &v2_boot_table_count, 10}, /* + the starts of VBOOT, SND_XDRV */
         };
         unsigned handlers_flow = 0;
 
@@ -175,15 +175,16 @@ void test_valis2(void)
      * its script runner and start (2), the sound driver's switches (2), the ending (26), the
      * main loops (3), the main programs of the visual scenes' players (3); attached only while
      * the rewrites run: the readers' reads tried again (13), the waits for the frame (2 copies of
-     * 2). */
-    CHECK(count == 1416 + 13 + 11 + 2 + 4 + 2 + 2 + 26 + 3 + 3 + 13 + 4);
+     * 2), the routines made of DOS calls (VBOOT's start, SND_XDRV's start and file reader, the
+     * opening driver's three file readers, the five of KYSMP.DAT). */
+    CHECK(count == 1416 + 13 + 11 + 2 + 4 + 2 + 2 + 26 + 3 + 3 + 13 + 4 + 11);
     {
         size_t run_only = 0;
 
         for (size_t i = 0; i < count; ++i) {
             run_only += all[i].run_only ? 1u : 0u;
         }
-        CHECK(run_only == 13 + 4);
+        CHECK(run_only == 13 + 4 + 11);
     }
     /* The rewrites compared by probes only: named, with a function, never attached. */
     {

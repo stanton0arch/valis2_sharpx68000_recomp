@@ -34,6 +34,7 @@ int main(void)
     test_rewrite();
     test_valis2();
     test_lang();
+    test_app();
     printf("%d checks, %d failures\n", g_test_checks, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

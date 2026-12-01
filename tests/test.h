@@ -38,5 +38,6 @@ void test_native(void);
 void test_rewrite(void);
 void test_valis2(void);
 void test_lang(void);
+void test_app(void);
 
 #endif

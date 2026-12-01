@@ -215,24 +215,48 @@ add_library(v2_keymap STATIC
     frontend/keymap.c)
 target_link_libraries(v2_keymap PUBLIC v2_base SDL3::Headers PRIVATE v2_options)
 
-# Main executable.
-add_executable(valis2
+# The program's menu and settings: no SDL call (tested without a display).
+add_library(v2_app STATIC
+    frontend/menu.c
+    frontend/settings.c)
+target_link_libraries(v2_app PUBLIC v2_font v2_lang v2_base PRIVATE v2_options)
+
+# The executables: valis2, the game (its menu, no command line, a windowed program on
+# Windows), and valis2_dev, the same with the command line (automated runs, diagnosis: a
+# console program).
+set(V2_FRONTEND_SOURCES
     frontend/main.c
     frontend/audio.c
     frontend/display.c
     frontend/gamepad.c
     frontend/preview.c)
-target_link_libraries(valis2 PRIVATE v2_hle v2_video v2_sound v2_font v2_game v2_input v2_keymap
-    v2_valis2 v2_lang v2_native_code v2_native v2_machine v2_base v2_options SDL3::SDL3)
-if(WIN32 AND NOT V2_CONSOLE)
-    set_target_properties(valis2 PROPERTIES WIN32_EXECUTABLE ON)
-endif()
-
-# Copy the runtime libraries (SDL3.dll) next to the executable.
+foreach(target valis2 valis2_dev)
+    set(rc_sources "")
+    if(WIN32 AND CMAKE_RC_COMPILER)
+        # The version information shown in the file's properties.
+        set(V2_RC_NAME ${target})
+        if(target STREQUAL "valis2")
+            set(V2_RC_DESCRIPTION "Valis II (Sharp X68000), native recompilation")
+        else()
+            set(V2_RC_DESCRIPTION "Valis II (Sharp X68000), native recompilation: developer build")
+        endif()
+        configure_file(frontend/version.rc.in "${PROJECT_BINARY_DIR}/generated/${target}.rc" @ONLY)
+        set(rc_sources "${PROJECT_BINARY_DIR}/generated/${target}.rc")
+    endif()
+    add_executable(${target} ${V2_FRONTEND_SOURCES} ${rc_sources})
+    target_link_libraries(${target} PRIVATE v2_app v2_hle v2_video v2_sound v2_font v2_game
+        v2_input v2_keymap v2_valis2 v2_lang v2_native_code v2_native v2_machine v2_base v2_options
+        SDL3::SDL3)
+    # Copy the runtime libraries (SDL3.dll) next to the executable.
+    if(WIN32)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    $<TARGET_RUNTIME_DLLS:${target}> $<TARGET_FILE_DIR:${target}>
+            COMMAND_EXPAND_LISTS
+            VERBATIM)
+    endif()
+endforeach()
+target_compile_definitions(valis2_dev PRIVATE V2_DEVELOPER=1)
 if(WIN32)
-    add_custom_command(TARGET valis2 POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                $<TARGET_RUNTIME_DLLS:valis2> $<TARGET_FILE_DIR:valis2>
-        COMMAND_EXPAND_LISTS
-        VERBATIM)
+    set_target_properties(valis2 PROPERTIES WIN32_EXECUTABLE ON)
 endif()

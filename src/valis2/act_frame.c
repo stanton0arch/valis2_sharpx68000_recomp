@@ -66,10 +66,19 @@ enum {
     STATUS_ENEMY = 0x088DC8,
     PALETTES_FADE = 0x088D04,
     DEATH_SCENE = 0x0863D4,
-    KYSMP_CREATE = 0x082AC6, /* translated: DOS calls (C:\KYSMP.DAT) */
+    KYSMP_CREATE = 0x082AC6, /* DOS calls of C:\KYSMP.DAT */
     KYSMP_OPEN = 0x082AD8,
     KYSMP_CLOSE = 0x082AEE,
     KYSMP_WRITE = 0x082AF2,
+    KYSMP_READ = 0x082ABE,
+    KYSMP_NAME = 0x0981D4,   /* "C:\KYSMP.DAT" */
+    KYSMP_HANDLE = 0x0981E0, /* word */
+    KYSMP_KEYS = 0xE68000,   /* text VRAM: the keys recorded ($8000 bytes) */
+    DOS_KYSMP_CREATE = 0x082AD0,
+    DOS_KYSMP_OPEN = 0x082AE2,
+    DOS_KYSMP_ALLCLOSE = 0x082AEE,
+    DOS_KYSMP_WRITE = 0x082B04,
+    DOS_KYSMP_READ = 0x082B20, /* in the code kept in the data at $082B0E */
     V_SCENERY_PICTURES = 0x09A858, /* 8 bytes by scene: 4 picture numbers, the far layer's speeds */
     V_FAR_SPEED_X = 0x09A918,
     V_FAR_SPEED_Y = 0x09A91A,
@@ -869,6 +878,74 @@ static void help_key(v2r_ctx *r)
  * Yuko dies
  */
 
+/* The condition codes of TST of a value of so many bits (X kept). */
+static void test_flags(v2r_ctx *r, uint32_t value, unsigned bits)
+{
+    const uint32_t sign = 1u << (bits - 1u);
+    const uint32_t mask = sign | (sign - 1u);
+    unsigned ccr = v2r_sr(r) & V2R_X;
+
+    if ((value & mask) == 0) {
+        ccr |= V2R_Z;
+    }
+    if (value & sign) {
+        ccr |= V2R_N;
+    }
+    v2r_set_flags(r, ccr);
+}
+
+/* $082AC6: C:\KYSMP.DAT created (_CREATE, archive attribute); D0 tested. */
+static void kysmp_create(v2r_ctx *r)
+{
+    v2r_push16(r, 0x20);
+    v2r_push32(r, KYSMP_NAME);
+    v2r_dos(r, DOS_KYSMP_CREATE);
+    v2r_drop(r, 6);
+    test_flags(r, v2r_d(r, 0), 16);
+}
+
+/* $082AD8: C:\KYSMP.DAT opened for reading and writing (_OPEN); its handle kept. */
+static void kysmp_open(v2r_ctx *r)
+{
+    v2r_push16(r, 2);
+    v2r_push32(r, KYSMP_NAME);
+    v2r_dos(r, DOS_KYSMP_OPEN);
+    v2r_drop(r, 6);
+    wr16(r, KYSMP_HANDLE, (uint16_t)v2r_d(r, 0));
+    test_flags(r, v2r_d(r, 0), 16);
+}
+
+/* $082AEE: every file closed (_ALLCLOSE). */
+static void kysmp_close(v2r_ctx *r)
+{
+    v2r_dos(r, DOS_KYSMP_ALLCLOSE);
+}
+
+/* The keys recorded written to the file, or read from it ($8000 bytes); D0 tested. */
+static void kysmp_transfer(v2r_ctx *r, uint32_t call)
+{
+    v2r_push32(r, 0x8000);
+    v2r_push32(r, KYSMP_KEYS);
+    v2r_push16(r, rd16(r, KYSMP_HANDLE));
+    v2r_dos(r, call);
+    v2r_drop(r, 10);
+    test_flags(r, v2r_d(r, 0), 32);
+}
+
+/* $082AF2: the keys recorded written (_WRITE). */
+static void kysmp_keys_write(v2r_ctx *r)
+{
+    kysmp_transfer(r, DOS_KYSMP_WRITE);
+}
+
+/* $082ABE: the keys recorded read back from C:\KYSMP.DAT (the read is code kept in the data). */
+static void kysmp_read(v2r_ctx *r)
+{
+    v2r_call(r, KYSMP_OPEN);
+    kysmp_transfer(r, DOS_KYSMP_READ);
+    v2r_call(r, KYSMP_CLOSE);
+}
+
 /* The keys recorded written to C:\KYSMP.DAT (a developer's function). */
 static void kysmp_write(v2r_ctx *r)
 {
@@ -1169,11 +1246,15 @@ static void act_loop(v2r_ctx *r)
 /* The objects of a frame may draw an enemy gauge of no segment (65536 of them). */
 #define HUGE(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 1500000000u, false, false}
 
-/*
- * Not rewritten: the DOS calls of C:\KYSMP.DAT ($082AC6, $082AD8, $082AEE,
- * $082AF2), which the rewrites cannot make.
- */
+/* Made of DOS calls, never comparable: attached only while the rewrites run. */
+#define DOS(entry, run) {"VAL1", entry, run, #run, NULL, 0, true, 0, false, true}
+
 const v2r_routine v2_act_frame_table[] = {
+    DOS(KYSMP_READ, kysmp_read),
+    DOS(KYSMP_CREATE, kysmp_create),
+    DOS(KYSMP_OPEN, kysmp_open),
+    DOS(KYSMP_CLOSE, kysmp_close),
+    DOS(KYSMP_WRITE, kysmp_keys_write),
     S(0x080ED2, act_loop),
     LONG(0x0801DE, death_sequence),
     LONG(0x08032E, long_delay),

@@ -162,6 +162,9 @@ typedef struct v2r_routine {
  * out, the routine compared as part of its callers; while the rewrites run,
  * it runs in place of the translated routine like any other (compared first
  * with run-check, its translated turns then made within the comparison).
+ * A routine made of DOS calls is marked so too: neither it nor its rewrite
+ * can be compared (v2r_dos), and left out of the comparisons it keeps them
+ * as they were.
  */
 
 /* The data of the routine's entry in its table. */
@@ -235,5 +238,30 @@ void v2r_wr32(v2r_ctx *r, uint32_t address, uint32_t value);
 void v2r_call(v2r_ctx *r, uint32_t listing);
 void v2r_trap(v2r_ctx *r, unsigned n);
 void v2r_iocs(v2r_ctx *r, uint32_t d0);
+
+/*
+ * The routine's stack, for what it hands the system on it (the arguments of
+ * a DOS call): pushed as the routine pushes them, through the memory like
+ * its own pushes, then dropped as it drops them. The stack pointer must be
+ * back where the routine got it when the rewrite returns.
+ */
+void v2r_push16(v2r_ctx *r, uint16_t value);
+void v2r_push32(v2r_ctx *r, uint32_t value);
+void v2r_drop(v2r_ctx *r, uint32_t bytes);
+/* A program's start that puts its stack pointer elsewhere (it ends through the DOS). */
+void v2r_set_stack(v2r_ctx *r, uint32_t sp);
+
+/*
+ * A DOS call: the one whose line-F instruction lies at a listing address of
+ * the routine's program (the system software reads its number there, as at
+ * the game's own call, and the routine goes on after it), with its arguments
+ * pushed on the stack (v2r_push16, v2r_push32); returns D0 as the call leaves
+ * it. Running: the system software serves it as the game's own, a program it
+ * starts (_EXEC) running to its end in the meantime; a call that ends the
+ * program (_EXIT, _KEEPPR, _EXIT2) does not come back, the rewrite with it.
+ * Compared: the comparison is skipped (a DOS call cannot be made without its
+ * effects), as it is for the translated routine.
+ */
+uint32_t v2r_dos(v2r_ctx *r, uint32_t listing);
 
 #endif
