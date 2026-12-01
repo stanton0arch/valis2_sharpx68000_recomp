@@ -97,6 +97,22 @@ static void test_jump(void)
         CHECK(back <= -ahead.length + 1 && back >= -ahead.length - 1);
     }
 
+    /* At least a dot up or down every frame in the air; a dot a frame at once the way held. */
+    {
+        bool moves = true;
+        int dx;
+        int dy;
+
+        memset(&b, 0, sizeof b);
+        v2_jump_start(&b, 0);
+        v2_jump_step(&b, 1, true, false, &dx, &dy);
+        CHECK(dx == 1 && b.vx == V2_JUMP_DOT);
+        for (int frame = 0; frame < 60; ++frame) {
+            v2_jump_step(&b, 1, true, false, &dx, &dy);
+            moves = moves && dy != 0 && dx != 0;
+        }
+        CHECK(moves);
+    }
     /* Turning round in the air: the other way at full speed within the jump. */
     memset(&b, 0, sizeof b);
     v2_jump_start(&b, 4 * V2_JUMP_DOT);
@@ -115,6 +131,21 @@ static void test_jump(void)
 
         v2_jump_step(&b, 0, true, false, &dx, &dy);
         CHECK(b.vx < 0 && b.vx > -V2_JUMP_AIR_SPEED);
+    }
+    /* Never less than a dot a frame sideways: stopped below it (nothing held). */
+    {
+        bool whole = true;
+        int frames = 0;
+
+        while (b.vx != 0 && frames < 20) {
+            int dx;
+            int dy;
+
+            v2_jump_step(&b, 0, true, false, &dx, &dy);
+            whole = whole && (b.vx == 0 || b.vx <= -V2_JUMP_DOT || b.vx >= V2_JUMP_DOT);
+            ++frames;
+        }
+        CHECK(whole && b.vx == 0 && frames <= 12);
     }
     /* Knocked back: no more rise, no more steering. */
     {

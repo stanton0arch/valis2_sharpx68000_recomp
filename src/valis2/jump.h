@@ -14,9 +14,18 @@
  * walking off a ledge still jumps; holding the control does not jump again.
  *
  * The model keeps the game's own measures: a jump held rises as high as the
- * game's (76 dots), a jump ahead from a standstill goes as far (94 dots),
- * a little further with a run-up; the fall off a ledge keeps the walk's
- * speed sideways, as the game's.
+ * game's (76 dots), a jump ahead goes about as far (99 dots from a
+ * standstill, 103 with a run-up, against the game's 94); the fall off a
+ * ledge keeps the walk's speed sideways, as the game's.
+ *
+ * In the air, Yuko moves at least a dot up or down every frame (the dot
+ * taken from the frames after, which move that much less), and sideways a
+ * dot a frame at least or not at all: a frame of the act that pushes the
+ * screen sideways alone, or on a slant again after a frame that did not,
+ * draws both of its edges and takes the time of two frames; one that goes on
+ * pushing it on a slant draws one of them and takes one (the game's own arc
+ * never goes straight sideways). The top of a jump keeps the pace of the
+ * rest of it.
  *
  * Speeds and the fractions of a dot not yet moved are in 1/256 of a dot (a
  * frame's move); y grows downwards. Nothing here touches the machine: the
@@ -31,7 +40,7 @@
 
 enum {
     V2_JUMP_DOT = 256,
-    V2_JUMP_SPEED = 1640,      /* up, as a jump starts: 6.4 dots a frame */
+    V2_JUMP_SPEED = 1620,      /* up, as a jump starts: 6.33 dots a frame */
     V2_JUMP_GRAVITY_HELD = 72, /* rising, the control held: 0.28 a frame */
     V2_JUMP_GRAVITY = 88,      /* otherwise: 0.34 */
     V2_JUMP_CUT_SPEED = 640,   /* the rise left when the control is let go: 2.5 */

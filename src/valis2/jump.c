@@ -60,12 +60,16 @@ void v2_jump_fall(v2_jump_body *b, int32_t vx)
     b->coyote = V2_JUMP_COYOTE_FRAMES;
 }
 
-/* The speed sideways moved towards the direction held, or slowed down. */
+/*
+ * The speed sideways moved towards the direction held, or slowed down; never
+ * less than a dot a frame (see jump.h): stopped below it, a dot a frame at
+ * once the way held.
+ */
 static int32_t steer(int32_t vx, int direction, int32_t top)
 {
     if (direction == 0) {
-        return vx > 0 ? (vx > V2_JUMP_DRAG ? vx - V2_JUMP_DRAG : 0)
-                      : (vx < -V2_JUMP_DRAG ? vx + V2_JUMP_DRAG : 0);
+        vx = vx > 0 ? vx - V2_JUMP_DRAG : vx + V2_JUMP_DRAG;
+        return vx > -V2_JUMP_DOT && vx < V2_JUMP_DOT ? 0 : vx;
     }
     {
         const int32_t target = direction < 0 ? -top : top;
@@ -74,9 +78,11 @@ static int32_t steer(int32_t vx, int direction, int32_t top)
 
         /* Already as fast the way held (a fall off a ledge at the walk's speed): kept. */
         if (direction > 0) {
-            return vx >= target ? vx : (vx + step < target ? vx + step : target);
+            vx = vx >= target ? vx : (vx + step < target ? vx + step : target);
+            return vx >= 0 && vx < V2_JUMP_DOT ? V2_JUMP_DOT : vx;
         }
-        return vx <= target ? vx : (vx - step > target ? vx - step : target);
+        vx = vx <= target ? vx : (vx - step > target ? vx - step : target);
+        return vx <= 0 && vx > -V2_JUMP_DOT ? -V2_JUMP_DOT : vx;
     }
 }
 
@@ -113,6 +119,11 @@ void v2_jump_step(v2_jump_body *b, int direction, bool up, bool knocked, int *dx
     b->fy += b->vy;
     *dx = whole_dots(&b->fx);
     *dy = whole_dots(&b->fy);
+    if (*dy == 0) {
+        /* A dot up or down at least, taken from the frames after: see jump.h. */
+        *dy = b->vy < 0 ? -1 : 1;
+        b->fy -= *dy * V2_JUMP_DOT;
+    }
     gravity = b->held && b->vy < 0 ? V2_JUMP_GRAVITY_HELD : V2_JUMP_GRAVITY;
     b->vy = b->vy + gravity > V2_JUMP_FALL_MAX ? V2_JUMP_FALL_MAX : b->vy + gravity;
 }

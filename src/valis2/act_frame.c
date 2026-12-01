@@ -14,6 +14,8 @@
  * noting its own in between.
  */
 #include "valis2/act.h"
+
+#include "base/log.h"
 #include "valis2/delays.h"
 #include "valis2/gameplay.h"
 #include "valis2/phase.h"
@@ -379,9 +381,13 @@ static void frame_counted(v2r_ctx *r)
 /* The frame waited for, unless one went by since the last wait; the blank then. */
 static void frame_wait(v2r_ctx *r)
 {
-    if (rd16(r, V_FRAMES_COUNTED) < 1) {
+    const uint16_t counted = rd16(r, V_FRAMES_COUNTED);
+
+    if (counted < 1) {
         v2r_call(r, WAIT_DISPLAY);
         v2r_call(r, WAIT_BLANK);
+    } else {
+        V2_LOGD("act", "the frame ran late: %u frame(s) went by", (unsigned)counted);
     }
     v2r_call(r, WAIT_BLANK);
     wr16(r, V_FRAMES_COUNTED, 0);

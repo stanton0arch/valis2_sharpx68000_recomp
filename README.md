@@ -547,13 +547,20 @@ leaves the ground at the frame of the press; it rises under a gravity, as high
 as the game's (76 dots), and falls faster and faster to a limit (5 dots a
 frame); letting up go cuts the rise short; the direction held steers her in
 the air (and turns her round) without ending the jump, and the speed she had
-is kept; a jump ahead goes as far as the game's from a standstill (94 dots), a
-little further with a run-up. A press a little before landing jumps at the
+is kept; a jump ahead goes about as far as the game's (99 dots from a
+standstill, 103 with a run-up, against 94). A press a little before landing
+jumps at the
 landing, a press just after walking off a ledge still jumps, holding up does
 not jump again; the sword strikes at any time in the air and there is no
 landing pause. Her move in the air is made a few dots at a time against the
 map, each way on its own, down a row of 4 dots at a time with her feet tested
-at each, so that she lands where the game's fall stops her. The rewritten
+at each, so that she lands where the game's fall stops her. In the air she
+moves at least a dot up or down every frame, and sideways a dot a frame at
+least or not at all: the game redraws both side edges of the screen when it
+is pushed straight sideways, or on a slant after a frame that was not (such
+an act frame takes the time of two), one edge only when it goes on being
+pushed on a slant; its own arc never goes straight sideways, and neither does
+hers, so the top of a jump keeps its pace. The rewritten
 routines make it, only while they run (compared with the translated code, and
 in the scenes where she floats, she moves as the game makes her); the choice
 applies at once, even during a game. `valis2_dev --gameplay classic` keeps the
