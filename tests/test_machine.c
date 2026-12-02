@@ -312,6 +312,69 @@ static void test_state_hash(v2_machine *m)
     CHECK(!v2_machine_peek(m, 0x900000, &value)); /* past the end of the 1 MiB of RAM */
 }
 
+/* The machine's state written and read back over another machine: the very same machine. */
+static void test_machine_state(void)
+{
+    v2_machine *a = calloc(1, sizeof *a);
+    v2_machine *b = calloc(1, sizeof *b);
+    v2_machine *small = calloc(1, sizeof *small);
+    v2_blob blob;
+    v2_blob_reader r;
+
+    CHECK(a != NULL && b != NULL && small != NULL);
+    if (a == NULL || b == NULL || small == NULL || !v2_machine_create(a, 2u << 20) ||
+        !v2_machine_create(b, 2u << 20) || !v2_machine_create(small, 1u << 20)) {
+        free(a);
+        free(b);
+        free(small);
+        return;
+    }
+    for (uint32_t i = 0; i < a->ram_size; ++i) {
+        a->ram[i] = (uint8_t)(i * 37u + (i >> 9));
+    }
+    a->gvram[12345] = 0xBEEF;
+    a->tvram[0x60000] = 0x5A;
+    a->sprite[0x400] = 0x11;
+    a->palette[3] = 0x77;
+    a->cpu.d[3] = 0x12345678u;
+    a->cpu.a[6] = 0x00ABCDEFu;
+    a->cpu.pc = 0x080ED2u;
+    a->cpu.sr = 0x2700;
+    a->cpu.cycles = 123456789u;
+    a->crtc[20] = 0x0111;
+    a->mfp.timer[3].counter = 42;
+    a->mfp.ier = 0x1234;
+    a->opm.reg[0x20] = 0xC7;
+    a->adpcm.decoder.signal = -300;
+    a->adpcm.decoder.step = 17;
+    a->raster.frame = 4321;
+    a->raster.line = 200;
+    a->devices_time = 123456700u;
+
+    v2_blob_init(&blob);
+    CHECK(v2_machine_save_state(a, &blob));
+    v2_blob_reader_init(&r, blob.data, blob.size);
+    CHECK(v2_machine_load_state(b, &r));
+    CHECK(v2_machine_state_hash(a) == v2_machine_state_hash(b));
+    CHECK(b->gvram[12345] == 0xBEEF && b->tvram[0x60000] == 0x5A && b->sprite[0x400] == 0x11);
+    CHECK(b->palette[3] == 0x77 && b->crtc[20] == 0x0111 && b->mfp.timer[3].counter == 42);
+    CHECK(b->mfp.ier == 0x1234 && b->opm.reg[0x20] == 0xC7 && b->adpcm.decoder.signal == -300);
+    CHECK(b->adpcm.decoder.step == 17 && b->raster.frame == 4321 && b->raster.line == 200);
+    CHECK(b->devices_time == 123456700u && b->cpu.pc == 0x080ED2u && b->cpu.sr == 0x2700);
+    /* Not over a machine of another memory size; not cut short. */
+    v2_blob_reader_init(&r, blob.data, blob.size);
+    CHECK(!v2_machine_load_state(small, &r));
+    v2_blob_reader_init(&r, blob.data, blob.size - 1);
+    CHECK(!v2_machine_load_state(b, &r));
+    v2_blob_free(&blob);
+    v2_machine_destroy(a);
+    v2_machine_destroy(b);
+    v2_machine_destroy(small);
+    free(a);
+    free(b);
+    free(small);
+}
+
 void test_machine(void)
 {
     const v2_log_level level = v2_log_get_level();
@@ -328,6 +391,7 @@ void test_machine(void)
         v2_machine_destroy(m);
     }
     free(m);
+    test_machine_state();
     test_floppy_drives();
     test_floppy_timing();
     test_floppy_saves();

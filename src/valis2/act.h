@@ -104,5 +104,8 @@ extern const v2r_routine v2_map_objects_table[];
 extern const size_t v2_map_objects_table_count;
 extern const v2r_routine v2_act_frame_table[];
 extern const size_t v2_act_frame_table_count;
+/* The act's frame loop taken up again from a state of the game, at its safe point. */
+extern const v2r_resume v2_act_frame_resumes[];
+extern const size_t v2_act_frame_resumes_count;
 
 #endif

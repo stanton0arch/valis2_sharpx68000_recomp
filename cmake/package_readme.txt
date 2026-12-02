@@ -42,9 +42,12 @@ No).
 Continue shows a picture of each game as it was left, the one left last
 first, six a page, with where it was left (act and scene), its language and
 its cheats; below, its settings, how long it was played and when. Enter or A
-takes the game up again: for now it starts again from its beginning, with
-its settings and its own saves (the game's own "continue" reads them). Del or
-Y deletes it, after a question.
+takes the game up again exactly where it was left: the very moment of its
+picture, the last moment of the action before it was left (left during a
+cutscene, a visual scene, the equipment screen or a window of the game, it
+goes on from the end of the action before them: they are seen again). A game
+never in the action starts again from its beginning. Del or Y deletes a game,
+after a question.
 
 During a game, Esc or Backspace (Back on a gamepad) opens the menu over it,
 the game waiting behind: go on, change its gameplay, the volume or the
@@ -125,7 +128,8 @@ Files
   fonts/            the bitmap fonts the game's texts are drawn with
   lang/             the languages (lang/README.txt tells how to make one)
   save/             the settings (settings.dat) and the games (games/, a
-                    folder each: its settings, its saves, its picture)
+                    folder each: its settings, its saves, the state it was
+                    left in, its picture)
   valis2.log        what the last session did (to send along with any
                     problem)
   licenses/         the licences and credits of what the folder holds

@@ -47,6 +47,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "base/blob.h"
 #include "m68k/m68k_cpu.h"
 #include "machine/mfp.h"
 #include "machine/msm6258.h"
@@ -172,6 +173,15 @@ struct v2_machine {
     v2_io_log *io_log;
     bool peeking; /* inside v2_machine_peek_register */
 };
+
+/*
+ * The machine's state (the CPU's registers and time, the memories, the device
+ * registers, the raster), written into a blob and read back over a machine of
+ * the same memory size, which then goes on as the first one would have. The
+ * hooks, the character ROM image and the I/O log are not part of it.
+ */
+bool v2_machine_save_state(const v2_machine *m, v2_blob *b);
+bool v2_machine_load_state(v2_machine *m, v2_blob_reader *r);
 
 /* Allocates the machine; ram_size is rounded up to a multiple of 1 MiB. */
 bool v2_machine_create(v2_machine *m, uint32_t ram_size);

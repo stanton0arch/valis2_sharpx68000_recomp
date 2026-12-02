@@ -2,6 +2,7 @@ configure_file(base/version.h.in "${PROJECT_BINARY_DIR}/generated/v2_version.h" 
 
 # Platform-independent building blocks (logging, hashing, file access).
 add_library(v2_base STATIC
+    base/blob.c
     base/bmp.c
     base/crc32.c
     base/fs.c

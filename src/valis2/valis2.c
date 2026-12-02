@@ -9,6 +9,8 @@
 #include "valis2/act.h"
 #include "valis2/ending.h"
 #include "valis2/game.h"
+#include "valis2/gameplay.h"
+#include "valis2/phase.h"
 #include "valis2/objects.h"
 #include "valis2/routines.h"
 #include "valis2/scenery.h"
@@ -110,6 +112,58 @@ static const table k_probe_tables[] = {
     {v2_file_loading_probes, &v2_file_loading_probes_count},
     {v2_sound_glang_probes, &v2_sound_glang_probes_count},
 };
+
+const v2r_resume *v2_valis2_resumes(size_t *count)
+{
+    static v2r_resume all[8];
+    static size_t total;
+
+    if (total == 0) {
+        const struct {
+            const v2r_resume *resumes;
+            const size_t *count;
+        } tables[] = {
+            {v2_act_frame_resumes, &v2_act_frame_resumes_count},
+            {v2_game_flow_resumes, &v2_game_flow_resumes_count},
+            {v2_boot_resumes, &v2_boot_resumes_count},
+        };
+
+        for (size_t t = 0; t < sizeof tables / sizeof tables[0]; ++t) {
+            for (size_t i = 0; i < *tables[t].count && total < sizeof all / sizeof all[0]; ++i) {
+                all[total++] = tables[t].resumes[i];
+            }
+        }
+    }
+    *count = total;
+    return all;
+}
+
+enum { STATE_VERSION = 1 };
+
+bool v2_valis2_save_state(v2_blob *b)
+{
+    v2_blob_u16(b, STATE_VERSION);
+    v2_blob_u8(b, (uint8_t)v2_phase_now());
+    v2_text_save_state(b);
+    v2_gameplay_save_state(b);
+    return !b->failed;
+}
+
+bool v2_valis2_load_state(v2_blob_reader *r)
+{
+    unsigned phase;
+
+    if (v2_blob_get_u16(r) != STATE_VERSION) {
+        return false;
+    }
+    phase = v2_blob_get_u8(r);
+    if (phase >= V2_PHASE_COUNT) {
+        return false;
+    }
+    v2_phase_note((v2_phase)phase);
+    v2_text_load_state(r);
+    return v2_gameplay_load_state(r) && v2_blob_done(r);
+}
 
 const v2r_routine *v2_valis2_probe_routines(size_t *count)
 {

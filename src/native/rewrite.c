@@ -198,6 +198,14 @@ struct v2r_ctx {
  * the routine is under way, the PC holds the slot's resume address whenever
  * the fiber hands the thread back to the run loop for a while.
  */
+/* What a slot's fiber waits for while it has handed the thread back. */
+typedef enum run_wait {
+    RUN_WAIT_NONE, /* the end of a slice of time (or it runs) */
+    RUN_WAIT_CALL, /* the translated code it called (v2r_call) */
+    RUN_WAIT_TRAP, /* a TRAP's handler (v2r_trap, v2r_iocs) */
+    RUN_WAIT_DOS   /* a DOS call (v2r_dos) */
+} run_wait;
+
 struct run_slot {
     v2_fiber *fiber;
     v2_native_rewrites *rs;
@@ -208,6 +216,9 @@ struct run_slot {
     v2r_ctx ctx;
     uint32_t sp;      /* the stack pointer it was entered with */
     uint32_t site;    /* v2r_site: the return address its call stands for, 0: none */
+    run_wait wait;    /* what it waits for */
+    uint32_t wait_at; /* RUN_WAIT_CALL, RUN_WAIT_DOS: the listing address given */
+    void (*resume)(v2r_ctx *r); /* a routine taken up again from a state: the rest of it */
 };
 
 enum {
@@ -326,6 +337,15 @@ struct v2_native_rewrites {
     /* Stretches made in no time (v2r_untimed_begin). */
     unsigned untimed_slots; /* slots under way inside such a scope */
     uint64_t untimed_free;  /* cycles their accesses would have taken */
+
+    /* States of the game (v2r_safe_point, v2_native_set_safe_point). */
+    v2_native_safe_point_fn safe_fn;
+    void *safe_context;
+    const v2r_resume *resumes;
+    size_t resume_count;
+    run_slot *safe_slot;      /* the slot at its safe point while the program is called */
+    const char *safe_refused; /* why the last safe point could not give a state (logged once) */
+    uint64_t safe_points;     /* states given */
 };
 
 /* ---------------------------------------------------------------------------------------------
@@ -1663,13 +1683,28 @@ static void run_idle(run_slot *slot)
     run_pause(slot);
 }
 
-/* Each fiber: the rewrite of its slot, then back to the run loop, which resumes it for the next. */
+/*
+ * Each fiber: the rewrite of its slot (or, for a routine taken up again from
+ * a state, the rest of it), then back to the run loop, which resumes it for
+ * the next.
+ */
 static void run_fiber(void *param)
 {
     run_slot *slot = param;
 
     for (;;) {
-        slot->ctx.rw->routine->run(&slot->ctx);
+        void (*resume)(v2r_ctx *r) = slot->resume;
+
+        slot->resume = NULL;
+        if (resume != NULL) {
+            if (slot->wait != RUN_WAIT_NONE) {
+                slot->site = 0; /* as v2r_call and v2r_dos leave it once back */
+            }
+            slot->wait = RUN_WAIT_NONE; /* what it waited for is done */
+            resume(&slot->ctx);
+        } else {
+            slot->ctx.rw->routine->run(&slot->ctx);
+        }
         slot->done = true;
         v2_fiber_switch(slot->fiber, slot->rs->thread);
     }
@@ -1934,6 +1969,292 @@ void v2_native_rewrites_program_gone(v2_native *n, const v2_native_module *m)
             ++rs->run_reclaimed;
         }
     }
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * States of the game: the routines under way written at a safe point, taken up again
+ */
+
+void v2_native_set_safe_point(v2_native *n, v2_native_safe_point_fn fn, void *context,
+                              const v2r_resume *resumes, size_t count)
+{
+    v2_native_rewrites *rs = n != NULL ? n->rewrites : NULL;
+
+    if (rs == NULL) {
+        return;
+    }
+    rs->safe_fn = fn;
+    rs->safe_context = context;
+    rs->resumes = resumes;
+    rs->resume_count = resumes != NULL ? count : 0;
+}
+
+static const v2r_resume *find_resume(const v2_native_rewrites *rs, const v2r_routine *routine,
+                                     v2r_resume_kind kind, uint32_t at)
+{
+    for (size_t i = 0; i < rs->resume_count; ++i) {
+        const v2r_resume *p = &rs->resumes[i];
+
+        if (p->kind == kind && p->entry == routine->entry && p->at == at &&
+            strcmp(p->module, routine->module) == 0) {
+            return p;
+        }
+    }
+    return NULL;
+}
+
+/* Where a slot under way is, as a resume names it; false when at no such point. */
+static bool slot_point(const run_slot *slot, bool at_safe_point, v2r_resume_kind *kind,
+                       uint32_t *at)
+{
+    if (at_safe_point) {
+        *kind = V2R_RESUME_SAFE_POINT;
+        *at = 0;
+        return true;
+    }
+    switch (slot->wait) {
+    case RUN_WAIT_CALL:
+        *kind = V2R_RESUME_CALL;
+        *at = slot->wait_at;
+        return true;
+    case RUN_WAIT_DOS:
+        *kind = V2R_RESUME_DOS;
+        *at = slot->wait_at;
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* Why the routines under way cannot all be taken up again from here; NULL: they can. */
+static const char *not_resumable(const v2_native_rewrites *rs, const run_slot *here,
+                                 const run_slot **which)
+{
+    for (size_t i = 0; i < rs->slot_count; ++i) {
+        const run_slot *s = rs->slots[i];
+        v2r_resume_kind kind;
+        uint32_t at;
+
+        if (!s->busy) {
+            continue;
+        }
+        *which = s;
+        if (s->ended) {
+            return "a program is ending";
+        }
+        if (s->ctx.loading != 0 || s->ctx.untimed != 0) {
+            return "a loading or untimed stretch is under way";
+        }
+        if (!slot_point(s, s == here, &kind, &at)) {
+            return "a routine under way waits for an interrupt or a TRAP";
+        }
+        if (find_resume(rs, s->ctx.rw->routine, kind, at) == NULL) {
+            return "a routine under way has no resume where it is";
+        }
+    }
+    return NULL;
+}
+
+void v2r_safe_point(v2r_ctx *r)
+{
+    v2_native_rewrites *rs = r->rs;
+    const run_slot *which = NULL;
+    const char *why;
+
+    if (r->slot == NULL || rs->safe_fn == NULL) {
+        return;
+    }
+    why = not_resumable(rs, r->slot, &which);
+    if (why != NULL) {
+        if (why != rs->safe_refused) {
+            rs->safe_refused = why;
+            V2_LOGI(LOG_TAG, "%s $%06X %s: no state of the game at its safe point: %s (%s)",
+                    r->rw->routine->module, (unsigned)r->rw->routine->entry, r->rw->routine->name,
+                    why, which != NULL ? which->ctx.rw->routine->name : "?");
+        }
+        return;
+    }
+    rs->safe_refused = NULL;
+    rs->safe_slot = r->slot;
+    r->cpu->pc = r->slot->address; /* as when it hands the thread back */
+    rs->safe_fn(rs->safe_context);
+    rs->safe_slot = NULL;
+    ++rs->safe_points;
+}
+
+enum { RUN_STATE_VERSION = 1 };
+
+bool v2_native_rewrites_save(const v2_native *n, v2_blob *b, const char **why)
+{
+    const v2_native_rewrites *rs = n->rewrites;
+    uint32_t busy = 0;
+
+    if (rs == NULL || !rs->run) {
+        v2_blob_u8(b, 0);
+        return true;
+    }
+    if (rs->safe_slot == NULL) {
+        *why = "the rewrites are not at a safe point";
+        return false;
+    }
+    v2_blob_u8(b, 1);
+    v2_blob_u16(b, RUN_STATE_VERSION);
+    for (unsigned i = 0; i < 4; ++i) {
+        v2_blob_u32(b, rs->recent[i]);
+    }
+    v2_blob_u32(b, rs->recent_next);
+    for (size_t i = 0; i < rs->slot_count; ++i) {
+        busy += rs->slots[i]->busy ? 1u : 0u;
+    }
+    v2_blob_u32(b, busy);
+    for (size_t i = 0; i < rs->slot_count; ++i) {
+        const run_slot *s = rs->slots[i];
+        v2r_resume_kind kind = V2R_RESUME_SAFE_POINT;
+        uint32_t at = 0;
+
+        if (!s->busy) {
+            continue;
+        }
+        slot_point(s, s == rs->safe_slot, &kind, &at);
+        v2_blob_u32(b, (uint32_t)i);
+        v2_blob_string(b, s->ctx.rw->routine->module);
+        v2_blob_u32(b, s->ctx.rw->routine->entry);
+        v2_blob_u8(b, (uint8_t)kind);
+        v2_blob_u32(b, at);
+        v2_blob_u32(b, s->sp);
+        v2_blob_u32(b, s->site);
+        v2_blob_u32(b, s->ctx.entry);
+        v2_blob_bool(b, s->ctx.entry_watched);
+        v2_blob_u32(b, s->ctx.access_cost);
+    }
+    return true;
+}
+
+static v2_native_rewrite *find_record(const v2_native_rewrites *rs, const char *module,
+                                      uint32_t entry)
+{
+    for (size_t i = 0; i < rs->count; ++i) {
+        v2_native_rewrite *rw = &rs->records[i];
+
+        if (rw->routine->entry == entry && strcmp(rw->routine->module, module) == 0) {
+            return rw;
+        }
+    }
+    return NULL;
+}
+
+/* The slot of an index (the slots before it made, free), its fiber made; NULL: out of memory. */
+static run_slot *slot_at(v2_native_rewrites *rs, size_t index)
+{
+    run_slot *slot;
+
+    while (rs->slot_count <= index) {
+        slot = calloc(1, sizeof *slot);
+        if (slot == NULL) {
+            return NULL;
+        }
+        slot->rs = rs;
+        slot->address = RUN_BASE + 2u * (uint32_t)rs->slot_count;
+        rs->slots[rs->slot_count++] = slot;
+    }
+    slot = rs->slots[index];
+    if (slot->fiber == NULL) {
+        slot->fiber = v2_fiber_create(RUN_STACK, run_fiber, slot);
+    }
+    return slot->fiber != NULL ? slot : NULL;
+}
+
+bool v2_native_rewrites_load(v2_native *n, v2_blob_reader *r, const char **why)
+{
+    v2_native_rewrites *rs = n->rewrites;
+    uint32_t count;
+
+    if (v2_blob_get_u8(r) == 0) {
+        *why = "the state is not one of the rewrites running";
+        return v2_blob_done(r) && (rs == NULL || !rs->run);
+    }
+    if (rs == NULL || !rs->run || v2_blob_get_u16(r) != RUN_STATE_VERSION) {
+        *why = "the state is one of the rewrites running, they do not run here";
+        return false;
+    }
+    for (size_t i = 0; i < rs->slot_count; ++i) {
+        if (rs->slots[i]->busy) {
+            *why = "routines are under way already";
+            return false;
+        }
+    }
+    if (!run_ready(rs)) {
+        *why = "no fiber to run the routines on";
+        return false;
+    }
+    for (unsigned i = 0; i < 4; ++i) {
+        rs->recent[i] = v2_blob_get_u32(r);
+    }
+    rs->recent_next = v2_blob_get_u32(r) & 3u;
+    count = v2_blob_get_u32(r);
+    if (count > RUN_SLOTS_MAX) {
+        *why = "the state is not one of this program";
+        return false;
+    }
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t index = v2_blob_get_u32(r);
+        char module[32];
+        uint32_t entry;
+        unsigned kind;
+        uint32_t at;
+        v2_native_rewrite *rw;
+        const v2r_resume *point;
+        run_slot *slot;
+
+        v2_blob_get_string(r, module, sizeof module);
+        entry = v2_blob_get_u32(r);
+        kind = v2_blob_get_u8(r);
+        at = v2_blob_get_u32(r);
+        if (r->failed || index >= RUN_SLOTS_MAX || kind > V2R_RESUME_DOS) {
+            *why = "the state is not one of this program";
+            return false;
+        }
+        rw = find_record(rs, module, entry);
+        point = rw != NULL ? find_resume(rs, rw->routine, (v2r_resume_kind)kind, at) : NULL;
+        if (point == NULL) {
+            *why = "a routine under way in the state cannot be taken up again by this program";
+            return false;
+        }
+        slot = slot_at(rs, index);
+        if (slot == NULL || slot->busy) {
+            *why = slot == NULL ? "out of memory" : "the state is not one of this program";
+            return false;
+        }
+        slot->busy = true;
+        slot->done = false;
+        slot->ended = false;
+        slot->sp = v2_blob_get_u32(r);
+        slot->site = v2_blob_get_u32(r);
+        /* Until its fiber runs again, it waits for what it waited for (another state may be taken). */
+        slot->wait = kind == V2R_RESUME_CALL  ? RUN_WAIT_CALL
+                     : kind == V2R_RESUME_DOS ? RUN_WAIT_DOS
+                                              : RUN_WAIT_NONE;
+        slot->wait_at = at;
+        slot->resume = point->run;
+        memset(&slot->ctx, 0, sizeof slot->ctx);
+        slot->ctx.rs = rs;
+        slot->ctx.rw = rw;
+        slot->ctx.cpu = rs->cpu;
+        slot->ctx.slot = slot;
+        slot->ctx.entry = v2_blob_get_u32(r);
+        slot->ctx.entry_watched = v2_blob_get_bool(r);
+        slot->ctx.access_cost = v2_blob_get_u32(r);
+        ++rw->ran;
+    }
+    rs->running = NULL;
+    *why = "the state is not one of this program";
+    if (!v2_blob_done(r)) {
+        return false;
+    }
+    *why = NULL;
+    V2_LOGI(LOG_TAG, "%u routines under way taken up again from a state of the game",
+            (unsigned)count);
+    return true;
 }
 
 static void run_free(v2_native_rewrites *rs)
@@ -2329,7 +2650,10 @@ void v2r_call(v2r_ctx *r, uint32_t listing)
         v2_m68k_push32(c, r->slot->address);
         c->cycles += RUN_CALL_CYCLES - 8u;
         c->pc = v2r_address(r, listing);
+        r->slot->wait = RUN_WAIT_CALL;
+        r->slot->wait_at = listing;
         run_yield(r->slot);
+        r->slot->wait = RUN_WAIT_NONE;
         r->slot->site = 0;
         if (c->a[7] != sp) {
             run_problem(rs, r->rw, "translated code called did not return as called", c->a[7]);
@@ -2360,7 +2684,9 @@ void v2r_trap(v2r_ctx *r, unsigned n)
             return;
         }
         v2_m68k_exception(r->cpu, V2_VEC_TRAP + (n & 15u), r->slot->address);
+        r->slot->wait = RUN_WAIT_TRAP;
         run_yield(r->slot);
+        r->slot->wait = RUN_WAIT_NONE;
         r->slot->site = 0;
         return;
     }
@@ -2453,7 +2779,10 @@ uint32_t v2r_dos(v2r_ctx *r, uint32_t listing)
      */
     r->slot->site = (at + 2u) & ADDRESS_MASK;
     v2_m68k_exception(c, V2_VEC_LINE_F, r->slot->address - 2u);
+    r->slot->wait = RUN_WAIT_DOS;
+    r->slot->wait_at = listing;
     run_yield(r->slot);
+    r->slot->wait = RUN_WAIT_NONE;
     r->slot->site = 0;
     return c->d[0];
 }

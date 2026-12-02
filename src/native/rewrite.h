@@ -252,6 +252,40 @@ void v2r_watch(v2r_ctx *r, uint32_t listing);
  */
 void v2r_site(v2r_ctx *r, uint32_t listing);
 
+/*
+ * States of the game taken up again (v2_native_save_state, native/native.h).
+ * A routine under way keeps on its fiber's C stack where it is and what its
+ * locals hold, which no state can hold; but at some points of some routines
+ * nothing more is needed than where they are, the game's memory and
+ * registers holding the rest. Each such point has a v2r_resume: the routine,
+ * the point (its safe point, or the translated code or DOS call it waits
+ * for) and a function that runs the rest of the routine from there. A state
+ * is taken at a safe point only, when every routine under way (the one at its
+ * safe point, those waiting below it) has one.
+ *
+ * v2r_safe_point: the routine is at its safe point. While the rewrites run
+ * and the program wants states (v2_native_set_safe_point), the program is
+ * called there (the state as it is then: the PC on the routine's resume
+ * address); compared, or when a routine under way cannot be taken up again,
+ * nothing. It takes no time, and touches neither memory nor registers.
+ */
+void v2r_safe_point(v2r_ctx *r);
+
+typedef enum v2r_resume_kind {
+    V2R_RESUME_SAFE_POINT, /* the routine at its safe point (v2r_safe_point) */
+    V2R_RESUME_CALL,       /* waiting for the translated code it called (v2r_call) */
+    V2R_RESUME_DOS         /* waiting for the DOS call it made (v2r_dos) */
+} v2r_resume_kind;
+
+typedef struct v2r_resume {
+    const char *module;
+    uint32_t entry; /* the routine: the listing address of its first instruction */
+    v2r_resume_kind kind;
+    uint32_t at; /* CALL, DOS: the listing address given to v2r_call or v2r_dos; else 0 */
+    /* The rest of the routine from there (after the call: as v2r_call or v2r_dos returns). */
+    void (*run)(v2r_ctx *r);
+} v2r_resume;
+
 /* Memory, big-endian, addresses on 24 bits; words and longs at even addresses. */
 uint8_t v2r_rd8(v2r_ctx *r, uint32_t address);
 uint16_t v2r_rd16(v2r_ctx *r, uint32_t address);

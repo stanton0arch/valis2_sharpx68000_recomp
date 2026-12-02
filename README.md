@@ -519,8 +519,26 @@ saves), `thumbnail.bmp` (256x192: the picture as it was left).
 The games to continue are shown six a page, the one left last first, with
 their pictures, where they were left (act and scene), their language and
 cheats, and the chosen one's settings and times; Enter or A takes one up again
-(for now from its beginning, with its settings and its own saves), Del or Y
-deletes it after a question.
+exactly where it was left, Del or Y deletes it after a question.
+
+A game is taken up again from a state of the game (`state.dat` in its folder):
+the whole emulation as it was at the start of the last frame of the action
+before the game was left (the machine, the system software, the native code
+and the rewritten routines under way, what they keep beside the machine, the
+sound). The rewritten routines run on fibers whose C stacks no file can hold;
+but at the start of a frame of the act (`act_loop`, its safe point,
+`v2r_safe_point` in `src/native/rewrite.h`) the routines under way are known
+and keep nothing on their stacks the game's memory does not hold: the act's
+frame loop, the main program waiting for it, the boot program waiting for the
+main program. A state is taken there at each frame (about 3.2 MB, in memory);
+taken up again, each of them gets a fiber of its own at the same place, which
+runs the rest of the routine from there (`v2r_resume`). A game left during a
+cutscene, a visual scene, the equipment screen or a window of the game goes on
+from the end of the action before it; a game never in the action starts again.
+`valis2_dev --state-out FILE` writes the last state as the session ends,
+`--state-in FILE` takes the game up again from one (with `--replay`, the inputs
+recorded after its frame are replayed and their checkpoints checked: a
+recording cut there and taken up again in another process meets them all).
 
 During a game, Esc or Backspace (Back on a gamepad) opens the menu over it, the
 game waiting behind: go on, its gameplay and the program's settings, its cheats
@@ -757,7 +775,7 @@ Outputs, next to the executable unless given on the command line:
 | `valis2_trace.tsv` | `valis2_dev` only: instructions the interpreter executed, one per line (`MODULE<TAB>ADDRESS`), numbered as in the `valis2_disasm` listings; accumulated over sessions (with native code, it shows what still ran interpreted) |
 | `save/diskN.sectors` | `valis2_dev`: sectors the game wrote to disk N (its saves); the image files are never modified |
 | `save/settings.dat` | `valis2` only: the program's settings, and the choices of the last new game |
-| `save/games/NNNN/` | `valis2` only: a game of its menu, its `game.txt`, its `diskN.sectors`, its `thumbnail.bmp` |
+| `save/games/NNNN/` | `valis2` only: a game of its menu, its `game.txt`, its `diskN.sectors`, its `state.dat` (the state it is taken up again from), its `thumbnail.bmp` |
 
 The keyboard and the gamepads are no longer the X68000's keyboard and
 joysticks: a few keys and buttons play the game, and the program gives them to

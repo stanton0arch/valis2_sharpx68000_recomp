@@ -1884,3 +1884,265 @@ bool v2_machine_run_frame(v2_machine *m)
     }
     return true;
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * State
+ */
+
+enum { STATE_VERSION = 1, STATE_WORDS = 4096 };
+
+/* Graphic VRAM (words in host order), little-endian in the blob. */
+static void save_gvram(const v2_machine *m, v2_blob *b)
+{
+    uint8_t bytes[2 * STATE_WORDS];
+
+    for (size_t at = 0; at < V2_GVRAM_WORDS; at += STATE_WORDS) {
+        for (size_t i = 0; i < STATE_WORDS; ++i) {
+            bytes[2 * i] = (uint8_t)m->gvram[at + i];
+            bytes[2 * i + 1] = (uint8_t)(m->gvram[at + i] >> 8);
+        }
+        v2_blob_bytes(b, bytes, sizeof bytes);
+    }
+}
+
+static void load_gvram(v2_machine *m, v2_blob_reader *r)
+{
+    uint8_t bytes[2 * STATE_WORDS];
+
+    for (size_t at = 0; at < V2_GVRAM_WORDS; at += STATE_WORDS) {
+        v2_blob_get_bytes(r, bytes, sizeof bytes);
+        for (size_t i = 0; i < STATE_WORDS; ++i) {
+            m->gvram[at + i] = (uint16_t)(bytes[2 * i] | bytes[2 * i + 1] << 8);
+        }
+    }
+}
+
+static void save_mfp(const v2_mfp *f, v2_blob *b)
+{
+    v2_blob_u8(b, f->gpip_in);
+    v2_blob_u8(b, f->gpip_out);
+    v2_blob_u8(b, f->aer);
+    v2_blob_u8(b, f->ddr);
+    v2_blob_u16(b, f->ier);
+    v2_blob_u16(b, f->ipr);
+    v2_blob_u16(b, f->isr);
+    v2_blob_u16(b, f->imr);
+    v2_blob_u8(b, f->vr);
+    v2_blob_u8(b, f->scr);
+    v2_blob_u8(b, f->ucr);
+    v2_blob_u8(b, f->rsr);
+    v2_blob_u8(b, f->tsr);
+    v2_blob_u8(b, f->udr);
+    for (unsigned i = 0; i < 4; ++i) {
+        v2_blob_u8(b, f->timer[i].control);
+        v2_blob_u8(b, f->timer[i].reload);
+        v2_blob_u16(b, f->timer[i].counter);
+        v2_blob_u32(b, f->timer[i].prescale);
+    }
+    for (unsigned i = 0; i < 16; ++i) {
+        v2_blob_u64(b, f->interrupts[i]);
+    }
+}
+
+static void load_mfp(v2_mfp *f, v2_blob_reader *r)
+{
+    f->gpip_in = v2_blob_get_u8(r);
+    f->gpip_out = v2_blob_get_u8(r);
+    f->aer = v2_blob_get_u8(r);
+    f->ddr = v2_blob_get_u8(r);
+    f->ier = v2_blob_get_u16(r);
+    f->ipr = v2_blob_get_u16(r);
+    f->isr = v2_blob_get_u16(r);
+    f->imr = v2_blob_get_u16(r);
+    f->vr = v2_blob_get_u8(r);
+    f->scr = v2_blob_get_u8(r);
+    f->ucr = v2_blob_get_u8(r);
+    f->rsr = v2_blob_get_u8(r);
+    f->tsr = v2_blob_get_u8(r);
+    f->udr = v2_blob_get_u8(r);
+    for (unsigned i = 0; i < 4; ++i) {
+        f->timer[i].control = v2_blob_get_u8(r);
+        f->timer[i].reload = v2_blob_get_u8(r);
+        f->timer[i].counter = v2_blob_get_u16(r);
+        f->timer[i].prescale = v2_blob_get_u32(r);
+    }
+    for (unsigned i = 0; i < 16; ++i) {
+        f->interrupts[i] = v2_blob_get_u64(r);
+    }
+}
+
+bool v2_machine_save_state(const v2_machine *m, v2_blob *b)
+{
+    const v2_m68k_cpu *c = &m->cpu;
+
+    v2_blob_u16(b, STATE_VERSION);
+    v2_blob_u32(b, m->ram_size);
+    /* The CPU. */
+    for (unsigned i = 0; i < 8; ++i) {
+        v2_blob_u32(b, c->d[i]);
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        v2_blob_u32(b, c->a[i]);
+    }
+    v2_blob_u32(b, c->pc);
+    v2_blob_u16(b, c->sr);
+    v2_blob_u32(b, c->usp);
+    v2_blob_u32(b, c->ssp);
+    v2_blob_bool(b, c->stopped);
+    v2_blob_bool(b, c->halted);
+    v2_blob_u32(b, c->irq_level);
+    v2_blob_u64(b, c->cycles);
+    v2_blob_u64(b, c->instructions);
+    v2_blob_u64(b, c->native_instructions);
+    v2_blob_u32(b, c->last_pc);
+    v2_blob_u32(b, c->watch_done);
+    /* The memories. */
+    v2_blob_bytes(b, m->ram, m->ram_size);
+    save_gvram(m, b);
+    v2_blob_bytes(b, m->tvram, V2_TVRAM_SIZE);
+    v2_blob_bytes(b, m->sprite, V2_SPRITE_SIZE);
+    v2_blob_bytes(b, m->sram, V2_SRAM_SIZE);
+    v2_blob_bytes(b, m->rom, V2_ROM_SIZE);
+    v2_blob_bytes(b, m->palette, sizeof m->palette);
+    /* The devices. */
+    for (unsigned i = 0; i < 24; ++i) {
+        v2_blob_u16(b, m->crtc[i]);
+    }
+    v2_blob_u8(b, m->crtc_operation);
+    for (unsigned i = 0; i < 3; ++i) {
+        v2_blob_u16(b, m->vc[i]);
+    }
+    save_mfp(&m->mfp, b);
+    v2_blob_u8(b, m->opm.address);
+    v2_blob_bytes(b, m->opm.reg, sizeof m->opm.reg);
+    v2_blob_u8(b, m->opm.status);
+    v2_blob_u32(b, m->opm.timer_a_left);
+    v2_blob_u32(b, m->opm.timer_b_left);
+    v2_blob_u64(b, m->opm.writes);
+    v2_blob_bool(b, m->opm.csm_warned);
+    v2_blob_bytes(b, m->dmac.reg, sizeof m->dmac.reg);
+    for (unsigned i = 0; i < 4; ++i) {
+        v2_blob_u64(b, m->dmac.busy_until[i]);
+        v2_blob_bool(b, m->dmac.running[i]);
+        v2_blob_u64(b, m->dmac.bytes[i]);
+    }
+    v2_blob_bool(b, m->dmac.size_warned);
+    v2_blob_u8(b, m->adpcm.command);
+    v2_blob_bool(b, m->adpcm.playing);
+    v2_blob_u8(b, m->adpcm.data);
+    v2_blob_bool(b, m->adpcm.high_nibble);
+    v2_blob_u32(b, (uint32_t)m->adpcm.decoder.signal);
+    v2_blob_u32(b, (uint32_t)m->adpcm.decoder.step);
+    v2_blob_u32(b, m->adpcm.outputs);
+    v2_blob_u32(b, m->adpcm.period);
+    v2_blob_u64(b, m->adpcm.next_tick);
+    v2_blob_bool(b, m->adpcm.request_phase);
+    v2_blob_u64(b, m->adpcm.starts);
+    v2_blob_u64(b, m->adpcm.samples);
+    v2_blob_bool(b, m->adpcm.record_warned);
+    v2_blob_u8(b, m->ppi_c);
+    v2_blob_u8(b, m->ppi_control);
+    v2_blob_bytes(b, m->sysport, sizeof m->sysport);
+    v2_blob_bytes(b, m->ioc, sizeof m->ioc);
+    v2_blob_bytes(b, m->joystick, sizeof m->joystick);
+    /* The raster and the devices' time. */
+    v2_blob_u32(b, m->raster.line);
+    v2_blob_u64(b, m->raster.line_start);
+    v2_blob_u32(b, m->raster.line_cycles_x256);
+    v2_blob_u32(b, m->raster.fraction);
+    v2_blob_u32(b, m->raster.total_lines);
+    v2_blob_u64(b, m->raster.frame);
+    v2_blob_bool(b, m->raster.vdisp);
+    v2_blob_u32(b, m->mfp_residue);
+    v2_blob_u64(b, m->devices_time);
+    return !b->failed;
+}
+
+bool v2_machine_load_state(v2_machine *m, v2_blob_reader *r)
+{
+    v2_m68k_cpu *c = &m->cpu;
+
+    if (v2_blob_get_u16(r) != STATE_VERSION || v2_blob_get_u32(r) != m->ram_size) {
+        return false;
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        c->d[i] = v2_blob_get_u32(r);
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        c->a[i] = v2_blob_get_u32(r);
+    }
+    c->pc = v2_blob_get_u32(r);
+    c->sr = v2_blob_get_u16(r);
+    c->usp = v2_blob_get_u32(r);
+    c->ssp = v2_blob_get_u32(r);
+    c->stopped = v2_blob_get_bool(r);
+    c->halted = v2_blob_get_bool(r);
+    c->irq_level = v2_blob_get_u32(r);
+    c->cycles = v2_blob_get_u64(r);
+    c->instructions = v2_blob_get_u64(r);
+    c->native_instructions = v2_blob_get_u64(r);
+    c->last_pc = v2_blob_get_u32(r);
+    c->watch_done = v2_blob_get_u32(r);
+    c->yield = false;
+    c->run_end = c->cycles;
+    c->stop_cycle = c->cycles;
+    v2_blob_get_bytes(r, m->ram, m->ram_size);
+    load_gvram(m, r);
+    v2_blob_get_bytes(r, m->tvram, V2_TVRAM_SIZE);
+    v2_blob_get_bytes(r, m->sprite, V2_SPRITE_SIZE);
+    v2_blob_get_bytes(r, m->sram, V2_SRAM_SIZE);
+    v2_blob_get_bytes(r, m->rom, V2_ROM_SIZE);
+    v2_blob_get_bytes(r, m->palette, sizeof m->palette);
+    for (unsigned i = 0; i < 24; ++i) {
+        m->crtc[i] = v2_blob_get_u16(r);
+    }
+    m->crtc_operation = v2_blob_get_u8(r);
+    for (unsigned i = 0; i < 3; ++i) {
+        m->vc[i] = v2_blob_get_u16(r);
+    }
+    load_mfp(&m->mfp, r);
+    m->opm.address = v2_blob_get_u8(r);
+    v2_blob_get_bytes(r, m->opm.reg, sizeof m->opm.reg);
+    m->opm.status = v2_blob_get_u8(r);
+    m->opm.timer_a_left = v2_blob_get_u32(r);
+    m->opm.timer_b_left = v2_blob_get_u32(r);
+    m->opm.writes = v2_blob_get_u64(r);
+    m->opm.csm_warned = v2_blob_get_bool(r);
+    v2_blob_get_bytes(r, m->dmac.reg, sizeof m->dmac.reg);
+    for (unsigned i = 0; i < 4; ++i) {
+        m->dmac.busy_until[i] = v2_blob_get_u64(r);
+        m->dmac.running[i] = v2_blob_get_bool(r);
+        m->dmac.bytes[i] = v2_blob_get_u64(r);
+    }
+    m->dmac.size_warned = v2_blob_get_bool(r);
+    m->adpcm.command = v2_blob_get_u8(r);
+    m->adpcm.playing = v2_blob_get_bool(r);
+    m->adpcm.data = v2_blob_get_u8(r);
+    m->adpcm.high_nibble = v2_blob_get_bool(r);
+    m->adpcm.decoder.signal = (int)(int32_t)v2_blob_get_u32(r);
+    m->adpcm.decoder.step = (int)(int32_t)v2_blob_get_u32(r);
+    m->adpcm.outputs = v2_blob_get_u32(r);
+    m->adpcm.period = v2_blob_get_u32(r);
+    m->adpcm.next_tick = v2_blob_get_u64(r);
+    m->adpcm.request_phase = v2_blob_get_bool(r);
+    m->adpcm.starts = v2_blob_get_u64(r);
+    m->adpcm.samples = v2_blob_get_u64(r);
+    m->adpcm.record_warned = v2_blob_get_bool(r);
+    m->ppi_c = v2_blob_get_u8(r);
+    m->ppi_control = v2_blob_get_u8(r);
+    v2_blob_get_bytes(r, m->sysport, sizeof m->sysport);
+    v2_blob_get_bytes(r, m->ioc, sizeof m->ioc);
+    v2_blob_get_bytes(r, m->joystick, sizeof m->joystick);
+    m->raster.line = v2_blob_get_u32(r);
+    m->raster.line_start = v2_blob_get_u64(r);
+    m->raster.line_cycles_x256 = v2_blob_get_u32(r);
+    m->raster.fraction = v2_blob_get_u32(r);
+    m->raster.total_lines = v2_blob_get_u32(r);
+    m->raster.frame = v2_blob_get_u64(r);
+    m->raster.vdisp = v2_blob_get_bool(r);
+    m->mfp_residue = v2_blob_get_u32(r);
+    m->devices_time = v2_blob_get_u64(r);
+    m->peeking = false;
+    return v2_blob_done(r) && m->raster.total_lines != 0 &&
+           m->adpcm.decoder.step >= 0 && m->adpcm.decoder.step < V2_MSM6258_STEPS;
+}

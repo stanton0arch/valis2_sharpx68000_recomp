@@ -75,5 +75,8 @@ void v2_native_rewrites_free(v2_native *n);
 void v2_native_rewrites_log(const v2_native *n);
 /* rewrite.c: a program's code is gone (another loaded over it): its rewrites under way end. */
 void v2_native_rewrites_program_gone(v2_native *n, const v2_native_module *m);
+/* rewrite.c: the routines under way and the time model, for v2_native_save_state. */
+bool v2_native_rewrites_save(const v2_native *n, v2_blob *b, const char **why);
+bool v2_native_rewrites_load(v2_native *n, v2_blob_reader *r, const char **why);
 
 #endif

@@ -1231,6 +1231,31 @@ static void act_frame(v2r_ctx *r)
 }
 
 /*
+ * The frames of the act, one after the other until the scene ends, then
+ * user mode again. Before each one, the safe point of the game's states
+ * (native/rewrite.h): nothing of the loop is kept in C from a frame to the
+ * next, and a state taken there takes the game up again with the frame
+ * (resumed: from right after the safe point).
+ */
+static void act_frames(v2r_ctx *r, bool resumed)
+{
+    do {
+        if (!resumed) {
+            v2r_safe_point(r);
+        }
+        resumed = false;
+        act_frame(r);
+    } while (rd16(r, V_FRAME_ENDS) == 0);
+    v2r_call(r, SUPER_LEAVE);
+}
+
+/* The act's frame loop taken up again from a state of the game, at its safe point. */
+static void act_loop_resumed(v2r_ctx *r)
+{
+    act_frames(r, true);
+}
+
+/*
  * The act's frame loop, for a scene (unless GAME-SKIP): Yuko placed, the
  * objects cleared, the scroll set up, the event object (Yuko's) made; in
  * supervisor mode from then on, three starting frames, then a frame after
@@ -1269,11 +1294,15 @@ static void act_loop(v2r_ctx *r)
         v2r_set_d(r, 0, counter);
     } while ((uint16_t)counter != 0xFFFF);
     wr16(r, V_SPRITES_SHOWN, 0xFF);
-    do {
-        act_frame(r);
-    } while (rd16(r, V_FRAME_ENDS) == 0);
-    v2r_call(r, SUPER_LEAVE);
+    act_frames(r, false);
 }
+
+const v2r_resume v2_act_frame_resumes[] = {
+    {"VAL1", 0x080ED2, V2R_RESUME_SAFE_POINT, 0, act_loop_resumed},
+};
+
+const size_t v2_act_frame_resumes_count =
+    sizeof v2_act_frame_resumes / sizeof v2_act_frame_resumes[0];
 
 #define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 #define H(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, true, false}

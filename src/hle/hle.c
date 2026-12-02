@@ -1119,3 +1119,182 @@ void v2_hle_shutdown(v2_hle *h, const char *trace_path)
         v2_trace_write(&h->trace, trace_path);
     }
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * State
+ */
+
+enum { STATE_VERSION = 1 };
+
+static void save_console(const hle_console *c, v2_blob *b)
+{
+    v2_blob_u32(b, c->x);
+    v2_blob_u32(b, c->y);
+    v2_blob_u32(b, c->color);
+    v2_blob_u32(b, c->lead);
+}
+
+static void load_console(hle_console *c, v2_blob_reader *r)
+{
+    c->x = v2_blob_get_u32(r);
+    c->y = v2_blob_get_u32(r);
+    c->color = v2_blob_get_u32(r);
+    c->lead = v2_blob_get_u32(r);
+}
+
+bool v2_hle_save_state(const v2_hle *h, v2_blob *b, const char **why)
+{
+    for (size_t i = 0; i < DOS_MAX_FILES; ++i) {
+        if (h->file[i].used) {
+            *why = "a file is open";
+            return false;
+        }
+    }
+    if (h->wait.active) {
+        *why = "a call waits for the drives";
+        return false;
+    }
+    if (h->stopped) {
+        *why = "the machine stopped";
+        return false;
+    }
+    v2_blob_u16(b, STATE_VERSION);
+    v2_blob_u32(b, (uint32_t)h->block_count);
+    for (size_t i = 0; i < h->block_count; ++i) {
+        v2_blob_u32(b, h->block[i].start);
+        v2_blob_u32(b, h->block[i].end);
+        v2_blob_u32(b, h->block[i].owner);
+    }
+    v2_blob_u32(b, h->memory_end);
+    v2_blob_u32(b, (uint32_t)h->process_count);
+    for (size_t i = 0; i < h->process_count; ++i) {
+        const dos_process *p = &h->process[i];
+
+        v2_blob_u32(b, p->psp);
+        v2_blob_string(b, p->name);
+        v2_blob_u32(b, p->entry);
+        v2_blob_u32(b, p->program_end);
+        v2_blob_u32(b, p->block_end);
+        v2_blob_u32(b, p->command_line);
+        v2_blob_u32(b, p->environment);
+        v2_blob_u32(b, p->usp);
+        v2_blob_u32(b, p->ssp);
+        v2_blob_u16(b, p->sr);
+        v2_blob_u32(b, p->return_pc);
+    }
+    v2_blob_u32(b, h->current_drive);
+    v2_blob_u32(b, h->dos_caller);
+    save_console(&h->console, b);
+    save_console(&h->shadow_console, b);
+    v2_blob_bool(b, h->cursor_on);
+    v2_blob_bool(b, h->font_size_warned);
+    v2_blob_u32(b, h->apage);
+    v2_blob_u32(b, (uint32_t)h->crt_mode);
+    v2_blob_bytes(b, h->keys, sizeof h->keys);
+    v2_blob_bytes(b, h->forced_keys, sizeof h->forced_keys);
+    v2_blob_u32(b, h->start.stage);
+    v2_blob_bool(b, h->start.developer_menu);
+    v2_blob_bool(b, h->start.skip_opening);
+    v2_blob_bool(b, h->start.music_mode);
+    v2_blob_bool(b, h->start_seen);
+    v2_blob_bool(b, h->glang_seen);
+    v2_blob_u64(b, h->wait_cycles);
+    v2_blob_u32(b, h->b_super_nested);
+    for (unsigned d = 0; d < V2_FDD_DRIVES; ++d) {
+        const v2_fdd_drive *drive = &h->fdd.drive[d];
+
+        v2_blob_u32(b, drive->disk);
+        v2_blob_u32(b, drive->next_disk);
+        v2_blob_u32(b, drive->empty_checks);
+        v2_blob_bool(b, drive->eject_inhibit);
+    }
+    v2_blob_u64(b, h->fdd.sectors_read);
+    v2_blob_u64(b, h->fdd.sectors_written);
+    v2_blob_u32(b, h->fdd.ejects);
+    v2_blob_u64(b, h->fdd.busy_cycles);
+    v2_blob_u64(b, h->fdd.commands);
+    *why = b->failed ? "out of memory" : NULL;
+    return !b->failed;
+}
+
+bool v2_hle_load_state(v2_hle *h, v2_blob_reader *r)
+{
+    uint32_t count;
+
+    if (v2_blob_get_u16(r) != STATE_VERSION) {
+        return false;
+    }
+    count = v2_blob_get_u32(r);
+    if (count > DOS_MAX_BLOCKS) {
+        return false;
+    }
+    h->block_count = count;
+    for (size_t i = 0; i < count; ++i) {
+        h->block[i].start = v2_blob_get_u32(r);
+        h->block[i].end = v2_blob_get_u32(r);
+        h->block[i].owner = v2_blob_get_u32(r);
+    }
+    h->memory_end = v2_blob_get_u32(r);
+    count = v2_blob_get_u32(r);
+    if (count > DOS_MAX_PROCESSES) {
+        return false;
+    }
+    h->process_count = count;
+    for (size_t i = 0; i < count; ++i) {
+        dos_process *p = &h->process[i];
+
+        p->psp = v2_blob_get_u32(r);
+        v2_blob_get_string(r, p->name, sizeof p->name);
+        p->entry = v2_blob_get_u32(r);
+        p->program_end = v2_blob_get_u32(r);
+        p->block_end = v2_blob_get_u32(r);
+        p->command_line = v2_blob_get_u32(r);
+        p->environment = v2_blob_get_u32(r);
+        p->usp = v2_blob_get_u32(r);
+        p->ssp = v2_blob_get_u32(r);
+        p->sr = v2_blob_get_u16(r);
+        p->return_pc = v2_blob_get_u32(r);
+    }
+    for (size_t i = 0; i < DOS_MAX_FILES; ++i) {
+        free(h->file[i].data);
+        memset(&h->file[i], 0, sizeof h->file[i]);
+    }
+    h->current_drive = v2_blob_get_u32(r);
+    h->dos_caller = v2_blob_get_u32(r);
+    load_console(&h->console, r);
+    load_console(&h->shadow_console, r);
+    h->cursor_on = v2_blob_get_bool(r);
+    h->font_size_warned = v2_blob_get_bool(r);
+    h->apage = v2_blob_get_u32(r);
+    h->crt_mode = (int)(int32_t)v2_blob_get_u32(r);
+    v2_blob_get_bytes(r, h->keys, sizeof h->keys);
+    v2_blob_get_bytes(r, h->forced_keys, sizeof h->forced_keys);
+    h->start.stage = v2_blob_get_u32(r);
+    h->start.developer_menu = v2_blob_get_bool(r);
+    h->start.skip_opening = v2_blob_get_bool(r);
+    h->start.music_mode = v2_blob_get_bool(r);
+    h->start_seen = v2_blob_get_bool(r);
+    h->glang_seen = v2_blob_get_bool(r);
+    memset(&h->wait, 0, sizeof h->wait);
+    h->wait_cycles = v2_blob_get_u64(r);
+    h->b_super_nested = v2_blob_get_u32(r);
+    for (unsigned d = 0; d < V2_FDD_DRIVES; ++d) {
+        v2_fdd_drive *drive = &h->fdd.drive[d];
+
+        drive->disk = v2_blob_get_u32(r);
+        drive->next_disk = v2_blob_get_u32(r);
+        drive->empty_checks = v2_blob_get_u32(r);
+        drive->eject_inhibit = v2_blob_get_bool(r);
+        if (drive->disk > V2_DISK_SET_MAX || drive->next_disk > V2_DISK_SET_MAX) {
+            return false;
+        }
+    }
+    h->fdd.sectors_read = v2_blob_get_u64(r);
+    h->fdd.sectors_written = v2_blob_get_u64(r);
+    h->fdd.ejects = v2_blob_get_u32(r);
+    h->fdd.busy_cycles = v2_blob_get_u64(r);
+    h->fdd.commands = v2_blob_get_u64(r);
+    h->glyph_length = 0;
+    h->glyph_text[0] = '\0';
+    return v2_blob_done(r);
+}

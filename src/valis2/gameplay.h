@@ -31,6 +31,7 @@
 
 #include <stdbool.h>
 
+#include "base/blob.h"
 #include "native/rewrite.h"
 #include "valis2/camera.h"
 #include "valis2/jump.h"
@@ -42,6 +43,9 @@ enum {
 /* The program's choice (classic by default); setting it puts Yuko's body back on the ground. */
 void v2_gameplay_set_enhanced(bool on);
 bool v2_gameplay_enhanced(void);
+/* Yuko's body and the camera's state (not the choice of gameplay), for a state of the game. */
+void v2_gameplay_save_state(v2_blob *b);
+bool v2_gameplay_load_state(v2_blob_reader *r);
 
 /* For the rewrites: true when the enhanced jumps move Yuko now (running, chosen, a gravity). */
 bool gameplay_enhanced(v2r_ctx *r);

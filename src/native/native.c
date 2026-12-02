@@ -639,6 +639,51 @@ void v2_native_program_loaded(v2_native *n, const char *name, uint32_t text, uin
             (unsigned)chosen->m->function_count);
 }
 
+enum { STATE_VERSION = 1 };
+
+bool v2_native_save_state(const v2_native *n, v2_blob *b, const char **why)
+{
+    *why = NULL;
+    v2_blob_u16(b, STATE_VERSION);
+    v2_blob_u32(b, (uint32_t)n->count);
+    for (size_t i = 0; i < n->count; ++i) {
+        v2_blob_string(b, n->slots[i].m->name);
+        v2_blob_bool(b, n->slots[i].active);
+        v2_blob_u32(b, n->slots[i].text);
+    }
+    if (!v2_native_rewrites_save(n, b, why)) {
+        return false;
+    }
+    if (b->failed) {
+        *why = "out of memory";
+    }
+    return !b->failed;
+}
+
+bool v2_native_load_state(v2_native *n, v2_blob_reader *r, const char **why)
+{
+    *why = "the native code's state is not this program's";
+    if (v2_blob_get_u16(r) != STATE_VERSION || v2_blob_get_u32(r) != n->count) {
+        return false;
+    }
+    for (size_t i = 0; i < n->count; ++i) {
+        slot *s = &n->slots[i];
+        char name[64];
+
+        v2_blob_get_string(r, name, sizeof name);
+        if (r->failed || strcmp(name, s->m->name) != 0) {
+            return false;
+        }
+        s->active = v2_blob_get_bool(r);
+        s->text = v2_blob_get_u32(r);
+        if (s->active && s->m->relocatable && s->m->base != NULL) {
+            *s->m->base = s->text;
+        }
+    }
+    n->last = NULL;
+    return v2_native_rewrites_load(n, r, why);
+}
+
 size_t v2_native_active_count(const v2_native *n)
 {
     size_t active = 0;

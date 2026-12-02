@@ -12,6 +12,7 @@
 #include "base/wav.h"
 #include "machine/machine.h"
 #include "machine/msm6258.h"
+#include "sound/opm_ymfm.h"
 #include "sound/sound.h"
 #include "test.h"
 
@@ -371,6 +372,78 @@ static void test_wav(void)
     v2_fs_remove_file(path);
 }
 
+/*
+ * Channel 7 sounding (every operator a carrier, loud, a fast attack), its
+ * pitch modulated by the LFO's noise waveform, as the game's sound effects
+ * have it; step changes its pitch.
+ */
+static void opm_writes(v2_ymfm_opm *a, v2_ymfm_opm *b, unsigned step)
+{
+    static const uint8_t regs[][2] = {
+        {0x1B, 0x03}, {0x18, 0xE1}, {0x19, 0xFF}, {0x19, 0x00}, {0x27, 0xC7}, {0x37, 0x00},
+        {0x3F, 0x70}, {0x47, 0x01}, {0x4F, 0x01}, {0x57, 0x01}, {0x5F, 0x01}, {0x67, 0x00},
+        {0x6F, 0x00}, {0x77, 0x00}, {0x7F, 0x00}, {0x87, 0x1F}, {0x8F, 0x1F}, {0x97, 0x1F},
+        {0x9F, 0x1F}, {0xE7, 0x0F}, {0xEF, 0x0F}, {0xF7, 0x0F}, {0xFF, 0x0F}, {0x08, 0x7F},
+    };
+    const uint8_t pitch = (uint8_t)(0x3A + (step % 5u) * 0x10u);
+
+    for (size_t i = 0; i < sizeof regs / sizeof regs[0]; ++i) {
+        v2_ymfm_opm_write(a, regs[i][0], regs[i][1]);
+        if (b != NULL) {
+            v2_ymfm_opm_write(b, regs[i][0], regs[i][1]);
+        }
+    }
+    v2_ymfm_opm_write(a, 0x2F, pitch);
+    if (b != NULL) {
+        v2_ymfm_opm_write(b, 0x2F, pitch);
+    }
+}
+
+/* The OPM's state saved and read back over another chip: the same sound, sample for sample. */
+static void test_opm_state(void)
+{
+    v2_ymfm_opm *a = v2_ymfm_opm_create();
+    v2_ymfm_opm *b = v2_ymfm_opm_create();
+    int32_t *out_a = malloc(2 * 4096 * sizeof *out_a);
+    int32_t *out_b = malloc(2 * 4096 * sizeof *out_b);
+    uint8_t *state;
+    size_t size = 0;
+    unsigned differing = 0;
+
+    CHECK(a != NULL && b != NULL && out_a != NULL && out_b != NULL);
+    if (a == NULL || b == NULL || out_a == NULL || out_b == NULL) {
+        v2_ymfm_opm_destroy(a);
+        v2_ymfm_opm_destroy(b);
+        free(out_a);
+        free(out_b);
+        return;
+    }
+    for (unsigned step = 0; step < 40; ++step) {
+        opm_writes(a, NULL, step);
+        v2_ymfm_opm_generate(a, out_a, 1500u + step * 37u);
+    }
+    state = v2_ymfm_opm_save(a, &size);
+    CHECK(state != NULL && v2_ymfm_opm_restore(b, state, size));
+    CHECK(state == NULL || !v2_ymfm_opm_restore(b, state, size - 1)); /* not a state */
+    if (state != NULL) {
+        v2_ymfm_opm_restore(b, state, size);
+    }
+    for (unsigned step = 40; step < 120; ++step) {
+        const size_t n = 500u + (step * 53u) % 3500u;
+
+        opm_writes(a, b, step);
+        v2_ymfm_opm_generate(a, out_a, n);
+        v2_ymfm_opm_generate(b, out_b, n);
+        differing += memcmp(out_a, out_b, 2 * n * sizeof *out_a) != 0 ? 1u : 0u;
+    }
+    CHECK(differing == 0);
+    free(state);
+    free(out_a);
+    free(out_b);
+    v2_ymfm_opm_destroy(a);
+    v2_ymfm_opm_destroy(b);
+}
+
 void test_sound(void)
 {
     const v2_log_level level = v2_log_get_level();
@@ -382,5 +455,6 @@ void test_sound(void)
     test_render_opm();
     test_render_adpcm();
     test_wav();
+    test_opm_state();
     v2_log_set_level(level);
 }

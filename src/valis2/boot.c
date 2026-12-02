@@ -130,6 +130,19 @@ static void vboot_start(v2r_ctx *r)
     v2r_dos(r, VB_DOS_EXIT);
 }
 
+/* VBOOT taken up again from a state of the game, waiting for VAL1 to end: its end. */
+static void vboot_resumed(v2r_ctx *r)
+{
+    v2r_drop(r, 14); /* the arguments of the _EXEC of VAL1 */
+    v2r_dos(r, VB_DOS_EXIT);
+}
+
+const v2r_resume v2_boot_resumes[] = {
+    {"VBOOT", 0x800000, V2R_RESUME_DOS, VB_DOS_EXEC_VAL1, vboot_resumed},
+};
+
+const size_t v2_boot_resumes_count = sizeof v2_boot_resumes / sizeof v2_boot_resumes[0];
+
 /* SND_XDRV's start: its data, its files, the DOS calls of its listing. */
 enum {
     SX_A1 = 0x9025E6,          /* longs: A1 and A4 as the program was entered */

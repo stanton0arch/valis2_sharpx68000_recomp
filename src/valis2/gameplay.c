@@ -53,6 +53,81 @@ bool v2_gameplay_enhanced(void)
     return g_enhanced;
 }
 
+enum { STATE_VERSION = 1 };
+
+static void put_int(v2_blob *b, int value)
+{
+    v2_blob_u32(b, (uint32_t)(int32_t)value);
+}
+
+static int get_int(v2_blob_reader *r)
+{
+    return (int)(int32_t)v2_blob_get_u32(r);
+}
+
+void v2_gameplay_save_state(v2_blob *b)
+{
+    v2_blob_u16(b, STATE_VERSION);
+    v2_blob_bool(b, g_body.airborne);
+    v2_blob_bool(b, g_body.jumped);
+    v2_blob_bool(b, g_body.held);
+    v2_blob_bool(b, g_body.up);
+    v2_blob_bool(b, g_body.skip_windup);
+    put_int(b, g_body.vx);
+    put_int(b, g_body.vy);
+    put_int(b, g_body.fx);
+    put_int(b, g_body.fy);
+    v2_blob_u32(b, g_body.coyote);
+    v2_blob_u32(b, g_body.buffer);
+    v2_blob_bool(b, g_on_enemy);
+    v2_blob_bool(b, g_on_enemy_before);
+    put_int(b, g_view.camera.look);
+    put_int(b, g_view.camera.left);
+    put_int(b, g_view.camera.right);
+    put_int(b, g_view.camera.bottom);
+    v2_blob_bool(b, g_view.changed);
+    v2_blob_bool(b, g_view.moving);
+    v2_blob_bool(b, g_view.may_slide);
+    v2_blob_bool(b, g_view.on_object);
+    v2_blob_bool(b, g_view.slid);
+    v2_blob_u16(b, g_view.x);
+    v2_blob_u16(b, g_view.y);
+    put_int(b, g_view.below);
+}
+
+bool v2_gameplay_load_state(v2_blob_reader *r)
+{
+    if (v2_blob_get_u16(r) != STATE_VERSION) {
+        return false;
+    }
+    g_body.airborne = v2_blob_get_bool(r);
+    g_body.jumped = v2_blob_get_bool(r);
+    g_body.held = v2_blob_get_bool(r);
+    g_body.up = v2_blob_get_bool(r);
+    g_body.skip_windup = v2_blob_get_bool(r);
+    g_body.vx = get_int(r);
+    g_body.vy = get_int(r);
+    g_body.fx = get_int(r);
+    g_body.fy = get_int(r);
+    g_body.coyote = v2_blob_get_u32(r);
+    g_body.buffer = v2_blob_get_u32(r);
+    g_on_enemy = v2_blob_get_bool(r);
+    g_on_enemy_before = v2_blob_get_bool(r);
+    g_view.camera.look = get_int(r);
+    g_view.camera.left = get_int(r);
+    g_view.camera.right = get_int(r);
+    g_view.camera.bottom = get_int(r);
+    g_view.changed = v2_blob_get_bool(r);
+    g_view.moving = v2_blob_get_bool(r);
+    g_view.may_slide = v2_blob_get_bool(r);
+    g_view.on_object = v2_blob_get_bool(r);
+    g_view.slid = v2_blob_get_bool(r);
+    g_view.x = v2_blob_get_u16(r);
+    g_view.y = v2_blob_get_u16(r);
+    g_view.below = get_int(r);
+    return !r->failed;
+}
+
 bool gameplay_enhanced(v2r_ctx *r)
 {
     if (!g_enhanced || !v2r_running(r)) {

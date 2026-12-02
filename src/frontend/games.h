@@ -7,7 +7,10 @@
  *    cheats), and what the menu shows of it (when it was made and last left,
  *    how long it was played, the scene of the action it was left in);
  *  - the sectors the game writes (its own saves, apart from the other games');
- *  - thumbnail.bmp: the picture of the game as it was left.
+ *  - state.dat: the state of the game it is taken up again from (the
+ *    program's own file, see frontend/main.c), none before the action;
+ *  - thumbnail.bmp: the picture of the game as it was left (that of its
+ *    state when it has one).
  *
  * Nothing here knows of the host or of the machine: the program hands over
  * the picture and the facts.
@@ -31,6 +34,7 @@ enum {
 #define V2_GAMES_DIR_NAME "games"
 #define V2_GAME_FILE_NAME "game.txt"
 #define V2_THUMBNAIL_FILE_NAME "thumbnail.bmp"
+#define V2_STATE_FILE_NAME "state.dat" /* the state of the game it was left in (the program's) */
 
 typedef struct v2_game {
     unsigned number; /* its directory (0: a game not kept) */

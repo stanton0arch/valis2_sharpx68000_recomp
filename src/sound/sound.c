@@ -345,6 +345,117 @@ size_t v2_sound_render(v2_sound *s, const int16_t **samples)
     return total;
 }
 
+enum { STATE_VERSION = 1, OPM_STATE_MAX = 64 * 1024 };
+
+static void save_biquad(const biquad *f, v2_blob *b)
+{
+    const float values[4] = {f->x1, f->x2, f->y1, f->y2};
+
+    for (unsigned i = 0; i < 4; ++i) {
+        uint32_t bits;
+
+        memcpy(&bits, &values[i], sizeof bits);
+        v2_blob_u32(b, bits);
+    }
+}
+
+static float get_float(v2_blob_reader *r)
+{
+    const uint32_t bits = v2_blob_get_u32(r);
+    float value;
+
+    memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+static void put_float(v2_blob *b, float value)
+{
+    uint32_t bits;
+
+    memcpy(&bits, &value, sizeof bits);
+    v2_blob_u32(b, bits);
+}
+
+bool v2_sound_save_state(v2_sound *s, v2_blob *b)
+{
+    size_t size = 0;
+    uint8_t *chip = v2_ymfm_opm_save(s->opm, &size);
+
+    if (chip == NULL) {
+        return false;
+    }
+    v2_blob_u16(b, STATE_VERSION);
+    v2_blob_u64(b, s->next_cycle);
+    v2_blob_u32(b, (uint32_t)s->adpcm_signal);
+    v2_blob_u32(b, s->adpcm_outputs);
+    save_biquad(&s->adpcm_filter, b);
+    for (unsigned c = 0; c < 2; ++c) {
+        put_float(b, s->dc_x[c]);
+        put_float(b, s->dc_y[c]);
+    }
+    v2_blob_u32(b, (uint32_t)s->opm_count);
+    for (size_t i = 0; i < s->opm_count; ++i) {
+        v2_blob_u64(b, s->opm_queue[i].cycle);
+        v2_blob_u8(b, s->opm_queue[i].reg);
+        v2_blob_u8(b, s->opm_queue[i].value);
+    }
+    v2_blob_u32(b, (uint32_t)s->adpcm_count);
+    for (size_t i = 0; i < s->adpcm_count; ++i) {
+        v2_blob_u64(b, s->adpcm_queue[i].cycle);
+        v2_blob_u16(b, (uint16_t)s->adpcm_queue[i].signal);
+        v2_blob_u8(b, s->adpcm_queue[i].outputs);
+    }
+    v2_blob_u32(b, (uint32_t)size);
+    v2_blob_bytes(b, chip, size);
+    free(chip);
+    return !b->failed;
+}
+
+bool v2_sound_load_state(v2_sound *s, v2_blob_reader *r)
+{
+    uint32_t count;
+    uint32_t size;
+    bool ok;
+
+    if (v2_blob_get_u16(r) != STATE_VERSION) {
+        return false;
+    }
+    s->next_cycle = v2_blob_get_u64(r);
+    s->adpcm_signal = (int)(int32_t)v2_blob_get_u32(r);
+    s->adpcm_outputs = v2_blob_get_u32(r);
+    s->adpcm_filter.x1 = get_float(r);
+    s->adpcm_filter.x2 = get_float(r);
+    s->adpcm_filter.y1 = get_float(r);
+    s->adpcm_filter.y2 = get_float(r);
+    for (unsigned c = 0; c < 2; ++c) {
+        s->dc_x[c] = get_float(r);
+        s->dc_y[c] = get_float(r);
+    }
+    s->opm_count = 0;
+    s->adpcm_count = 0;
+    count = v2_blob_get_u32(r);
+    for (uint32_t i = 0; i < count && !r->failed; ++i) {
+        const uint64_t cycle = v2_blob_get_u64(r);
+        const uint8_t reg = v2_blob_get_u8(r);
+
+        on_opm_write(s, cycle, reg, v2_blob_get_u8(r));
+    }
+    count = v2_blob_get_u32(r);
+    for (uint32_t i = 0; i < count && !r->failed; ++i) {
+        const uint64_t cycle = v2_blob_get_u64(r);
+        const int16_t signal = (int16_t)v2_blob_get_u16(r);
+
+        on_adpcm_output(s, cycle, signal, v2_blob_get_u8(r));
+    }
+    size = v2_blob_get_u32(r);
+    if (r->failed || size > OPM_STATE_MAX || size > r->size - r->at) {
+        return false;
+    }
+    ok = v2_ymfm_opm_restore(s->opm, r->data + r->at, size);
+    r->at += size;
+    return ok && v2_blob_done(r);
+}
+
 void v2_sound_log_summary(const v2_sound *s)
 {
     V2_LOGI(LOG_TAG,

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/blob.h"
 #include "base/bmp.h"
 #include "base/bytes.h"
 #include "base/crc32.h"
@@ -223,6 +224,59 @@ static void test_bmp(void)
     CHECK(!v2_bmp_read(path, back, 5, 3));
 }
 
+static void test_blob(void)
+{
+    v2_blob b;
+    v2_blob_reader r;
+    v2_blob_reader chunk;
+    size_t at;
+    char text[8];
+    uint8_t bytes[3];
+
+    v2_blob_init(&b);
+    v2_blob_u8(&b, 0xA5);
+    at = v2_blob_begin(&b, "TEST");
+    v2_blob_u16(&b, 0x1234);
+    v2_blob_u32(&b, 0xDEADBEEFu);
+    v2_blob_u64(&b, 0x0123456789ABCDEFull);
+    v2_blob_bool(&b, true);
+    v2_blob_string(&b, "abc");
+    v2_blob_bytes(&b, "\x01\x02\x03", 3);
+    v2_blob_end(&b, at);
+    v2_blob_u8(&b, 0x5A);
+    CHECK(!b.failed && b.size == 1 + 8 + 2 + 4 + 8 + 1 + 5 + 3 + 1);
+    CHECK(b.data[1] == 'T' && b.data[5] == 23 && b.data[9] == 0x34); /* size, little-endian */
+
+    v2_blob_reader_init(&r, b.data, b.size);
+    CHECK(v2_blob_get_u8(&r) == 0xA5);
+    CHECK(!v2_blob_get_chunk(&r, "OTHR", &chunk) && r.failed); /* another tag */
+    v2_blob_reader_init(&r, b.data, b.size);
+    v2_blob_get_u8(&r);
+    CHECK(v2_blob_get_chunk(&r, "TEST", &chunk));
+    CHECK(v2_blob_get_u16(&chunk) == 0x1234 && v2_blob_get_u32(&chunk) == 0xDEADBEEFu);
+    CHECK(v2_blob_get_u64(&chunk) == 0x0123456789ABCDEFull && v2_blob_get_bool(&chunk));
+    v2_blob_get_string(&chunk, text, sizeof text);
+    CHECK_STR(text, "abc");
+    v2_blob_get_bytes(&chunk, bytes, 3);
+    CHECK(bytes[2] == 3 && v2_blob_done(&chunk));
+    CHECK(v2_blob_get_u8(&chunk) == 0 && chunk.failed); /* past its end: zero, failed */
+    CHECK(v2_blob_get_u8(&r) == 0x5A && v2_blob_done(&r));
+
+    /* A string longer than the room for it; a blob cut short. */
+    v2_blob_reader_init(&r, b.data + 9 + 15, 5);
+    v2_blob_get_string(&r, text, 3);
+    CHECK(r.failed && text[0] == '\0');
+    v2_blob_reader_init(&r, b.data, 6);
+    v2_blob_get_u8(&r);
+    CHECK(!v2_blob_get_chunk(&r, "TEST", &chunk));
+
+    /* Emptied, the memory kept. */
+    v2_blob_clear(&b);
+    CHECK(b.size == 0 && b.capacity >= 4096 && !b.failed);
+    v2_blob_free(&b);
+    CHECK(b.data == NULL && b.capacity == 0);
+}
+
 void test_base(void)
 {
     test_bytes();
@@ -231,4 +285,5 @@ void test_base(void)
     test_paths();
     test_files();
     test_bmp();
+    test_blob();
 }

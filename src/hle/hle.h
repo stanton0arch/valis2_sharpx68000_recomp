@@ -86,6 +86,16 @@ bool v2_hle_stopped(const v2_hle *h);
 /* Why the machine stopped ("" while it runs). */
 const char *v2_hle_stop_reason(const v2_hle *h);
 
+/*
+ * The system software's state (memory blocks, processes, console, keys, start
+ * options, drives and the disks in them), written into a blob and read back
+ * over a system software made for the same disks. It cannot be taken while a
+ * file is open or a call waits for the drives (false, why says so). The
+ * sectors written are not part of it: they are kept in the save directory.
+ */
+bool v2_hle_save_state(const v2_hle *h, v2_blob *b, const char **why);
+bool v2_hle_load_state(v2_hle *h, v2_blob_reader *r);
+
 /* One-line state for display: current program and PC. */
 void v2_hle_describe(const v2_hle *h, char *out, size_t capacity);
 /* Logs the CPU registers and the last executed addresses. */

@@ -35,6 +35,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "base/blob.h"
 #include "m68k/m68k_cpu.h"
 
 /* Native code of a routine: runs from cpu->pc until it returns, the CPU state up to date. */
@@ -228,6 +229,27 @@ void v2_native_set_instant_loading(v2_native *n, bool on);
  * entry; any other is unchanged.
  */
 uint32_t v2_native_return_site(const v2_native *n, uint32_t address);
+
+/*
+ * States of the game (native/rewrite.h, v2r_safe_point): while the rewrites
+ * run, fn(context) is called at each safe point where every routine under way
+ * can be taken up again by one of the resumes given (they must outlive the
+ * runtime); NULL: no states.
+ */
+struct v2r_resume;
+typedef void (*v2_native_safe_point_fn)(void *context);
+void v2_native_set_safe_point(v2_native *n, v2_native_safe_point_fn fn, void *context,
+                              const struct v2r_resume *resumes, size_t count);
+
+/*
+ * The native code's state: the modules active, and, while the rewrites run,
+ * the routines under way (it can only be taken from the function called at a
+ * safe point). Read back over a native code made for the same CPU, after the
+ * machine's state (the routines under way then go on from where they were as
+ * the CPU reaches them). False when it cannot be taken or read, why saying so.
+ */
+bool v2_native_save_state(const v2_native *n, v2_blob *b, const char **why);
+bool v2_native_load_state(v2_native *n, v2_blob_reader *r, const char **why);
 
 /* Logs what ran natively, module by module, and the comparisons made. */
 void v2_native_log_summary(const v2_native *n);

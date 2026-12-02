@@ -9,6 +9,7 @@
 #ifndef V2_SOUND_OPM_YMFM_H
 #define V2_SOUND_OPM_YMFM_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -34,6 +35,14 @@ void v2_ymfm_opm_generate(v2_ymfm_opm *o, int32_t *left_right, size_t count);
 
 /* Output samples per second for a clock in Hz. */
 uint32_t v2_ymfm_opm_sample_rate(const v2_ymfm_opm *o, uint32_t clock);
+
+/*
+ * The chip's state (registers, envelopes, phases, noise, LFO): malloc'ed
+ * bytes (free them), NULL when out of memory; read back over a chip, false
+ * when the bytes are not such a state.
+ */
+uint8_t *v2_ymfm_opm_save(v2_ymfm_opm *o, size_t *size);
+bool v2_ymfm_opm_restore(v2_ymfm_opm *o, const uint8_t *data, size_t size);
 
 #ifdef __cplusplus
 }

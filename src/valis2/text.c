@@ -21,6 +21,7 @@
 #include "valis2/display.h"
 #include "valis2/language.h"
 #include "valis2/routines.h"
+#include "valis2/valis2.h"
 
 enum {
     TEXT_END = 0x8159,
@@ -72,6 +73,18 @@ void display_set_language_writer(const display_library *d, bool on)
 bool display_language_writer(const display_library *d)
 {
     return g_language_writer[library_index(d)];
+}
+
+void v2_text_save_state(v2_blob *b)
+{
+    v2_blob_bool(b, g_language_writer[0]);
+    v2_blob_bool(b, g_language_writer[1]);
+}
+
+void v2_text_load_state(v2_blob_reader *r)
+{
+    g_language_writer[0] = v2_blob_get_bool(r);
+    g_language_writer[1] = v2_blob_get_bool(r);
 }
 
 void language_writer_val1(bool on)

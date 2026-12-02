@@ -41,7 +41,9 @@
 #include <string.h>
 #include <time.h>
 
+#include "base/bytes.h"
 #include "base/compiler.h"
+#include "base/crc32.h"
 #include "base/fs.h"
 #include "base/log.h"
 #include "base/png.h"
@@ -177,6 +179,9 @@ typedef struct options {
     const char *subtitles; /* --subtitles: NULL for the language of the texts, "off" for none */
     const char *record_path;
     const char *replay_path;
+    const char *state_in;  /* --state-in, or the state of a game of the menu taken up again */
+    const char *state_out; /* --state-out */
+    bool states;           /* states of the game taken at the safe points (a game kept, those two) */
     unsigned layers;
     unsigned ram_mb;
     unsigned stage;      /* --stage: 0 for the normal start */
@@ -279,6 +284,12 @@ static void print_usage(void)
     printf(
         "  --save-dir DIR     where the sectors the game writes are kept (default: " SAVE_DIR_NAME
         "/ next to the executable)\n"
+        "  --state-out FILE   write the state of the game when the session ends: that of\n"
+        "                     the start of the last frame of the action (as valis2 keeps\n"
+        "                     a game left); needs the rewritten routines running\n"
+        "  --state-in FILE    take the game up again from such a state (the same disk\n"
+        "                     images, language and saves); with --replay, the inputs\n"
+        "                     recorded after its frame are replayed and checked\n"
         "  --trace FILE       execution trace file (default: " TRACE_FILE_NAME
         " next to the executable)\n"
         "  --no-trace         do not write the execution trace\n"
@@ -327,7 +338,8 @@ static bool needs_value(const char *arg)
         "--trace",    "--save-dir",  "--press",      "--capture", "--screenshot",
         "--font-dir", "--cgrom",     "--raw-screenshot", "--layers",  "--patch",
         "--capture-every", "--dump-ram", "--record", "--replay", "--wav", "--volume", "--stage",
-        "--dump-memory", "--rewrites", "--lang", "--lang-dir", "--subtitles", "--gameplay"};
+        "--dump-memory", "--rewrites", "--lang", "--lang-dir", "--subtitles", "--gameplay",
+        "--state-in", "--state-out"};
 
     for (size_t i = 0; i < V2_ARRAY_COUNT(with_value); ++i) {
         if (strcmp(arg, with_value[i]) == 0) {
@@ -388,6 +400,12 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                 opt->trace_path = value;
             } else if (strcmp(arg, "--save-dir") == 0) {
                 opt->save_dir = value;
+            } else if (strcmp(arg, "--state-in") == 0) {
+                opt->state_in = value;
+                opt->states = true;
+            } else if (strcmp(arg, "--state-out") == 0) {
+                opt->state_out = value;
+                opt->states = true;
             } else if (strcmp(arg, "--screenshot") == 0) {
                 opt->screenshot_path = value;
             } else if (strcmp(arg, "--raw-screenshot") == 0) {
@@ -723,6 +741,22 @@ typedef struct session {
     uint64_t checks_passed; /* replay checkpoints met */
     uint64_t checks_failed;
     uint64_t divergence_frame; /* first checkpoint that differed */
+
+    /*
+     * States of the game (opt->states): the last one, taken at a safe point of
+     * the action (the start of a frame of the act), with the scene and the
+     * picture then; the session taken up from a state.
+     */
+    v2_blob state;
+    v2_blob state_next; /* the one being taken */
+    bool state_valid;
+    uint64_t state_frame;
+    unsigned state_stage;
+    uint32_t *state_thumbnail; /* V2_THUMBNAIL_WIDTH x V2_THUMBNAIL_HEIGHT */
+    uint64_t states_taken;
+    const char *state_refused; /* why the last one could not be taken (logged once) */
+    bool state_failed;         /* the state to take the game up from could not be read */
+    bool resumed;              /* taken up from a state: its first frame's inputs are given */
 } session;
 
 static void save_picture(session *s, const char *path)
@@ -1332,6 +1366,274 @@ static uint32_t native_return_site(void *context, uint32_t address)
     return v2_native_return_site(context, address);
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * States of the game
+ *
+ * A state is taken at each safe point of the action (native/rewrite.h: the
+ * start of each frame of the act), when every routine under way can be taken
+ * up again: the whole emulation as it is then (the machine, the system
+ * software, the native code and the routines under way, what the rewrites
+ * keep beside the machine, the sound) and the inputs the machine was given,
+ * kept in memory with the picture and the scene, and written to a file when
+ * the game is left. A session taken up from it goes on as the game would have
+ * from there.
+ *
+ * The file: "V2STATE" and $1A, its format (32 bits), the program's version,
+ * then chunks (base/blob.h): INFO (frame, scene, language), MACH, HLE, NATV,
+ * GAME, SOUN, HOST; then the CRC-32 of all that (32 bits).
+ */
+#define STATE_MAGIC "V2STATE\x1A"
+enum { STATE_FORMAT = 1, STATE_FILE_MAX = 32 * 1024 * 1024 };
+
+/* The language of the texts the session was started with. */
+static const char *session_language(const session *s)
+{
+    return s->opt->lang != NULL ? s->opt->lang : V2_LANGUAGE_DEFAULT;
+}
+
+static void state_refused(session *s, const char *why)
+{
+    if (why != s->state_refused) {
+        s->state_refused = why;
+        V2_LOGW(LOG_TAG, "frame %llu: no state of the game taken: %s",
+                (unsigned long long)s->machine.raster.frame, why);
+    }
+}
+
+/* At each safe point of the action: the state of the game as it is, kept in memory. */
+static void on_safe_point(void *context)
+{
+    session *s = context;
+    v2_blob *b = &s->state_next;
+    const char *why = NULL;
+    const unsigned stage = v2_phase_stage(s->machine.ram, s->machine.ram_size);
+    size_t at;
+    bool ok;
+
+    v2_blob_clear(b);
+    v2_blob_bytes(b, STATE_MAGIC, 8);
+    v2_blob_u32(b, STATE_FORMAT);
+    v2_blob_string(b, V2_VERSION_STRING);
+    at = v2_blob_begin(b, "INFO");
+    v2_blob_u64(b, s->machine.raster.frame);
+    v2_blob_u32(b, stage);
+    v2_blob_string(b, session_language(s));
+    v2_blob_end(b, at);
+    at = v2_blob_begin(b, "MACH");
+    ok = v2_machine_save_state(&s->machine, b);
+    v2_blob_end(b, at);
+    at = v2_blob_begin(b, "HLE ");
+    ok = ok && v2_hle_save_state(s->hle, b, &why);
+    v2_blob_end(b, at);
+    at = v2_blob_begin(b, "NATV");
+    ok = ok && v2_native_save_state(s->native, b, &why);
+    v2_blob_end(b, at);
+    at = v2_blob_begin(b, "GAME");
+    ok = ok && v2_valis2_save_state(b);
+    v2_blob_end(b, at);
+    at = v2_blob_begin(b, "SOUN");
+    v2_blob_bool(b, s->sound != NULL);
+    ok = ok && (s->sound == NULL || v2_sound_save_state(s->sound, b));
+    v2_blob_end(b, at);
+    at = v2_blob_begin(b, "HOST");
+    for (unsigned code = 0; code < 128; ++code) {
+        v2_blob_bool(b, s->applied_keys[code]);
+    }
+    v2_blob_bytes(b, s->applied_port, sizeof s->applied_port);
+    v2_blob_end(b, at);
+    if (!ok || b->failed) {
+        state_refused(s, why != NULL ? why : "out of memory");
+        return;
+    }
+    {
+        const v2_blob kept = s->state;
+
+        s->state = s->state_next;
+        s->state_next = kept;
+    }
+    s->state_valid = true;
+    s->state_frame = s->machine.raster.frame;
+    s->state_stage = stage;
+    s->state_refused = NULL;
+    if (s->states_taken++ == 0) {
+        V2_LOGI(LOG_TAG, "frame %llu: the first state of the game taken (%zu bytes), then one "
+                         "at the start of each frame of the action",
+                (unsigned long long)s->state_frame, s->state.size);
+    }
+    if (s->state_thumbnail != NULL && s->video != NULL) {
+        int width;
+        int height;
+        int pitch;
+        const uint32_t *picture = v2_video_picture(s->video, &width, &height, &pitch);
+
+        if (picture != NULL && width > 0 && height > 0) {
+            v2_thumbnail_from_picture(picture, width, height, pitch, s->state_thumbnail);
+        }
+    }
+}
+
+/* The last state taken written to a file (through a file of its own, renamed). */
+static bool write_state_file(const session *s, const char *path)
+{
+    char temporary[PATH_CAPACITY];
+    uint8_t crc[4];
+    FILE *file;
+    bool ok;
+
+    if (!s->state_valid ||
+        (size_t)SDL_snprintf(temporary, sizeof temporary, "%s.tmp", path) >= sizeof temporary) {
+        return false;
+    }
+    v2_write_le32(crc, v2_crc32(s->state.data, s->state.size));
+    file = v2_fs_open(temporary, "wb");
+    ok = file != NULL && fwrite(s->state.data, 1, s->state.size, file) == s->state.size &&
+         fwrite(crc, 1, sizeof crc, file) == sizeof crc;
+    if (file != NULL && fclose(file) != 0) {
+        ok = false;
+    }
+    if (ok && !v2_fs_rename(temporary, path)) {
+        ok = false;
+    }
+    if (!ok) {
+        v2_fs_remove_file(temporary);
+    }
+    return ok;
+}
+
+/* A chunk of the state file read, or why not. */
+static bool state_chunk(v2_blob_reader *r, const char tag[4], v2_blob_reader *chunk,
+                        const char **why)
+{
+    if (!v2_blob_get_chunk(r, tag, chunk)) {
+        *why = "the file is not a state of the game of this program";
+        return false;
+    }
+    return true;
+}
+
+/*
+ * The game taken up again from a state file, over a session just started
+ * with the same settings: the whole emulation as it was, the language's
+ * memory kept as this session installed it (the files of the language may
+ * have changed since). False (message) when the file cannot be used: the
+ * session is then to be ended.
+ */
+static bool load_state_file(session *s, const char *path, char *message, size_t capacity)
+{
+    uint8_t *data = NULL;
+    size_t size = 0;
+    const char *why = "the file is not a state of the game of this program";
+    v2_blob_reader r;
+    v2_blob_reader chunk;
+    char text[64];
+    char version[32];
+    uint64_t frame;
+    unsigned stage;
+    uint8_t *language = NULL;
+    const uint32_t language_size = V2_SCRIPT_WORK - V2_TEXT_AREA;
+    bool ok = false;
+
+    if (!v2_fs_read_file(path, STATE_FILE_MAX, &data, &size)) {
+        SDL_snprintf(message, capacity, "The state %s cannot be read: %s.", path, strerror(errno));
+        return false;
+    }
+    if (size < 16 || memcmp(data, STATE_MAGIC, 8) != 0 ||
+        v2_read_le32(data + size - 4) != v2_crc32(data, size - 4)) {
+        goto done;
+    }
+    v2_blob_reader_init(&r, data, size - 4);
+    v2_blob_get_bytes(&r, text, 8);
+    if (v2_blob_get_u32(&r) != STATE_FORMAT) {
+        why = "the state is of another format";
+        goto done;
+    }
+    v2_blob_get_string(&r, version, sizeof version);
+    if (!state_chunk(&r, "INFO", &chunk, &why)) {
+        goto done;
+    }
+    frame = v2_blob_get_u64(&chunk);
+    stage = v2_blob_get_u32(&chunk);
+    v2_blob_get_string(&chunk, text, sizeof text);
+    if (chunk.failed || strcmp(text, session_language(s)) != 0) {
+        why = "the state is of another language";
+        goto done;
+    }
+    if (s->native == NULL || !s->opt->run_rewrites) {
+        why = "taking a state up again needs the native code and the rewritten routines running";
+        goto done;
+    }
+    if (s->machine.ram_size >= V2_SCRIPT_WORK) {
+        language = malloc(language_size);
+        if (language == NULL) {
+            why = "out of memory";
+            goto done;
+        }
+        memcpy(language, s->machine.ram + V2_TEXT_AREA, language_size);
+    }
+    why = "the state of the machine cannot be read";
+    if (!state_chunk(&r, "MACH", &chunk, &why) || !v2_machine_load_state(&s->machine, &chunk)) {
+        goto done;
+    }
+    if (language != NULL) {
+        memcpy(s->machine.ram + V2_TEXT_AREA, language, language_size);
+    }
+    why = "the state of the system software cannot be read";
+    if (!state_chunk(&r, "HLE ", &chunk, &why) || !v2_hle_load_state(s->hle, &chunk)) {
+        goto done;
+    }
+    if (!state_chunk(&r, "NATV", &chunk, &why) || !v2_native_load_state(s->native, &chunk, &why)) {
+        goto done;
+    }
+    why = "the state of the rewritten routines cannot be read";
+    if (!state_chunk(&r, "GAME", &chunk, &why) || !v2_valis2_load_state(&chunk)) {
+        goto done;
+    }
+    if (!state_chunk(&r, "SOUN", &chunk, &why)) {
+        goto done;
+    }
+    if (s->sound != NULL) {
+        if (!v2_blob_get_bool(&chunk)) {
+            /* No sound in the state: the synthesizer from the machine's time on. */
+            v2_sound_attach(s->sound, &s->machine);
+            V2_LOGI(LOG_TAG, "sound: the state has none, the synthesizer starts again");
+        } else if (!v2_sound_load_state(s->sound, &chunk)) {
+            v2_sound_attach(s->sound, &s->machine);
+            V2_LOGW(LOG_TAG, "sound: the synthesizer's state cannot be read, it starts again");
+        }
+    }
+    if (!state_chunk(&r, "HOST", &chunk, &why)) {
+        goto done;
+    }
+    for (unsigned code = 0; code < 128; ++code) {
+        s->applied_keys[code] = v2_blob_get_bool(&chunk);
+    }
+    v2_blob_get_bytes(&chunk, s->applied_port, sizeof s->applied_port);
+    if (!v2_blob_done(&chunk) || !v2_blob_done(&r)) {
+        why = "the file is not a state of the game of this program";
+        goto done;
+    }
+    /* A replay goes on with the inputs recorded after the state's frame. */
+    while (s->replaying && s->replay.next < s->replay.count &&
+           s->replay.events[s->replay.next].frame <= frame &&
+           s->replay.events[s->replay.next].kind != V2_INPUT_END) {
+        ++s->replay.next;
+    }
+    s->resumed = true;
+    s->state_frame = frame;
+    s->state_stage = stage;
+    v2_video_draw_frame(s->video, &s->machine);
+    V2_LOGI(LOG_TAG, "game taken up again from %s: frame %llu, scene %u (a state made by %s)",
+            path, (unsigned long long)frame, stage, version);
+    ok = true;
+done:
+    if (!ok) {
+        SDL_snprintf(message, capacity, "The game cannot be taken up again from %s: %s.", path, why);
+    }
+    free(language);
+    free(data);
+    return ok;
+}
+
 /*
  * The native code of the game's programs, unless the game is to be
  * interpreted: on request, without native code in this build, or for a
@@ -1392,9 +1694,15 @@ static bool start_native(session *s, char *message, size_t capacity)
         v2_native_set_shadow(s->native, &shadow);
         v2_native_attach_rewrites(s->native, routines, count);
         if (opt->run_rewrites) {
+            size_t resume_count = 0;
+            const v2r_resume *resumes = v2_valis2_resumes(&resume_count);
+
             v2_native_run_rewrites(s->native, opt->run_compared);
             v2_hle_set_return_site(s->hle, native_return_site, s->native);
             v2_native_set_instant_loading(s->native, opt->instant_loading);
+            /* States of the game at the safe points; where a state takes the routines up again. */
+            v2_native_set_safe_point(s->native, opt->states ? on_safe_point : NULL, s, resumes,
+                                     resume_count);
         }
         if (opt->probes) {
             size_t probe_count = 0;
@@ -1761,7 +2069,18 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
         s->wav_open = true;
         V2_LOGI(LOG_TAG, "sound recorded to %s", opt->wav_path);
     }
-    return start_inputs(s, message, capacity);
+    if (opt->states) {
+        s->state_thumbnail =
+            calloc((size_t)V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT, sizeof *s->state_thumbnail);
+    }
+    if (!start_inputs(s, message, capacity)) {
+        return false;
+    }
+    if (opt->state_in != NULL && !load_state_file(s, opt->state_in, message, capacity)) {
+        s->state_failed = true;
+        return false;
+    }
+    return true;
 }
 
 /* Hands the sound of the frame just run to the audio device and to the WAV file. */
@@ -1835,6 +2154,18 @@ static void dump_memory(session *s)
 static void end_session(session *s, double seconds)
 {
     end_inputs(s);
+    if (s->opt != NULL && s->opt->state_out != NULL && s->hle != NULL) {
+        if (write_state_file(s, s->opt->state_out)) {
+            V2_LOGI(LOG_TAG, "the state of the game at frame %llu (scene %u) written to %s",
+                    (unsigned long long)s->state_frame, s->state_stage, s->opt->state_out);
+        } else {
+            V2_LOGW(LOG_TAG, "no state of the game written to %s: %s", s->opt->state_out,
+                    s->state_valid ? strerror(errno) : "none was taken (never in the action)");
+        }
+    }
+    if (s->opt != NULL && s->opt->states) {
+        V2_LOGI(LOG_TAG, "states of the game: %llu taken", (unsigned long long)s->states_taken);
+    }
     if (s->hle != NULL) {
         const v2_m68k_cpu *cpu = &s->machine.cpu;
         uint64_t hits;
@@ -1910,6 +2241,11 @@ static void end_session(session *s, double seconds)
     v2_video_destroy(s->video);
     s->video = NULL;
     v2_disk_set_close(&s->disks);
+    v2_blob_free(&s->state);
+    v2_blob_free(&s->state_next);
+    free(s->state_thumbnail);
+    s->state_thumbnail = NULL;
+    s->state_valid = false;
 }
 
 /* Runs one emulated frame, drawn or not; returns false once the machine has stopped. */
@@ -1923,8 +2259,13 @@ static bool run_frame(session *s, bool draw)
         }
         return false;
     }
-    sync_inputs(s);
-    v2_hle_begin_frame(s->hle);
+    if (s->resumed) {
+        /* Taken up from a state, in a frame whose inputs were given before it was taken. */
+        s->resumed = false;
+    } else {
+        sync_inputs(s);
+        v2_hle_begin_frame(s->hle);
+    }
     v2_video_set_drawing(s->video, draw || capture_wanted(s, s->machine.raster.frame + 1));
     v2_machine_run_frame(&s->machine);
     deliver_sound(s);
@@ -2013,6 +2354,7 @@ typedef struct app {
     v2_game game;                      /* the game under way (number 0: not kept) */
     bool music_mode;                   /* the game under way is the music mode */
     char game_dir[PATH_CAPACITY];      /* its directory, where its sectors go */
+    char state_path[PATH_CAPACITY];    /* the state it is taken up again from */
     Uint64 play_ns;                    /* how long it was played in this run */
     v2_menu_game *games;               /* the games to continue, for the menu */
     uint32_t *thumbnails;              /* theirs, V2_THUMBNAIL_WIDTH x HEIGHT each */
@@ -2209,19 +2551,77 @@ static void note_stage(app *a)
     }
 }
 
-/* The game under way left: the picture on the screen and what the menu shows of it written. */
-static void game_keep(app *a)
+/* The path of a file of the game under way's directory. */
+static bool game_file(const app *a, const char *name, char *out, size_t capacity)
 {
-    session *s = a->s;
+    return a->game_dir[0] != '\0' && v2_path_join(out, capacity, a->game_dir, name);
+}
+
+/* The picture on the screen as the game's thumbnail. */
+static void keep_picture(app *a)
+{
     int width;
     int height;
     int pitch;
-    const uint32_t *picture;
+    const uint32_t *picture = v2_video_picture(a->s->video, &width, &height, &pitch);
+    uint32_t *thumbnail;
+
+    if (picture == NULL || width <= 0 || height <= 0) {
+        return;
+    }
+    thumbnail = malloc((size_t)V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT * sizeof *thumbnail);
+    if (thumbnail != NULL) {
+        v2_thumbnail_from_picture(picture, width, height, pitch, thumbnail);
+        if (!v2_thumbnail_write(a->games_root, a->game.number, thumbnail)) {
+            V2_LOGW(LOG_TAG, "game %04u: cannot write its thumbnail", a->game.number);
+        }
+        free(thumbnail);
+    }
+}
+
+/*
+ * The game under way left: the state of the game it is taken up again from
+ * (the last one taken, at the start of a frame of the action), its picture
+ * and scene then, and what the menu shows of it, written. A game never in the
+ * action keeps the picture on the screen; a game taken up from a state and
+ * left before another was taken keeps that state, its picture and scene.
+ */
+static void game_keep(app *a)
+{
+    session *s = a->s;
+    char path[PATH_CAPACITY] = "";
+    bool had_state;
 
     if (!a->playing || a->music_mode || a->game.number == 0) {
         return;
     }
-    note_stage(a);
+    had_state = game_file(a, V2_STATE_FILE_NAME, path, sizeof path) && v2_fs_is_file(path);
+    if (s->state_valid && path[0] != '\0') {
+        if (write_state_file(s, path)) {
+            a->game.stage = s->state_stage;
+            if (s->state_thumbnail != NULL &&
+                !v2_thumbnail_write(a->games_root, a->game.number, s->state_thumbnail)) {
+                V2_LOGW(LOG_TAG, "game %04u: cannot write its thumbnail", a->game.number);
+            }
+            V2_LOGI(LOG_TAG,
+                    "game %04u left at frame %llu: to be taken up again from frame %llu (scene "
+                    "%u), %zu bytes",
+                    a->game.number, (unsigned long long)s->machine.raster.frame,
+                    (unsigned long long)s->state_frame, s->state_stage, s->state.size + 4u);
+        } else {
+            V2_LOGW(LOG_TAG, "game %04u: cannot write its state in %s: %s", a->game.number,
+                    a->game_dir, strerror(errno));
+        }
+    } else if (had_state) {
+        V2_LOGI(LOG_TAG, "game %04u left at frame %llu, before a state was taken: it keeps the "
+                         "one it was taken up from",
+                a->game.number, (unsigned long long)s->machine.raster.frame);
+    } else {
+        note_stage(a);
+        keep_picture(a);
+        V2_LOGI(LOG_TAG, "game %04u left at frame %llu, never in the action: it starts again",
+                a->game.number, (unsigned long long)s->machine.raster.frame);
+    }
     a->game.left = (int64_t)time(NULL);
     a->game.play_seconds += a->play_ns / SDL_NS_PER_SECOND;
     a->play_ns %= SDL_NS_PER_SECOND;
@@ -2229,21 +2629,6 @@ static void game_keep(app *a)
         V2_LOGW(LOG_TAG, "game %04u: cannot write its file in %s: %s", a->game.number,
                 a->game_dir, strerror(errno));
     }
-    picture = v2_video_picture(s->video, &width, &height, &pitch);
-    if (picture != NULL && width > 0 && height > 0) {
-        uint32_t *thumbnail =
-            malloc((size_t)V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT * sizeof *thumbnail);
-
-        if (thumbnail != NULL) {
-            v2_thumbnail_from_picture(picture, width, height, pitch, thumbnail);
-            if (!v2_thumbnail_write(a->games_root, a->game.number, thumbnail)) {
-                V2_LOGW(LOG_TAG, "game %04u: cannot write its thumbnail", a->game.number);
-            }
-            free(thumbnail);
-        }
-    }
-    V2_LOGI(LOG_TAG, "game %04u left at frame %llu (scene %u), kept in %s", a->game.number,
-            (unsigned long long)s->machine.raster.frame, a->game.stage, a->game_dir);
 }
 
 /* A new game made of the choices of the menu: kept (its directory made), unless it cannot be. */
@@ -2283,11 +2668,13 @@ static bool game_start(app *a, game_kind kind)
 {
     options *g = &a->run;
     char message[512];
+    bool started;
 
     *g = a->base;
     a->music_mode = kind == GAME_MUSIC_MODE;
     a->game_dir[0] = '\0';
     if (kind != GAME_COMMAND_LINE) {
+        g->state_in = NULL; /* a game of the menu: its own state, if any (below) */
         /* The game's settings (the subtitles in the language of the texts). */
         if (kind == GAME_MUSIC_MODE) {
             v2_game_default(&a->game);
@@ -2306,6 +2693,11 @@ static bool game_start(app *a, game_kind kind)
         if (a->game.number != 0 && v2_game_dir(a->games_root, a->game.number, a->game_dir,
                                                sizeof a->game_dir)) {
             g->save_dir = a->game_dir; /* its own saves */
+            g->states = true;          /* its states, the last one kept as it is left */
+            if (game_file(a, V2_STATE_FILE_NAME, a->state_path, sizeof a->state_path) &&
+                v2_fs_is_file(a->state_path)) {
+                g->state_in = a->state_path; /* taken up again where it was left */
+            }
         }
         if (kind == GAME_MUSIC_MODE) {
             V2_LOGI(LOG_TAG, "menu: the music mode");
@@ -2344,10 +2736,19 @@ static bool game_start(app *a, game_kind kind)
         g->raw_screenshot_path = NULL;
         g->dump_ram_path = NULL;
         g->dump_memory_path = NULL;
+        g->state_out = NULL;
     }
     a->first_game = false;
     a->skip_blank = g->instant_loading;
-    if (!start_session(a->s, g, message, sizeof message)) {
+    started = start_session(a->s, g, message, sizeof message);
+    if (!started && a->s->state_failed) {
+        /* A state that cannot be used: the game starts again, with its settings and saves. */
+        V2_LOGW(LOG_TAG, "%s It starts again from its beginning.", message);
+        end_session(a->s, 0);
+        g->state_in = NULL;
+        started = start_session(a->s, g, message, sizeof message);
+    }
+    if (!started) {
         report_fatal(message, true);
         end_session(a->s, 0);
         return false;
@@ -2423,6 +2824,8 @@ static void menu_start(app *a, game_kind kind)
     game_end(a);
     if (game_start(a, kind)) {
         a->menu_open = false;
+        /* The button that chose it, still held, goes to the game once let go. */
+        v2_controls_hold_back(&a->s->controls, v2_gamepads_controls(&a->gamepads));
     } else {
         v2_menu_set_message(&a->menu, "The game could not start: see valis2.log");
     }

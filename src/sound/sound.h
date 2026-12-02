@@ -55,6 +55,14 @@ void v2_sound_detach(v2_sound *s);
  */
 size_t v2_sound_render(v2_sound *s, const int16_t **samples);
 
+/*
+ * The synthesizer's state (the OPM's, the events not yet heard, the filters),
+ * written into a blob; read back over a synthesizer attached to a machine
+ * whose own state was read back: the sound then goes on as it would have.
+ */
+bool v2_sound_save_state(v2_sound *s, v2_blob *b);
+bool v2_sound_load_state(v2_sound *s, v2_blob_reader *r);
+
 /* Logs what was produced (duration, peak level, clipped samples). */
 void v2_sound_log_summary(const v2_sound *s);
 

@@ -992,6 +992,50 @@ static void kysmp_stop(v2r_ctx *r)
  * the scenery made ready) is a loading scope: instant when asked (native/
  * rewrite.h); its waits for the frame stay (the screen faded in, say).
  */
+/*
+ * The scenes one after the other, from a new game; resumed: from the end of
+ * the act's frame loop of a scene (a state of the game taken up again: the
+ * scene's preparation and its frames made before it was taken).
+ */
+static void val1_scenes(v2r_ctx *r, bool resumed)
+{
+    for (;;) {
+        if (!resumed) {
+            state_back(r);
+            new_game(r);
+        }
+        for (;;) {
+            if (!resumed) {
+                v2r_loading_begin(r);
+                stage_suit(r);
+                stage_status(r);
+                v2r_loading_end(r);
+                v2r_call(r, STAGE_MUSIC);
+                v2r_call(r, STAGE_MESSAGE);
+                v2r_loading_begin(r);
+                stage_yuko(r);
+                v2r_call(r, ACT_SETUP);
+                v2r_loading_end(r);
+                v2r_call(r, ACT_LOOP);
+            }
+            resumed = false;
+            if (rd16(r, V_YUKO_DEAD) != 0) {
+                v2r_call(r, DEATH_SEQUENCE);
+                break; /* the scene again, from the state kept */
+            }
+            scene_over(r);
+            stage_kept(r);
+            wr16(r, V_STAGE, (uint16_t)(rd16(r, V_STAGE) + 1u));
+        }
+    }
+}
+
+/* VAL1 taken up again from a state of the game, waiting for the act's frame loop of a scene. */
+static void val1_main_resumed(v2r_ctx *r)
+{
+    val1_scenes(r, true);
+}
+
 static void val1_main(v2r_ctx *r)
 {
     const game_registers kept = game_keep(r);
@@ -1015,31 +1059,15 @@ static void val1_main(v2r_ctx *r)
     state_keep(r);
     v2r_loading_end(r);
     v2r_call(r, PALETTE_CLEARED_BG_OFF);
-    for (;;) {
-        state_back(r);
-        new_game(r);
-        for (;;) {
-            v2r_loading_begin(r);
-            stage_suit(r);
-            stage_status(r);
-            v2r_loading_end(r);
-            v2r_call(r, STAGE_MUSIC);
-            v2r_call(r, STAGE_MESSAGE);
-            v2r_loading_begin(r);
-            stage_yuko(r);
-            v2r_call(r, ACT_SETUP);
-            v2r_loading_end(r);
-            v2r_call(r, ACT_LOOP);
-            if (rd16(r, V_YUKO_DEAD) != 0) {
-                v2r_call(r, DEATH_SEQUENCE);
-                break; /* the scene again, from the state kept */
-            }
-            scene_over(r);
-            stage_kept(r);
-            wr16(r, V_STAGE, (uint16_t)(rd16(r, V_STAGE) + 1u));
-        }
-    }
+    val1_scenes(r, false);
 }
+
+const v2r_resume v2_game_flow_resumes[] = {
+    {"VAL1", 0x080000, V2R_RESUME_CALL, ACT_LOOP, val1_main_resumed},
+};
+
+const size_t v2_game_flow_resumes_count =
+    sizeof v2_game_flow_resumes / sizeof v2_game_flow_resumes[0];
 
 #define S(entry, run) {"VAL1", entry, run, #run, NULL, 0, false, 0, false, false}
 #define F(entry, run) {"VAL1", entry, run, #run, NULL, 0, true, 0, false, false}

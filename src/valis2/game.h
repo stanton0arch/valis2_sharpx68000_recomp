@@ -132,6 +132,12 @@ extern const v2r_routine v2_opening_table[];
 extern const size_t v2_opening_table_count;
 extern const v2r_routine v2_music_mode_table[];
 extern const size_t v2_music_mode_table_count;
+
+/* Where they can be taken up again from a state of the game (native/rewrite.h). */
+extern const v2r_resume v2_game_flow_resumes[];
+extern const size_t v2_game_flow_resumes_count;
+extern const v2r_resume v2_boot_resumes[];
+extern const size_t v2_boot_resumes_count;
 size_t v2_valis2_cutscene_routines(v2r_routine *out);
 
 #endif
