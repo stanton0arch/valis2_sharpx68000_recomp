@@ -86,10 +86,10 @@ The enemies, with the Enhanced gameplay: striking one as she walks into it,
 or what is left of it once killed, no longer throws her up and back; an
 enemy only carries her when she comes down onto it from above.
 
-The view, with the Enhanced gameplay: the screen shows twice as much of the
-way ahead of her (128 dots instead of 64), and more below her feet (64 dots,
-96 as she falls), sliding there as she goes; the scenes that scroll on their
-own keep the game's view.
+The view, with the Enhanced gameplay: the screen shows more than twice as
+much of the way ahead of her (135 dots instead of 64), and more below her
+feet (64 dots, 96 as she falls), sliding there as she goes; the scenes that
+scroll on their own keep the game's view.
 
 The Classic gameplay keeps the game's own play: its jumps (a crouch first,
 then a fixed path), its enemies and its view.

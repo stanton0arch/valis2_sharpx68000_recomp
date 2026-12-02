@@ -586,7 +586,7 @@ And the view (`src/valis2/camera.h`). The game scrolls the screen when the
 heroine comes within a margin of the edges of its 256x192 dots of playfield:
 she sees 64 dots ahead of her as she walks either way and 32 below her feet,
 and a jump ahead lands out of sight. With the enhanced gameplay the margins
-follow the way she goes: 128 dots in sight ahead of her, 64 below her feet on
+follow the way she goes: 135 dots in sight ahead of her, 64 below her feet on
 the ground and 96 while she falls more than a block below where she left the
 ground. A margin that goes away from her changes at once; one that comes
 towards her slides (4 dots a frame across, only while she goes the way she

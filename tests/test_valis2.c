@@ -259,7 +259,8 @@ static void test_camera(void)
     CHECK(c.right == V2_CAMERA_RIGHT && c.bottom == V2_CAMERA_BOTTOM);
     /* Walking right: the margin ahead slides 4 dots a frame, the bottom one 3, to their places. */
     frames = camera_settles(&c, 4, 0, false, 100, &bounded);
-    CHECK(bounded && frames == (V2_CAMERA_RIGHT - V2_CAMERA_LOOK_RIGHT) / V2_CAMERA_SLIDE);
+    CHECK(bounded && frames == (V2_CAMERA_RIGHT - V2_CAMERA_LOOK_RIGHT + V2_CAMERA_SLIDE - 1) /
+                                   V2_CAMERA_SLIDE);
     CHECK(c.look == 1 && c.right == V2_CAMERA_LOOK_RIGHT && c.left == V2_CAMERA_LEFT &&
           c.bottom == V2_CAMERA_GROUND);
     /* Faster moves leave less to the slide; 8 dots a frame leave nothing. */
@@ -276,7 +277,7 @@ static void test_camera(void)
     CHECK(!v2_camera_move(&c, 0, 0, false, true) && c.left == V2_CAMERA_LEFT + V2_CAMERA_SLIDE);
     frames = camera_settles(&c, -2, 0, false, 100, &bounded);
     CHECK(bounded && c.left == V2_CAMERA_LOOK_LEFT &&
-          frames == (V2_CAMERA_LOOK_LEFT - V2_CAMERA_LEFT) / V2_CAMERA_SLIDE - 1);
+          frames == (V2_CAMERA_LOOK_LEFT - V2_CAMERA_LEFT - 1) / V2_CAMERA_SLIDE);
     /* Slides left out (standing on a solid object): only the margins going away from her move. */
     CHECK(!v2_camera_move(&c, 4, 0, false, false));
     CHECK(c.look == 1 && c.left == V2_CAMERA_LEFT && c.right == V2_CAMERA_RIGHT);

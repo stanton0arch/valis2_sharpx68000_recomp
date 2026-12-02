@@ -11,7 +11,7 @@
  * and 32 below her feet as she stands: a jump ahead lands out of sight.
  *
  * Here the margins follow the way she goes: the one ahead of her lets her go
- * further (128 dots in sight ahead), the one behind her pushes the screen
+ * further (135 dots in sight ahead), the one behind her pushes the screen
  * sooner; the bottom one leaves 64 dots in sight below her feet on the
  * ground, 96 while she falls more than a block (V2_CAMERA_FALL_DEPTH) below
  * the place she left the ground from (the descent of a jump back to where it
@@ -38,8 +38,8 @@ enum {
     V2_CAMERA_LEFT = 64, /* the game's margins */
     V2_CAMERA_RIGHT = 128,
     V2_CAMERA_BOTTOM = 112,
-    V2_CAMERA_LOOK_LEFT = 128, /* the left margin when she goes left: 128 dots in sight ahead */
-    V2_CAMERA_LOOK_RIGHT = 64, /* the right margin when she goes right: 128 dots ahead */
+    V2_CAMERA_LOOK_LEFT = 135, /* the left margin when she goes left: 135 dots in sight ahead */
+    V2_CAMERA_LOOK_RIGHT = 57, /* the right margin when she goes right: 135 dots ahead */
     V2_CAMERA_GROUND = 80,     /* the bottom margin on the ground: 64 dots below her feet */
     V2_CAMERA_FALL = 48,       /* falling: 96 dots */
     V2_CAMERA_FALL_DEPTH = 16, /* how far below where she left the ground a fall is one */
