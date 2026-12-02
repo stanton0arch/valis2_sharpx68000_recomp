@@ -516,6 +516,14 @@ what the menu shows of it: when it was made and left, how long it was played,
 the scene of the action it was left in), the sectors the game writes (its own
 saves), `thumbnail.bmp` (256x192: the picture as it was left).
 
+The game saves in the boot sector of disk B, after an act; "Load Game", in its
+window of a new game, reads it back (`src/game/save.h`). A dump of disk B may
+carry the save of a game once played on it (the known one: a game saved at
+scene 16, the start of the last act). A game of the menu leaves it out, in
+memory: it finds only the saves it made itself, and none at first ("Load Game"
+then starts from the beginning). `valis2_dev` keeps it, unless given
+`--no-image-save`.
+
 The games to continue are shown six a page, the one left last first, with
 their pictures, where they were left (act and scene), their language and
 cheats, and the chosen one's settings and times; Enter or A takes one up again
@@ -649,6 +657,7 @@ valis2_dev [--rom DIR] [--patch FILE] [--lang CODE] [--lang-dir DIR] [--subtitle
            [--interpreter] [--native-check]
            [--rewrites run|run-check|check|probe|off]
            [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
+           [--no-image-save] [--state-out FILE] [--state-in FILE]
            [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
            [--fullscreen] [--no-vsync] [--record FILE] [--replay FILE] [--frames N]
            [--no-window] [--press FRAME:CODE[:N]] [--capture FRAME:FILE]

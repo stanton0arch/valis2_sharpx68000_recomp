@@ -10,6 +10,7 @@
 #include "disk/disk_image.h"
 #include "disk/disk_set.h"
 #include "disk/human_fat.h"
+#include "game/save.h"
 #include "test.h"
 
 enum { SECTOR = 1024, SECTORS = 1232, FAT_START = 1, FAT_SECTORS = 2, ROOT = 5, DATA = 11 };
@@ -371,9 +372,64 @@ static void test_read_path(void)
     free(image);
 }
 
+/* The save carried by the image of disk B: cleared, and only that one. */
+static void test_game_save(void)
+{
+    static const uint8_t signature[] = {0xB3, 0xDE, 0xA7, 0xD8, 0xBD, 0x32};
+    v2_disk_set *set = calloc(1, sizeof *set);
+    uint8_t *a = calloc(2, GAME_SAVE_SIZE);
+    uint8_t *b = calloc(2, GAME_SAVE_SIZE);
+    unsigned stage = 0;
+    bool cleared = true;
+
+    CHECK(set != NULL && a != NULL && b != NULL);
+    if (set == NULL || a == NULL || b == NULL) {
+        free(set);
+        free(a);
+        free(b);
+        return;
+    }
+    set->count = 2;
+    set->disks[0].number = 1;
+    set->disks[1].number = GAME_SAVE_DISK;
+    set->disks[0].mounted = set->disks[1].mounted = true;
+    set->disks[0].image.data = a;
+    set->disks[1].image.data = b;
+    set->disks[0].image.size = set->disks[1].image.size = 2 * GAME_SAVE_SIZE;
+    memcpy(a, signature, sizeof signature);
+    memset(b, 0x5A, 2 * GAME_SAVE_SIZE);
+
+    /* Disk B without a save: nothing changes. */
+    CHECK(!game_save_signed(b));
+    CHECK(!game_save_clear(set, &stage) && stage == 0 && b[0] == 0x5A);
+
+    /* A save at scene 16: cleared, the next sector kept; disk A untouched. */
+    memcpy(b, signature, sizeof signature);
+    b[GAME_SAVE_STAGE_OFFSET] = 0x00;
+    b[GAME_SAVE_STAGE_OFFSET + 1] = 0x10;
+    CHECK(game_save_signed(b));
+    CHECK(game_save_clear(set, &stage) && stage == 16);
+    for (size_t i = 0; i < GAME_SAVE_SIZE; ++i) {
+        cleared = cleared && b[i] == 0;
+    }
+    CHECK(cleared && b[GAME_SAVE_SIZE] == 0x5A);
+    CHECK(game_save_signed(a));
+    CHECK(!game_save_clear(set, NULL)); /* once */
+
+    /* Disk B not mounted: nothing to clear. */
+    memcpy(b, signature, sizeof signature);
+    set->disks[1].mounted = false;
+    CHECK(!game_save_clear(set, NULL) && game_save_signed(b));
+
+    free(set);
+    free(a);
+    free(b);
+}
+
 void test_disk(void)
 {
     test_fat_volume();
     test_dim();
     test_read_path();
+    test_game_save();
 }

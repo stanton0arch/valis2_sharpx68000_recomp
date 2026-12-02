@@ -62,6 +62,7 @@
 #include "frontend/preview.h"
 #include "frontend/settings.h"
 #include "game/patch.h"
+#include "game/save.h"
 #include "hle/hle.h"
 #include "input/input.h"
 #include "lang/ending.h"
@@ -171,6 +172,7 @@ typedef struct options {
     const char *rom_dir;
     const char *trace_path;
     const char *save_dir;
+    bool no_image_save; /* the save carried by the image of disk B left out (--no-image-save) */
     const char *font_dir;
     const char *cgrom_path;
     const char *patch_path;
@@ -284,6 +286,9 @@ static void print_usage(void)
     printf(
         "  --save-dir DIR     where the sectors the game writes are kept (default: " SAVE_DIR_NAME
         "/ next to the executable)\n"
+        "  --no-image-save    leave out the save the image of disk B may carry (that of a\n"
+        "                     game once played on the dumped disk): the game finds only\n"
+        "                     the saves of --save-dir, as each game of valis2's menu\n"
         "  --state-out FILE   write the state of the game when the session ends: that of\n"
         "                     the start of the last frame of the action (as valis2 keeps\n"
         "                     a game left); needs the rewritten routines running\n"
@@ -386,6 +391,8 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             opt->native_check = true;
         } else if (strcmp(arg, "--menu") == 0) {
             opt->menu = true;
+        } else if (strcmp(arg, "--no-image-save") == 0) {
+            opt->no_image_save = true;
         } else if (needs_value(arg)) {
             if (value == NULL) {
                 fprintf(stderr, "error: %s needs a value\n", arg);
@@ -1985,6 +1992,16 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
     if (opt->patch_path != NULL && !apply_patch(s, opt->patch_path, message, capacity)) {
         return false;
     }
+    if (opt->no_image_save) {
+        unsigned stage = 0;
+
+        if (game_save_clear(&s->disks, &stage)) {
+            V2_LOGI(LOG_TAG,
+                    "the save carried by the image of disk %u (at scene %u) is left out: the "
+                    "game finds only its own",
+                    GAME_SAVE_DISK, stage);
+        }
+    }
     if (!v2_machine_create(&s->machine, opt->ram_mb * 1024u * 1024u)) {
         SDL_snprintf(message, capacity, "Not enough memory for the emulated machine.");
         return false;
@@ -2674,7 +2691,8 @@ static bool game_start(app *a, game_kind kind)
     a->music_mode = kind == GAME_MUSIC_MODE;
     a->game_dir[0] = '\0';
     if (kind != GAME_COMMAND_LINE) {
-        g->state_in = NULL; /* a game of the menu: its own state, if any (below) */
+        g->state_in = NULL;       /* a game of the menu: its own state, if any (below) */
+        g->no_image_save = true;  /* and its own saves only */
         /* The game's settings (the subtitles in the language of the texts). */
         if (kind == GAME_MUSIC_MODE) {
             v2_game_default(&a->game);

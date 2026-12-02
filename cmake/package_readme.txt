@@ -21,6 +21,9 @@ Run valis2.exe. It opens on its menu:
   Quit
 
 New game: each game keeps its own settings, its own cheats and its own saves.
+A new game has no save yet: "Load Game", in the game's own window, finds only
+the saves this game made after its acts (the save a dumped disk may carry is
+left out).
 
   Gameplay          Enhanced (Yuko's jumps, the enemies, the view: see
                     below) or Classic (the game's own play); it may change

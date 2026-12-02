@@ -32,7 +32,8 @@ target_link_libraries(v2_formats PUBLIC v2_base PRIVATE v2_options)
 # The game's programs: where they are stored and how to read them; disk patches.
 add_library(v2_game STATIC
     game/patch.c
-    game/programs.c)
+    game/programs.c
+    game/save.c)
 target_link_libraries(v2_game PUBLIC v2_disk v2_formats v2_base PRIVATE v2_options)
 
 # Motorola 68000 instruction decoder, formatter and interpreter.
