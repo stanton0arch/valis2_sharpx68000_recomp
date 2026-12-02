@@ -1,10 +1,11 @@
 /*
- * Tests of src/base: byte order helpers, CRC-32, SHA-1, paths and files.
+ * Tests of src/base: byte order helpers, CRC-32, SHA-1, paths and files, bitmaps.
  */
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/bmp.h"
 #include "base/bytes.h"
 #include "base/crc32.h"
 #include "base/fs.h"
@@ -162,12 +163,64 @@ static void test_files(void)
     CHECK(v2_fs_list_dir(sub, list_visit, &l));
     CHECK(l.entries == 2 && l.saw_dir && l.saw_unicode);
 
+    /* A file renamed over another: the other replaced. */
+    CHECK(v2_fs_rename(unicode, file));
+    CHECK(!v2_fs_is_file(unicode));
+    CHECK(v2_fs_read_file(file, 1000, &data, &size));
+    CHECK(data != NULL && size == 10 && memcmp(data, payload, 10) == 0);
+    free(data);
+    CHECK(!v2_fs_rename(unicode, file)); /* nothing to rename */
+
     CHECK(v2_fs_remove_file(file));
-    CHECK(v2_fs_remove_file(unicode));
     CHECK(v2_fs_remove_dir(dir));
     CHECK(v2_fs_remove_dir(sub));
     CHECK(v2_fs_remove_dir(root));
     CHECK(!v2_fs_is_dir(root));
+}
+
+static void test_bmp(void)
+{
+    static const char path[] = "v2_test_bmp.bmp";
+    uint32_t pixels[5 * 3]; /* rows of 15 bytes, padded to 16 */
+    uint32_t back[5 * 3];
+    uint8_t *data = NULL;
+    size_t size = 0;
+
+    for (unsigned i = 0; i < 15; ++i) {
+        pixels[i] = (uint32_t)(i * 0x110000u + i * 0x000F00u + (255u - i * 9u));
+    }
+    CHECK(v2_bmp_write(path, pixels, 5, 3));
+    CHECK(v2_fs_read_file(path, 4096, &data, &size));
+    CHECK(data != NULL && size == 54 + 16 * 3 && data[0] == 'B' && data[1] == 'M');
+    /* The bottom row first, blue green red. */
+    CHECK(data != NULL && data[54] == (uint8_t)pixels[10] && data[56] == (uint8_t)(pixels[10] >> 16));
+    memset(back, 0, sizeof back);
+    CHECK(v2_bmp_read(path, back, 5, 3));
+    CHECK(memcmp(back, pixels, sizeof back) == 0);
+    CHECK(!v2_bmp_read(path, back, 5, 4)); /* not of that size */
+    if (data != NULL) {
+        /* Top-down, as some writers make them. */
+        uint8_t *flipped = malloc(size);
+
+        CHECK(flipped != NULL);
+        if (flipped != NULL) {
+            memcpy(flipped, data, 54);
+            v2_write_le32(flipped + 22, (uint32_t)-3);
+            for (int y = 0; y < 3; ++y) {
+                memcpy(flipped + 54 + 16 * y, data + 54 + 16 * (2 - y), 16);
+            }
+            memset(back, 0, sizeof back);
+            CHECK(v2_bmp_decode(flipped, size, back, 5, 3));
+            CHECK(memcmp(back, pixels, sizeof back) == 0);
+            CHECK(!v2_bmp_decode(flipped, 60, back, 5, 3)); /* cut short */
+            flipped[0] = 'X';
+            CHECK(!v2_bmp_decode(flipped, size, back, 5, 3));
+            free(flipped);
+        }
+    }
+    free(data);
+    v2_fs_remove_file(path);
+    CHECK(!v2_bmp_read(path, back, 5, 3));
 }
 
 void test_base(void)
@@ -177,4 +230,5 @@ void test_base(void)
     test_sha1();
     test_paths();
     test_files();
+    test_bmp();
 }

@@ -1,11 +1,11 @@
 /*
- * The player's settings, chosen in the menu and kept by the program from one
- * launch to the next, in a file of its own beside the saves (never meant to
- * be edited: a value it does not understand is the default again).
+ * The program's own settings, kept from one launch to the next in a file
+ * beside the games (never meant to be edited: a value it does not understand
+ * is the default again): those of every game (the volume, fullscreen), and
+ * the choices of the last new game, which the page "New game" starts from.
  *
- * The settings that change the course of the game (the language, the
- * opening) apply when a game starts; the others (the gameplay, volume,
- * fullscreen) at once; the full equipment at the next window of a new game.
+ * What belongs to one game (its gameplay, language, opening, cheats) is kept
+ * with that game (frontend/games.h).
  */
 #ifndef V2_FRONTEND_SETTINGS_H
 #define V2_FRONTEND_SETTINGS_H
@@ -21,12 +21,13 @@ enum {
 #define V2_SETTINGS_FILE_NAME "settings.dat"
 
 typedef struct v2_settings {
+    /* The choices of the last new game. */
     bool enhanced_gameplay;          /* Yuko's enhanced jumps (valis2/gameplay.h), else classic */
     char language[V2_SETTINGS_CODE]; /* the language of the texts, and of the subtitles */
     bool skip_opening;               /* the game started without its opening */
-    unsigned volume;                 /* percent, a multiple of V2_SETTINGS_VOLUME_STEP */
+    /* Every game's. */
+    unsigned volume; /* percent, a multiple of V2_SETTINGS_VOLUME_STEP */
     bool fullscreen;
-    bool full_equipment; /* cheat: every weapon, suit and magic at a new game */
 } v2_settings;
 
 void v2_settings_default(v2_settings *s);

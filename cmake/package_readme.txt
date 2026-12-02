@@ -14,34 +14,47 @@ Starting
 
 Run valis2.exe. It opens on its menu:
 
-  Start the game    the game, with the settings below
+  New game          a game of its own settings and cheats (below)
+  Continue          one of the games made before (none yet: greyed)
   Music mode        the game's own music mode
-  Settings          gameplay, language, opening, volume, display
-  Cheats            the game's own developer functions: a game started at
-                    one of its six acts, or every weapon, suit and magic at
-                    each new game (Full equipment)
+  Settings          the volume and the display, for every game
   Quit
 
-During a game, Esc or Backspace (Back on a gamepad) opens the menu over it,
-the game waiting behind: go on, change the gameplay, the volume or the
-display, return to the main menu (the game ends) or quit. The game also waits
-while its window is not in front.
-
-Settings, kept from one launch to the next:
+New game: each game keeps its own settings, its own cheats and its own saves.
 
   Gameplay          Enhanced (Yuko's jumps, the enemies, the view: see
-                    below) or Classic (the game's own play); it applies at
-                    once, even during a game
+                    below) or Classic (the game's own play); it may change
+                    during the game
   Language          the language of the texts and of the subtitles of the
                     opening and the ending (English; Japanese: the original
                     texts, no subtitles; another one when its folder is in
-                    lang/)
+                    lang/); it stays the game's
   Opening           played, or skipped
+  Cheats            No, or Yes: the game's own developer functions, chosen
+                    here, and a page of them in the menu during the game
+    Start at act    the game starts at one of its six acts
+    Full equipment  every weapon, suit and magic at the start
+  Launch the game
+
+The page starts from the choices of the last new game (the cheats always at
+No).
+
+Continue shows a picture of each game as it was left, the one left last
+first, six a page, with where it was left (act and scene), its language and
+its cheats; below, its settings, how long it was played and when. Enter or A
+takes the game up again: for now it starts again from its beginning, with
+its settings and its own saves (the game's own "continue" reads them). Del or
+Y deletes it, after a question.
+
+During a game, Esc or Backspace (Back on a gamepad) opens the menu over it,
+the game waiting behind: go on, change its gameplay, the volume or the
+display, use its cheats (when it has them: refill the health, end the
+scene), return to the main menu or quit; the game is kept in either case, as
+when the window is closed. The game also waits while its window is not in
+front.
+
   Volume            0 to 100 %
   Display           window or fullscreen (also F11, or Alt+Enter)
-
-The language and the opening apply to the next game: they are only in the
-settings of the start menu.
 
 Nothing is waited for that only stood for the slowness of the machine: the
 game loads at once, never asks for a disk, and runs on at full speed through
@@ -102,7 +115,7 @@ Opening: Enter, A or Start skip it. Cutscenes: Enter, B or Start skip them.
 Visual scenes: Enter, B or Start leave them, Space or A go on at once.
 
 In the menu: the arrows or the D-pad, Enter, Space or A to choose, Esc,
-Backspace, B, Start or Back to go back.
+Backspace, B, Start or Back to go back; Del or Y deletes a game in Continue.
 
 
 Files
@@ -111,7 +124,8 @@ Files
   rom/              the disk images the game runs from (never modified)
   fonts/            the bitmap fonts the game's texts are drawn with
   lang/             the languages (lang/README.txt tells how to make one)
-  save/             the game's saves, and the settings
+  save/             the settings (settings.dat) and the games (games/, a
+                    folder each: its settings, its saves, its picture)
   valis2.log        what the last session did (to send along with any
                     problem)
   licenses/         the licences and credits of what the folder holds

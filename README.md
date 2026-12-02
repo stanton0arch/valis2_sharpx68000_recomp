@@ -500,20 +500,39 @@ texts and of the subtitles are kept with a recording (options `lang`,
 
 ## Running
 
-`valis2` takes no options. It opens on its menu: start the game, the music
-mode, the settings, the cheats (the game's own developer features: a game
-started at one of the six acts, the full equipment at each new game), quit.
+`valis2` takes no options. It opens on its menu: a new game, a game to
+continue (greyed when there is none), the music mode, the settings (the volume,
+the window or fullscreen: every game's), quit.
+
+Each game is made in its own page and keeps its own settings, cheats and saves
+(`src/frontend/games.h`): the gameplay (enhanced or classic, below; it may
+change during the game), the language (of the texts, and of the subtitles of
+the opening and the ending; it stays the game's), the opening played or
+skipped, and the cheats, no or yes (the game's own developer features: the act
+it starts at, the full equipment at its start). The page starts from the
+choices of the last new game, the cheats always at no. A game kept is a folder,
+`save/games/NNNN` (a number never given twice): `game.txt` (its settings, and
+what the menu shows of it: when it was made and left, how long it was played,
+the scene of the action it was left in), the sectors the game writes (its own
+saves), `thumbnail.bmp` (256x192: the picture as it was left).
+
+The games to continue are shown six a page, the one left last first, with
+their pictures, where they were left (act and scene), their language and
+cheats, and the chosen one's settings and times; Enter or A takes one up again
+(for now from its beginning, with its settings and its own saves), Del or Y
+deletes it after a question.
+
 During a game, Esc or Backspace (Back on a gamepad) opens the menu over it, the
-game waiting behind: go on, the settings that apply at once, return to the main
-menu (the game ended), quit. The game also waits while its window is in the
-background. The settings are the gameplay (enhanced or classic, below), the
-language (of the texts, and of the subtitles of the opening and the ending), the
-opening played or skipped, the volume, the window or fullscreen; the program
-keeps them from one launch to the next (`save/settings.dat`, not meant to be
-edited). The language and the opening apply to the next game, and are only
-offered by the start menu; the others apply at once. The menu is drawn with the character ROM image's 16-dot fonts (as plain text
-without them). Keys in the menu: the arrows (or the D-pad and the left stick),
-Enter, Space or A to choose, Esc, Backspace, B, Start or Back to go back.
+game waiting behind: go on, its gameplay and the program's settings, its cheats
+when it has them (the heroine's health refilled, the scene ended), return to
+the main menu, quit; either way (and when the window is closed) the game is
+kept: its picture and what the menu shows of it are written. The game also
+waits while its window is in the background. The program keeps its own
+settings from one launch to the next (`save/settings.dat`, not meant to be
+edited). The menu is drawn with the character ROM image's 16-dot fonts (as
+plain text without them). Keys in the menu: the arrows (or the D-pad and the
+left stick), Enter, Space or A to choose, Esc, Backspace, B, Start or Back to go
+back, Del or Y to delete a game.
 
 Nothing is waited for that only stood for the machine's slowness (instant
 loading):
@@ -653,12 +672,12 @@ the translated versions are supported):
 | `--stage N` | the stage number the main program reads on its command line: 1 to 9 and 13 to 16 (acts 1 to 6 begin at stages 1, 4, 7, 9, 13 and 16; the other stages need a program that only the stage before them loads) |
 | `--full-equipment` | SHIFT and W held while the game shows its window of a new game ("start", "continue", the program holding them as the game notes that phase): every weapon, suit and magic, invincibility |
 
-The start menu of either program (its Cheats page) gives the act and the full
-equipment. The game's other developer keys, SHIFT+H+Y (the heroine's health
-refilled) and SHIFT+M+C (the scene under way ended, a part of an act), are no
-longer reachable: no key of the keyboard gives them, and the menu over a game
-no longer has a Cheats page. The game's own developer menu is left to
-`--dev-menu`.
+A new game of the menu chooses the act and the full equipment as its cheats.
+The game's other developer keys, SHIFT+H+Y (the heroine's health refilled) and
+SHIFT+M+C (the scene under way ended, a part of an act), are given by the menu
+over a game that has its cheats (`valis2_dev`: over the game of its command
+line too); no key of the keyboard gives them. The game's own developer menu is
+left to `--dev-menu`.
 
 The game's programs run as native code when the build has it (see
 [Native code](#native-code)). `--interpreter` runs them on the interpreter
@@ -736,8 +755,9 @@ Outputs, next to the executable unless given on the command line:
 |---|---|
 | `valis2.log` (`valis2_dev.log`) | the session: programs loaded, DOS calls, first use of each IOCS call, anything not handled, statistics, every I/O register accessed |
 | `valis2_trace.tsv` | `valis2_dev` only: instructions the interpreter executed, one per line (`MODULE<TAB>ADDRESS`), numbered as in the `valis2_disasm` listings; accumulated over sessions (with native code, it shows what still ran interpreted) |
-| `save/diskN.sectors` | sectors the game wrote to disk N (its saves); the image files are never modified |
-| `save/settings.dat` | `valis2` only: the settings chosen in its menu |
+| `save/diskN.sectors` | `valis2_dev`: sectors the game wrote to disk N (its saves); the image files are never modified |
+| `save/settings.dat` | `valis2` only: the program's settings, and the choices of the last new game |
+| `save/games/NNNN/` | `valis2` only: a game of its menu, its `game.txt`, its `diskN.sectors`, its `thumbnail.bmp` |
 
 The keyboard and the gamepads are no longer the X68000's keyboard and
 joysticks: a few keys and buttons play the game, and the program gives them to

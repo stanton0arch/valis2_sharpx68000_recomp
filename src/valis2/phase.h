@@ -12,6 +12,8 @@
 #ifndef V2_VALIS2_PHASE_H
 #define V2_VALIS2_PHASE_H
 
+#include <stdint.h>
+
 typedef enum v2_phase {
     V2_PHASE_NONE,     /* nothing noted yet, or between two parts (the end of an act) */
     V2_PHASE_OPENING,  /* the opening (GLANG's script): RETURN or trigger B skip it */
@@ -33,5 +35,12 @@ void v2_phase_note(v2_phase phase);
 
 /* Its name, for the log. */
 const char *v2_phase_name(v2_phase phase);
+
+/*
+ * The scene under way (1 to 21), read by the program in the main program's
+ * memory (no access of the machine, no time): meaningful while the phase is
+ * the action; 0 when it holds none.
+ */
+unsigned v2_phase_stage(const uint8_t *ram, uint32_t ram_size);
 
 #endif

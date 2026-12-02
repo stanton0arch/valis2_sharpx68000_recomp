@@ -1,7 +1,7 @@
 /*
- * Tests of the program's settings, menu, controls and blank frames
- * (frontend/settings.h, frontend/menu.h, frontend/controls.h,
- * frontend/blank.h).
+ * Tests of the program's settings, games, menu, controls and blank frames
+ * (frontend/settings.h, frontend/games.h, frontend/menu.h,
+ * frontend/controls.h, frontend/blank.h).
  */
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +10,7 @@
 #include "font/cgrom.h"
 #include "frontend/blank.h"
 #include "frontend/controls.h"
+#include "frontend/games.h"
 #include "frontend/menu.h"
 #include "frontend/settings.h"
 #include "input/input.h"
@@ -24,7 +25,7 @@ static void test_settings(void)
 
     v2_settings_default(&s);
     CHECK_STR(s.language, "en");
-    CHECK(!s.skip_opening && s.volume == 100 && !s.fullscreen && !s.full_equipment);
+    CHECK(!s.skip_opening && s.volume == 100 && !s.fullscreen);
     CHECK(s.enhanced_gameplay);
 
     /* Written and read back. */
@@ -33,10 +34,10 @@ static void test_settings(void)
     s.skip_opening = true;
     s.volume = 40;
     s.fullscreen = true;
-    s.full_equipment = true;
     length = v2_settings_format(&s, text, sizeof text);
     CHECK(length > 0 && length < sizeof text);
     CHECK(strstr(text, "subtitles") == NULL && strstr(text, "pause_inactive") == NULL);
+    CHECK(strstr(text, "full_equipment") == NULL); /* a cheat of each game now */
     CHECK(strstr(text, "gameplay = \"classic\"") != NULL);
     v2_settings_default(&back);
     v2_settings_parse(&back, text, length);
@@ -52,6 +53,7 @@ static void test_settings(void)
                                   "fullscreen = \"maybe\"\n"
                                   "colour = \"blue\"\n"
                                   "gameplay = \"fast\"\n"
+                                  "full_equipment = \"on\"\n"
                                   "skip_opening = \"on\"\n";
 
         v2_settings_default(&back);
@@ -85,6 +87,197 @@ static void test_settings(void)
     CHECK(v2_settings_equal(&s, &back));
 }
 
+/* A file's text as a string (or "" when it cannot be read). */
+static void read_text(const char *path, char *out, size_t capacity)
+{
+    uint8_t *data = NULL;
+    size_t size = 0;
+
+    out[0] = '\0';
+    if (v2_fs_read_file(path, capacity - 1, &data, &size)) {
+        memcpy(out, data, size);
+        out[size] = '\0';
+        free(data);
+    }
+}
+
+static void test_game_file(void)
+{
+    v2_game g;
+    v2_game back;
+    char text[2048];
+    size_t length;
+    unsigned act = 0;
+    unsigned scene = 0;
+
+    v2_game_default(&g);
+    CHECK(g.enhanced_gameplay && !g.skip_opening && !g.cheats && !g.full_equipment);
+    CHECK_STR(g.language, "en");
+    CHECK(g.start_act == 1 && g.stage == 0 && g.left == 0 && g.number == 0);
+
+    /* Written and read back. */
+    g.enhanced_gameplay = false;
+    strcpy(g.language, "ja");
+    g.skip_opening = true;
+    g.cheats = true;
+    g.start_act = 4;
+    g.full_equipment = true;
+    g.created = 1764700000;
+    g.left = 1764703000;
+    g.play_seconds = 4380;
+    g.stage = 8;
+    length = v2_game_format(&g, text, sizeof text);
+    CHECK(length > 0 && length < sizeof text);
+    CHECK(strstr(text, "cheats = \"on\"") != NULL && strstr(text, "start_act = \"4\"") != NULL);
+    v2_game_default(&back);
+    v2_game_parse(&back, text, length);
+    CHECK(!back.enhanced_gameplay && back.skip_opening && back.cheats && back.full_equipment);
+    CHECK_STR(back.language, "ja");
+    CHECK(back.start_act == 4 && back.created == 1764700000 && back.left == 1764703000);
+    CHECK(back.play_seconds == 4380 && back.stage == 8);
+
+    /* What cannot be used keeps its default. */
+    {
+        static const char bad[] = "start_act = \"7\"\n"
+                                  "stage = \"22\"\n"
+                                  "created = \"-5\"\n"
+                                  "cheats = \"yes\"\n"
+                                  "language = \"x y\"\n"
+                                  "play_seconds = \"12abc\"\n";
+
+        v2_game_default(&back);
+        v2_game_parse(&back, bad, sizeof bad - 1);
+        CHECK(back.start_act == 1 && back.stage == 0 && back.created == 0 && !back.cheats);
+        CHECK_STR(back.language, "en");
+        CHECK(back.play_seconds == 0);
+    }
+
+    /* The acts and their scenes. */
+    CHECK(v2_game_act_stage(1) == 1 && v2_game_act_stage(3) == 7 && v2_game_act_stage(6) == 16);
+    CHECK(v2_game_act_stage(0) == 1 && v2_game_act_stage(7) == 1);
+    CHECK(v2_menu_act_stage(5) == 13);
+    CHECK(v2_game_stage_act(1, &act, &scene) && act == 1 && scene == 1);
+    CHECK(v2_game_stage_act(8, &act, &scene) && act == 3 && scene == 2);
+    CHECK(v2_game_stage_act(12, &act, &scene) && act == 4 && scene == 4);
+    CHECK(v2_game_stage_act(21, &act, &scene) && act == 6 && scene == 6);
+    CHECK(!v2_game_stage_act(0, &act, &scene) && !v2_game_stage_act(22, &act, &scene));
+
+    /* Durations. */
+    v2_game_format_duration(59, text, sizeof text);
+    CHECK_STR(text, "less than a minute");
+    v2_game_format_duration(5 * 60 + 30, text, sizeof text);
+    CHECK_STR(text, "5 min");
+    v2_game_format_duration(72 * 60, text, sizeof text);
+    CHECK_STR(text, "1 h 12 min");
+    v2_game_format_duration(120 * 60 + 59, text, sizeof text);
+    CHECK_STR(text, "2 h");
+    v2_game_format_date(1764703000, text, sizeof text);
+    CHECK(strlen(text) == 16 && text[4] == '-' && text[10] == ' ' && text[13] == ':');
+}
+
+static void test_games_kept(void)
+{
+    static const char root[] = "games_test";
+    v2_game a;
+    v2_game b;
+    v2_game c;
+    v2_game *list;
+    size_t count = 0;
+    char dir[256];
+    char path[256];
+    char text[2048];
+    uint32_t *picture = calloc((size_t)512 * 256, sizeof *picture);
+    uint32_t *thumbnail = calloc((size_t)V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT, sizeof *thumbnail);
+    uint32_t *back = calloc((size_t)V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT, sizeof *back);
+
+    CHECK(picture != NULL && thumbnail != NULL && back != NULL);
+    if (picture == NULL || thumbnail == NULL || back == NULL) {
+        free(picture);
+        free(thumbnail);
+        free(back);
+        return;
+    }
+    /* Leftovers of an interrupted run. */
+    for (unsigned n = 1; n <= 4; ++n) {
+        v2_game_delete(root, n);
+    }
+    v2_path_join(path, sizeof path, root, "last.txt");
+    v2_fs_remove_file(path);
+    v2_fs_remove_dir(root);
+
+    CHECK(v2_games_list(root, &count) == NULL && count == 0); /* no root yet */
+
+    /* Three games: their directories, their files. */
+    v2_game_default(&a);
+    a.created = 100;
+    CHECK(v2_game_create(root, &a) && a.number == 1);
+    v2_game_default(&b);
+    strcpy(b.language, "ja");
+    b.cheats = true;
+    b.start_act = 3;
+    b.created = 200;
+    CHECK(v2_game_create(root, &b) && b.number == 2);
+    v2_game_dir(root, 2, dir, sizeof dir);
+    CHECK(v2_fs_is_dir(dir));
+    v2_path_join(path, sizeof path, dir, "game.txt");
+    read_text(path, text, sizeof text);
+    CHECK(strstr(text, "language = \"ja\"") != NULL && strstr(text, "start_act = \"3\"") != NULL);
+    v2_game_default(&c);
+    c.created = 0; /* made now */
+    CHECK(v2_game_create(root, &c) && c.number == 3 && c.created > 1000000000);
+
+    /* The one left last first, then the newest. */
+    a.left = 5000000000LL; /* after "now" */
+    a.stage = 9;
+    a.play_seconds = 600;
+    CHECK(v2_game_write(root, &a));
+    list = v2_games_list(root, &count);
+    CHECK(list != NULL && count == 3);
+    if (list != NULL && count == 3) {
+        CHECK(list[0].number == 1 && list[0].stage == 9 && list[0].play_seconds == 600);
+        CHECK(list[1].number == 3 && list[2].number == 2);
+        CHECK(list[2].cheats && list[2].start_act == 3);
+    }
+    free(list);
+    CHECK(v2_game_read(root, 2, &b) && b.number == 2 && b.cheats);
+    CHECK(!v2_game_read(root, 9, &b));
+
+    /* Deleted: its directory and files; its number never given again. */
+    CHECK(v2_game_delete(root, 3));
+    v2_game_dir(root, 3, dir, sizeof dir);
+    CHECK(!v2_fs_is_dir(dir));
+    CHECK(!v2_game_delete(root, 3));
+    v2_game_default(&c);
+    CHECK(v2_game_create(root, &c) && c.number == 4);
+    list = v2_games_list(root, &count);
+    CHECK(count == 3);
+    free(list);
+
+    /* A thumbnail: each dot the average of those it covers (512 x 256 -> 256 x 192). */
+    for (int y = 0; y < 256; ++y) {
+        for (int x = 0; x < 512; ++x) {
+            picture[y * 512 + x] = x < 256 ? 0x00FF0000u : ((x & 1) != 0 ? 0x000000FEu : 0);
+        }
+    }
+    v2_thumbnail_from_picture(picture, 512, 256, 512, thumbnail);
+    CHECK(thumbnail[0] == 0x00FF0000u && thumbnail[127] == 0x00FF0000u);
+    CHECK(thumbnail[128] == 0x0000007Fu && thumbnail[191 * 256 + 255] == 0x0000007Fu);
+    CHECK(v2_thumbnail_write(root, 1, thumbnail));
+    CHECK(v2_thumbnail_read(root, 1, back));
+    CHECK(memcmp(back, thumbnail, (size_t)V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT * 4) == 0);
+    CHECK(!v2_thumbnail_read(root, 2, back)); /* none */
+
+    for (unsigned n = 1; n <= 4; ++n) {
+        v2_game_delete(root, n);
+    }
+    v2_path_join(path, sizeof path, root, "last.txt");
+    CHECK(v2_fs_remove_file(path));
+    CHECK(v2_fs_remove_dir(root));
+    free(picture);
+    free(thumbnail);
+    free(back);
+}
+
 static v2_menu_event press(v2_menu *m, v2_menu_key key, unsigned times)
 {
     v2_menu_event e = V2_MENU_EVENT_NONE;
@@ -109,7 +302,23 @@ static bool menu_shows(const v2_menu *m, const char *words)
     return false;
 }
 
-static void test_menu_keys(void)
+/* Two games to continue, of no thumbnail but the first. */
+static v2_menu_game g_games[4];
+static uint32_t g_thumbnail[V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT];
+
+static void make_games(unsigned count)
+{
+    for (unsigned i = 0; i < count; ++i) {
+        v2_game_default(&g_games[i].game);
+        g_games[i].game.number = 10u + i;
+        g_games[i].game.stage = i == 0 ? 8u : 0u;
+        g_games[i].game.cheats = i == 1;
+        g_games[i].thumbnail = i == 0 ? g_thumbnail : NULL;
+    }
+    strcpy(g_games[1].game.language, "ja");
+}
+
+static void test_menu_start(void)
 {
     v2_settings s;
     v2_menu m;
@@ -127,116 +336,210 @@ static void test_menu_keys(void)
     CHECK_STR(m.languages[1].code, "fr");
     CHECK_STR(m.languages[2].code, "ja");
 
-    /* The start menu: a game, the music mode; up from the first line goes round to the last. */
-    v2_menu_open(&m, false);
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_START);
-    CHECK(press(&m, V2_MENU_DOWN, 1) == V2_MENU_EVENT_NONE);
+    /* The start menu: no "Cheats"; without a game, "Continue" cannot be chosen. */
+    v2_menu_open(&m, false, NULL);
+    CHECK(menu_shows(&m, "> New game") && menu_shows(&m, "Continue (no game)"));
+    CHECK(menu_shows(&m, "Music mode") && !menu_shows(&m, "Cheats"));
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Music mode")); /* over "Continue" */
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_MUSIC_MODE);
     v2_menu_press(&m, V2_MENU_UP);
+    CHECK(menu_shows(&m, "> New game"));
     v2_menu_press(&m, V2_MENU_UP);
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) ==
-          V2_MENU_EVENT_QUIT);                                    /* from the start: no question */
-    CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_NONE); /* nowhere to go back to */
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_QUIT); /* no question */
+    CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_NONE);    /* nowhere to go back to */
 
-    /* The settings: the gameplay, the language (of the texts and the subtitles), the opening, the
-       volume, the display; back where the page was opened. */
-    v2_menu_open(&m, false);
+    /* The program's settings: the volume and the display only. */
+    v2_menu_open(&m, false, NULL);
     press(&m, V2_MENU_DOWN, 2);
+    CHECK(menu_shows(&m, "> Settings"));
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
-    CHECK(menu_shows(&m, "SETTINGS") && menu_shows(&m, "Language"));
-    CHECK(!menu_shows(&m, "Subtitles") && !menu_shows(&m, "background"));
-    CHECK(menu_shows(&m, "> Gameplay") && menu_shows(&m, "< Enhanced >"));
-    CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
-    CHECK(!s.enhanced_gameplay && menu_shows(&m, "< Classic >"));
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_SETTINGS);
-    CHECK(s.enhanced_gameplay);
-    v2_menu_press(&m, V2_MENU_DOWN);
-    CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
-    CHECK_STR(s.language, "fr");
-    v2_menu_press(&m, V2_MENU_LEFT);
-    v2_menu_press(&m, V2_MENU_LEFT);
-    CHECK_STR(s.language, "ja"); /* round */
-    v2_menu_press(&m, V2_MENU_DOWN);
-    v2_menu_press(&m, V2_MENU_CONFIRM);
-    CHECK(s.skip_opening);
-    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "SETTINGS") && menu_shows(&m, "> Volume") && menu_shows(&m, "Display"));
+    CHECK(!menu_shows(&m, "Gameplay") && !menu_shows(&m, "Language") && !menu_shows(&m, "Opening"));
     v2_menu_press(&m, V2_MENU_RIGHT);
     CHECK(s.volume == 100); /* no further */
     press(&m, V2_MENU_LEFT, 3);
     CHECK(s.volume == 70);
     press(&m, V2_MENU_LEFT, 10);
     CHECK(s.volume == 0);
-    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_SETTINGS);
     CHECK(s.volume == 10);
     v2_menu_press(&m, V2_MENU_DOWN);
-    v2_menu_press(&m, V2_MENU_CONFIRM);
-    CHECK(s.fullscreen);
-    v2_menu_press(&m, V2_MENU_DOWN);
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* back */
-    CHECK(m.cursor == 2);                                            /* on "Settings" again */
-
-    /* The cheats: an act, the full equipment (no more the game's developer menu). */
-    v2_menu_press(&m, V2_MENU_DOWN);
-    CHECK(menu_shows(&m, "> Cheats") && !menu_shows(&m, "Developer"));
-    v2_menu_press(&m, V2_MENU_CONFIRM);
-    CHECK(menu_shows(&m, "CHEATS") && !menu_shows(&m, "developer menu"));
-    press(&m, V2_MENU_RIGHT, 2);
-    CHECK(m.act == 3);
-    press(&m, V2_MENU_LEFT, 3);
-    CHECK(m.act == 6); /* round */
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_ACT);
-    CHECK(v2_menu_act_stage(6) == 16 && v2_menu_act_stage(3) == 7 && v2_menu_act_stage(1) == 1);
-    v2_menu_press(&m, V2_MENU_DOWN);
-    CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
-    CHECK(s.full_equipment);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_SETTINGS);
-    CHECK(!s.full_equipment);
+    CHECK(s.fullscreen);
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(m.cursor == 3); /* on "Settings" again */
+
+    /* A new game: the choices of the last one, no cheats. */
+    s.enhanced_gameplay = false;
+    strcpy(s.language, "fr");
+    s.skip_opening = true;
+    m.new_game.cheats = true; /* of a page left before */
+    v2_menu_open(&m, false, NULL);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "NEW GAME") && menu_shows(&m, "> Gameplay") &&
+          menu_shows(&m, "< Classic >"));
+    CHECK(menu_shows(&m, "Fran?ais") && menu_shows(&m, "< Skipped >") && menu_shows(&m, "< No >"));
+    CHECK(!menu_shows(&m, "Start at act") && !menu_shows(&m, "Full equipment"));
+    CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_NONE); /* the page's own choice */
+    CHECK(m.new_game.enhanced_gameplay && !s.enhanced_gameplay);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK_STR(m.new_game.language, "ja");
+    CHECK_STR(s.language, "fr");
+    v2_menu_press(&m, V2_MENU_DOWN);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(!m.new_game.skip_opening);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Cheats"));
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK(m.new_game.cheats && menu_shows(&m, "< Yes >"));
+    CHECK(menu_shows(&m, "  Start at act") && menu_shows(&m, "  Full equipment"));
+    v2_menu_press(&m, V2_MENU_DOWN);
+    press(&m, V2_MENU_RIGHT, 2);
+    CHECK(m.new_game.start_act == 3);
+    press(&m, V2_MENU_LEFT, 3);
+    CHECK(m.new_game.start_act == 6); /* round */
+    v2_menu_press(&m, V2_MENU_DOWN);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(m.new_game.full_equipment);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Launch the game"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NEW_GAME);
+    /* The cheats off: their lines go. */
+    press(&m, V2_MENU_UP, 3);
+    CHECK(menu_shows(&m, "> Cheats"));
+    v2_menu_press(&m, V2_MENU_LEFT);
+    CHECK(!m.new_game.cheats && !menu_shows(&m, "Start at act"));
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Launch the game"));
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* back */
-    CHECK(m.cursor == 3);                                            /* on "Cheats" again */
+    CHECK(m.cursor == 0 && menu_shows(&m, "> New game"));
+}
 
-    /* Over a game: going on, the settings that apply at once, no cheats, the questions. */
-    v2_menu_open(&m, true);
+static void test_menu_continue(void)
+{
+    v2_settings s;
+    v2_menu m;
+
+    v2_settings_default(&s);
+    v2_menu_init(&m, &s, "1.0");
+    v2_menu_add_language(&m, "en", "English");
+    make_games(4);
+    v2_menu_set_games(&m, g_games, 4);
+    v2_menu_open(&m, false, NULL);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Continue") && !menu_shows(&m, "(no game)"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "CONTINUE") && menu_shows(&m, "> 0010 ACT 3  SCENE 2  EN"));
+    CHECK(menu_shows(&m, "  0011 NOT STARTED  JA  CHEATS"));
+    CHECK(menu_shows(&m, "English - Enhanced - No cheats"));
+
+    /* Through the grid: three a row. */
+    CHECK(m.chosen == 0);
+    v2_menu_press(&m, V2_MENU_LEFT);
+    CHECK(m.chosen == 0);
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK(m.chosen == 1);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(m.chosen == 3); /* the row below, shorter */
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(m.chosen == 3);
+    v2_menu_press(&m, V2_MENU_UP);
+    CHECK(m.chosen == 0);
+    press(&m, V2_MENU_RIGHT, 2);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(m.chosen == 3);
+    v2_menu_press(&m, V2_MENU_UP);
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK(m.chosen == 1);
+    CHECK(menu_shows(&m, "Cheats: act 1"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_CONTINUE && m.chosen == 1);
+
+    /* Deleted after the question: "No" first, back to the grid. */
+    CHECK(v2_menu_press(&m, V2_MENU_DELETE) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "DELETE THIS GAME") && menu_shows(&m, "> No"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "CONTINUE") && m.chosen == 1);
+    v2_menu_press(&m, V2_MENU_DELETE);
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(menu_shows(&m, "CONTINUE"));
+    v2_menu_press(&m, V2_MENU_DELETE);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_DELETE_GAME && m.chosen == 1);
+    CHECK(menu_shows(&m, "CONTINUE"));
+    /* The games given again: the one chosen kept in range; none left, the start menu. */
+    v2_menu_set_games(&m, g_games, 1);
+    CHECK(m.chosen == 0 && menu_shows(&m, "CONTINUE"));
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(menu_shows(&m, "> Continue"));
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    v2_menu_set_games(&m, NULL, 0);
+    CHECK(menu_shows(&m, "> New game") && menu_shows(&m, "Continue (no game)"));
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Music mode"));
+}
+
+static void test_menu_over_game(void)
+{
+    v2_settings s;
+    v2_menu m;
+    v2_game game;
+
+    v2_settings_default(&s);
+    v2_menu_init(&m, &s, "1.0");
+    v2_game_default(&game);
+
+    /* Going on, the settings of the game and the program, no cheats, no questions. */
+    v2_menu_open(&m, true, &game);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_RESUME);
     CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_RESUME);
-    CHECK(!menu_shows(&m, "Cheats") && !menu_shows(&m, "End this game"));
-    CHECK(menu_shows(&m, "Return to the main menu"));
+    CHECK(!menu_shows(&m, "Cheats") && menu_shows(&m, "Return to the main menu"));
     v2_menu_set_message(&m, "Only while Yuko is playing");
     CHECK(menu_shows(&m, "Only while Yuko is playing"));
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(m.message[0] == '\0'); /* until the next key */
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
     CHECK(menu_shows(&m, "SETTINGS") && menu_shows(&m, "> Gameplay"));
-    CHECK(!menu_shows(&m, "Language") && !menu_shows(&m, "Opening")); /* for the next game */
-    CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
-    CHECK(!s.enhanced_gameplay); /* the gameplay: at once, over a game too */
+    CHECK(!menu_shows(&m, "Language") && !menu_shows(&m, "Opening"));
+    CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_GAMEPLAY);
+    CHECK(!game.enhanced_gameplay && s.enhanced_gameplay); /* the game's, at once */
+    CHECK(menu_shows(&m, "< Classic >"));
     v2_menu_press(&m, V2_MENU_LEFT);
-    CHECK(s.enhanced_gameplay);
+    CHECK(game.enhanced_gameplay);
     v2_menu_press(&m, V2_MENU_DOWN);
-    CHECK(menu_shows(&m, "> Volume"));
     CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
-    CHECK(s.volume == 20);
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(menu_shows(&m, "> Display"));
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* back */
     CHECK(m.cursor == 1);                                            /* on "Settings" again */
     v2_menu_press(&m, V2_MENU_DOWN);
-    v2_menu_press(&m, V2_MENU_CONFIRM); /* return to the main menu? */
-    CHECK(menu_shows(&m, "RETURN TO THE MAIN MENU"));
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* no */
-    CHECK(m.cursor == 2);
-    v2_menu_press(&m, V2_MENU_CONFIRM);
-    v2_menu_press(&m, V2_MENU_DOWN);
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_END_GAME);
-    v2_menu_open(&m, true);
+    CHECK(menu_shows(&m, "> Return to the main menu"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_END_GAME); /* no question */
+    v2_menu_open(&m, true, &game);
     v2_menu_press(&m, V2_MENU_UP);
-    v2_menu_press(&m, V2_MENU_CONFIRM); /* quit? */
-    v2_menu_press(&m, V2_MENU_BACK);
-    CHECK(m.cursor == 3);
-    v2_menu_press(&m, V2_MENU_CONFIRM);
-    v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_QUIT);
+
+    /* A game with its cheats: their page. */
+    game.cheats = true;
+    v2_menu_open(&m, true, &game);
+    press(&m, V2_MENU_DOWN, 2);
+    CHECK(menu_shows(&m, "> Cheats"));
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(menu_shows(&m, "CHEATS") && menu_shows(&m, "> Refill the health"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_REFILL_HEALTH);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_END_SCENE);
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(m.cursor == 2 && menu_shows(&m, "> Cheats"));
+
+    /* The music mode: no game, no gameplay. */
+    v2_menu_open(&m, true, NULL);
+    press(&m, V2_MENU_DOWN, 1);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(menu_shows(&m, "> Volume") && !menu_shows(&m, "Gameplay"));
 }
 
 static size_t count_color(const uint32_t *pixels, uint32_t color)
@@ -253,6 +556,7 @@ static void test_menu_picture(void)
 {
     v2_settings s;
     v2_menu m;
+    v2_game game;
     uint8_t *cgrom = calloc(1, V2_CGROM_IMAGE_SIZE);
     uint32_t *pixels = calloc((size_t)V2_MENU_WIDTH * V2_MENU_HEIGHT, sizeof *pixels);
     char lines[12][V2_MENU_COLUMNS + 1];
@@ -269,15 +573,29 @@ static void test_menu_picture(void)
     memset(cgrom + V2_CGROM_HALF16 + 'S' * 16, 0xFF, 16);
     v2_settings_default(&s);
     v2_menu_init(&m, &s, "1.0");
-    v2_menu_open(&m, false);
+    v2_game_default(&game);
+    v2_menu_open(&m, false, NULL);
     v2_menu_draw(&m, cgrom, pixels);
     CHECK(pixels[0] == 0xFF080A12u);                      /* the start menu's background */
     CHECK(count_color(pixels, 0xFFFFD866u) == 24u * 48u); /* the title's S, 3 times as large */
     CHECK(count_color(pixels, 0xF0141C2Cu) > 10000);      /* the panel */
     CHECK(count_color(pixels, 0xFF2C4A86u) > 1000);       /* the bar of the line chosen */
 
+    /* The thumbnails: the first one's picture, framed in the colour of the one chosen. */
+    for (size_t i = 0; i < V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT; ++i) {
+        g_thumbnail[i] = 0x00336699u;
+    }
+    make_games(2);
+    v2_menu_set_games(&m, g_games, 2);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    v2_menu_draw(&m, cgrom, pixels);
+    CHECK(count_color(pixels, 0xFF336699u) == 144u * 108u);
+    CHECK(count_color(pixels, 0xFFFFD866u) > 4u * 146u); /* the frame of the one chosen */
+    CHECK(count_color(pixels, 0xF0141C2Cu) == 144u * 108u); /* the other one, no picture */
+
     /* Over a game: see-through. */
-    v2_menu_open(&m, true);
+    v2_menu_open(&m, true, &game);
     v2_menu_draw(&m, cgrom, pixels);
     CHECK(pixels[0] == 0xB0000000u);
     /* Without fonts: the background only, and the menu as text. */
@@ -437,7 +755,11 @@ static void test_blank(void)
 void test_app(void)
 {
     test_settings();
-    test_menu_keys();
+    test_game_file();
+    test_games_kept();
+    test_menu_start();
+    test_menu_continue();
+    test_menu_over_game();
     test_menu_picture();
     test_blank();
     test_controls_by_phase();

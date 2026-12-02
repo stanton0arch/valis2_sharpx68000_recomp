@@ -2,6 +2,7 @@ configure_file(base/version.h.in "${PROJECT_BINARY_DIR}/generated/v2_version.h" 
 
 # Platform-independent building blocks (logging, hashing, file access).
 add_library(v2_base STATIC
+    base/bmp.c
     base/crc32.c
     base/fs.c
     base/log.c
@@ -219,6 +220,7 @@ target_link_libraries(v2_input PUBLIC v2_base PRIVATE v2_options)
 add_library(v2_app STATIC
     frontend/blank.c
     frontend/controls.c
+    frontend/games.c
     frontend/menu.c
     frontend/settings.c)
 target_link_libraries(v2_app PUBLIC v2_input v2_font v2_lang v2_base PRIVATE v2_options)

@@ -3,7 +3,22 @@
  */
 #include "valis2/phase.h"
 
+#include "valis2/scenery.h"
+
+enum { STAGES = 21 };
+
 static v2_phase g_phase = V2_PHASE_NONE;
+
+unsigned v2_phase_stage(const uint8_t *ram, uint32_t ram_size)
+{
+    unsigned stage;
+
+    if (ram == NULL || ram_size < V_STAGE + 2u) {
+        return 0;
+    }
+    stage = (unsigned)ram[V_STAGE] << 8 | ram[V_STAGE + 1u];
+    return stage >= 1 && stage <= STAGES ? stage : 0;
+}
 
 v2_phase v2_phase_now(void)
 {

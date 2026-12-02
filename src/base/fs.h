@@ -32,6 +32,8 @@ bool v2_fs_make_dirs(const char *path);
 /* Deletes a file, or an empty directory. */
 bool v2_fs_remove_file(const char *path);
 bool v2_fs_remove_dir(const char *path);
+/* Renames a file, replacing the file of the new name if there is one. */
+bool v2_fs_rename(const char *from, const char *to);
 
 /* Calls visit for every entry of a directory except "." and "..", in no particular order. */
 typedef bool (*v2_fs_dir_visitor)(void *context, const char *name, bool is_dir);

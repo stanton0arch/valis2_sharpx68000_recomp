@@ -218,6 +218,23 @@ bool v2_fs_remove_dir(const char *path)
     return ok;
 }
 
+bool v2_fs_rename(const char *from, const char *to)
+{
+    wchar_t *wide_from = widen(from);
+    wchar_t *wide_to = wide_from != NULL ? widen(to) : NULL;
+    bool ok = false;
+
+    if (wide_from != NULL && wide_to != NULL) {
+        ok = MoveFileExW(wide_from, wide_to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        if (!ok) {
+            set_errno_from_win32(GetLastError());
+        }
+    }
+    free(wide_from);
+    free(wide_to);
+    return ok;
+}
+
 bool v2_fs_list_dir(const char *path, v2_fs_dir_visitor visit, void *context)
 {
     wchar_t *wide = widen(path);
@@ -402,6 +419,11 @@ bool v2_fs_remove_file(const char *path)
 bool v2_fs_remove_dir(const char *path)
 {
     return rmdir(path) == 0;
+}
+
+bool v2_fs_rename(const char *from, const char *to)
+{
+    return rename(from, to) == 0;
 }
 
 bool v2_fs_list_dir(const char *path, v2_fs_dir_visitor visit, void *context)

@@ -22,7 +22,6 @@ void v2_settings_default(v2_settings *s)
     s->skip_opening = false;
     s->volume = 100;
     s->fullscreen = false;
-    s->full_equipment = false;
 }
 
 /* The value of a key: its one quoted line, or NULL. */
@@ -68,7 +67,10 @@ void v2_settings_parse(v2_settings *s, const char *text, size_t size)
     if (value != NULL && strlen(value) < sizeof s->language && v2_language_code_valid(value)) {
         snprintf(s->language, sizeof s->language, "%s", value);
     }
-    /* (Keys of earlier versions, "subtitles" and "pause_inactive", are left aside.) */
+    /*
+     * (Keys of earlier versions are left aside: "subtitles", "pause_inactive", and
+     * "full_equipment", now a cheat of each game.)
+     */
     if (parse_switch(value_of(&f, "skip_opening"), &flag)) {
         s->skip_opening = flag;
     }
@@ -85,9 +87,6 @@ void v2_settings_parse(v2_settings *s, const char *text, size_t size)
     if (parse_switch(value_of(&f, "fullscreen"), &flag)) {
         s->fullscreen = flag;
     }
-    if (parse_switch(value_of(&f, "full_equipment"), &flag)) {
-        s->full_equipment = flag;
-    }
     v2_lang_file_free(&f);
 }
 
@@ -96,15 +95,17 @@ size_t v2_settings_format(const v2_settings *s, char *out, size_t capacity)
     const int length = snprintf(out, capacity,
                                 "# Valis II: settings kept by the program (chosen in its menu).\n"
                                 "\n"
+                                "# The choices of the last new game.\n"
                                 "gameplay = \"%s\"\n"
                                 "language = \"%s\"\n"
                                 "skip_opening = \"%s\"\n"
+                                "\n"
+                                "# Every game's.\n"
                                 "volume = \"%u\"\n"
-                                "fullscreen = \"%s\"\n"
-                                "full_equipment = \"%s\"\n",
+                                "fullscreen = \"%s\"\n",
                                 s->enhanced_gameplay ? "enhanced" : "classic", s->language,
                                 s->skip_opening ? "on" : "off", s->volume,
-                                s->fullscreen ? "on" : "off", s->full_equipment ? "on" : "off");
+                                s->fullscreen ? "on" : "off");
 
     if (length < 0 || capacity == 0) {
         return 0;
@@ -142,6 +143,5 @@ bool v2_settings_equal(const v2_settings *a, const v2_settings *b)
 {
     return a->enhanced_gameplay == b->enhanced_gameplay &&
            strcmp(a->language, b->language) == 0 && a->skip_opening == b->skip_opening &&
-           a->volume == b->volume && a->fullscreen == b->fullscreen &&
-           a->full_equipment == b->full_equipment;
+           a->volume == b->volume && a->fullscreen == b->fullscreen;
 }

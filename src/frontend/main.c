@@ -22,10 +22,12 @@
  * applies at once, even over a game.
  *
  * Built twice:
- *  - valis2, the game: no command line; it opens on its menu (a game, the
- *    music mode, the settings), which also opens over a game (Esc or
- *    Backspace, or Back on a gamepad), and keeps the settings chosen in a
- *    file beside the saves;
+ *  - valis2, the game: no command line; it opens on its menu (a new game,
+ *    a game to continue, the music mode, the settings), which also opens over
+ *    a game (Esc or Backspace, or Back on a gamepad); it keeps its settings
+ *    in a file beside the games, and each game made in its menu in a
+ *    directory of its own (frontend/games.h: its settings, its cheats, its
+ *    saves, its thumbnail);
  *  - valis2_dev (V2_DEVELOPER): the same program, run by its command line
  *    (automated runs, recordings, diagnosis); a game starts at once, the
  *    menu opens over it (or first, with --menu) and nothing is kept.
@@ -37,6 +39,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "base/compiler.h"
 #include "base/fs.h"
@@ -51,6 +54,7 @@
 #include "frontend/controls.h"
 #include "frontend/display.h"
 #include "frontend/gamepad.h"
+#include "frontend/games.h"
 #include "frontend/keymap.h"
 #include "frontend/menu.h"
 #include "frontend/preview.h"
@@ -300,7 +304,7 @@ static void print_usage(void)
         "                     and b (BG); default tgsb (diagnosis)\n"
         "  --menu             open the start menu first, as valis2 does (the options\n"
         "                     above stay those of every game started from it; nothing\n"
-        "                     chosen in the menu is kept)\n"
+        "                     chosen in the menu is kept, and no game either)\n"
         "  --help             show this help\n"
         "\n"
         "Keys, given to the game as the part of it under way wants them: the arrows\n"
@@ -311,8 +315,8 @@ static void print_usage(void)
         "fullscreen; close the window to quit. Gamepads, all of them (Xbox names):\n"
         "D-pad or left stick, A or LT jumps, B or RT attacks, X or Y casts the magic,\n"
         "Start opens the equipment screen, Back the menu, RB toggles fullscreen. The\n"
-        "cheats (the game's developer functions: health refilled, scene ended, full\n"
-        "equipment) are in the menu.\n",
+        "cheats over a game (the game's developer functions: health refilled, scene\n"
+        "ended) are in the menu; a new game of the menu chooses its own.\n",
         PRESS_FRAMES);
 }
 
@@ -1992,14 +1996,27 @@ static void log_keyboard_layout(void)
  * The program with its window: the menu, the games started from it, the
  * settings, the window, the sound device and the gamepads, which outlive
  * the games.
+ *
+ * A game made in the menu is kept (frontend/games.h): its directory holds its
+ * settings and the sectors the game writes; as it is left (the main menu,
+ * Quit, the window closed), the picture on the screen and what the menu
+ * shows of it are written there. valis2_dev keeps none.
  */
 typedef struct app {
     options base; /* every game's options: the command line's, or the defaults */
-    options game; /* those of the game under way */
+    options run;  /* those of the game under way */
     char game_language[V2_SETTINGS_CODE];
     bool first_game; /* the next game is the first: it takes the command line's automation */
     v2_settings settings;
     char settings_path[PATH_CAPACITY]; /* where they are kept (empty: not kept) */
+    char games_root[PATH_CAPACITY];    /* where the games are kept (empty: not kept) */
+    v2_game game;                      /* the game under way (number 0: not kept) */
+    bool music_mode;                   /* the game under way is the music mode */
+    char game_dir[PATH_CAPACITY];      /* its directory, where its sectors go */
+    Uint64 play_ns;                    /* how long it was played in this run */
+    v2_menu_game *games;               /* the games to continue, for the menu */
+    uint32_t *thumbnails;              /* theirs, V2_THUMBNAIL_WIDTH x HEIGHT each */
+    size_t game_count;
     v2_menu menu;
     bool menu_open;
     uint8_t *font;   /* character ROM image the menu is drawn with, NULL without fonts */
@@ -2116,15 +2133,204 @@ static void load_menu_font(app *a)
     }
 }
 
-/* Starts a game: from the menu (how: what was chosen), or the first one of the command line. */
-static bool game_start(app *a, v2_menu_event how)
+/* ---------------------------------------------------------------------------------------------
+ * The games kept
+ */
+
+static void games_free(app *a)
 {
-    options *g = &a->game;
+    free(a->games);
+    free(a->thumbnails);
+    a->games = NULL;
+    a->thumbnails = NULL;
+    a->game_count = 0;
+    v2_menu_set_games(&a->menu, NULL, 0);
+}
+
+/* The games to continue read again, with their thumbnails, for the menu. */
+static void games_refresh(app *a)
+{
+    v2_game *games;
+    size_t count = 0;
+    const size_t thumbnail_size = (size_t)V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT;
+
+    games_free(a);
+    if (a->games_root[0] == '\0') {
+        return;
+    }
+    games = v2_games_list(a->games_root, &count);
+    if (games == NULL) {
+        return;
+    }
+    a->games = calloc(count, sizeof *a->games);
+    a->thumbnails = malloc(count * thumbnail_size * sizeof *a->thumbnails);
+    if (a->games == NULL || a->thumbnails == NULL) {
+        free(games);
+        games_free(a);
+        return;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t *thumbnail = a->thumbnails + i * thumbnail_size;
+
+        a->games[i].game = games[i];
+        a->games[i].thumbnail =
+            v2_thumbnail_read(a->games_root, games[i].number, thumbnail) ? thumbnail : NULL;
+    }
+    free(games);
+    a->game_count = count;
+    v2_menu_set_games(&a->menu, a->games, (unsigned)count);
+}
+
+/* The settings and cheats of a game, for the log. */
+static void describe_game(const v2_game *g, char *out, size_t capacity)
+{
+    char cheats[48];
+
+    if (g->cheats) {
+        SDL_snprintf(cheats, sizeof cheats, "cheats: act %u%s", g->start_act,
+                     g->full_equipment ? ", full equipment" : "");
+    } else {
+        SDL_strlcpy(cheats, "no cheats", sizeof cheats);
+    }
+    SDL_snprintf(out, capacity, "gameplay %s, language %s, opening %s, %s",
+                 g->enhanced_gameplay ? "enhanced" : "classic", g->language,
+                 g->skip_opening ? "skipped" : "played", cheats);
+}
+
+/* The scene of the action the game is in (what the menu shows of it). */
+static void note_stage(app *a)
+{
+    if (a->playing && !a->music_mode && v2_phase_now() == V2_PHASE_ACT) {
+        const unsigned stage = v2_phase_stage(a->s->machine.ram, a->s->machine.ram_size);
+
+        if (stage != 0) {
+            a->game.stage = stage;
+        }
+    }
+}
+
+/* The game under way left: the picture on the screen and what the menu shows of it written. */
+static void game_keep(app *a)
+{
+    session *s = a->s;
+    int width;
+    int height;
+    int pitch;
+    const uint32_t *picture;
+
+    if (!a->playing || a->music_mode || a->game.number == 0) {
+        return;
+    }
+    note_stage(a);
+    a->game.left = (int64_t)time(NULL);
+    a->game.play_seconds += a->play_ns / SDL_NS_PER_SECOND;
+    a->play_ns %= SDL_NS_PER_SECOND;
+    if (!v2_game_write(a->games_root, &a->game)) {
+        V2_LOGW(LOG_TAG, "game %04u: cannot write its file in %s: %s", a->game.number,
+                a->game_dir, strerror(errno));
+    }
+    picture = v2_video_picture(s->video, &width, &height, &pitch);
+    if (picture != NULL && width > 0 && height > 0) {
+        uint32_t *thumbnail =
+            malloc((size_t)V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT * sizeof *thumbnail);
+
+        if (thumbnail != NULL) {
+            v2_thumbnail_from_picture(picture, width, height, pitch, thumbnail);
+            if (!v2_thumbnail_write(a->games_root, a->game.number, thumbnail)) {
+                V2_LOGW(LOG_TAG, "game %04u: cannot write its thumbnail", a->game.number);
+            }
+            free(thumbnail);
+        }
+    }
+    V2_LOGI(LOG_TAG, "game %04u left at frame %llu (scene %u), kept in %s", a->game.number,
+            (unsigned long long)s->machine.raster.frame, a->game.stage, a->game_dir);
+}
+
+/* A new game made of the choices of the menu: kept (its directory made), unless it cannot be. */
+static void game_make(app *a, const v2_game *choices)
+{
+    char described[160];
+
+    a->game = *choices;
+    a->game.number = 0;
+    a->game.created = (int64_t)time(NULL);
+    describe_game(&a->game, described, sizeof described);
+    if (a->games_root[0] == '\0') {
+        V2_LOGI(LOG_TAG, "menu: a new game (%s), not kept", described);
+        return;
+    }
+    if (!v2_game_create(a->games_root, &a->game)) {
+        V2_LOGW(LOG_TAG, "menu: a new game (%s) that cannot be kept in %s: %s", described,
+                a->games_root, strerror(errno));
+        a->game.number = 0;
+        return;
+    }
+    V2_LOGI(LOG_TAG, "menu: new game %04u (%s)", a->game.number, described);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The games under way
+ */
+
+typedef enum game_kind {
+    GAME_COMMAND_LINE, /* valis2_dev: the game of the command line */
+    GAME_PLAY,         /* a game of the menu: a->game */
+    GAME_MUSIC_MODE
+} game_kind;
+
+/* Starts a game: the first one of the command line, a game of the menu, or the music mode. */
+static bool game_start(app *a, game_kind kind)
+{
+    options *g = &a->run;
     char message[512];
 
     *g = a->base;
-    g->full_equipment = a->settings.full_equipment;
-    g->enhanced_gameplay = a->settings.enhanced_gameplay;
+    a->music_mode = kind == GAME_MUSIC_MODE;
+    a->game_dir[0] = '\0';
+    if (kind != GAME_COMMAND_LINE) {
+        /* The game's settings (the subtitles in the language of the texts). */
+        if (kind == GAME_MUSIC_MODE) {
+            v2_game_default(&a->game);
+            SDL_strlcpy(a->game.language, a->settings.language, sizeof a->game.language);
+        }
+        SDL_strlcpy(a->game_language, a->game.language, sizeof a->game_language);
+        g->lang = a->game_language;
+        g->enhanced_gameplay = a->game.enhanced_gameplay;
+        g->skip_opening = a->game.skip_opening && kind != GAME_MUSIC_MODE;
+        g->music_mode = kind == GAME_MUSIC_MODE;
+        g->developer_menu = false;
+        /* Another act than the first: the main program's command line (its own feature). */
+        g->stage = a->game.cheats && a->game.start_act > 1 ? v2_game_act_stage(a->game.start_act)
+                                                           : 0;
+        g->full_equipment = a->game.cheats && a->game.full_equipment;
+        if (a->game.number != 0 && v2_game_dir(a->games_root, a->game.number, a->game_dir,
+                                               sizeof a->game_dir)) {
+            g->save_dir = a->game_dir; /* its own saves */
+        }
+        if (kind == GAME_MUSIC_MODE) {
+            V2_LOGI(LOG_TAG, "menu: the music mode");
+        } else {
+            char described[160];
+
+            describe_game(&a->game, described, sizeof described);
+            if (a->game.number != 0) {
+                V2_LOGI(LOG_TAG, "menu: game %04u (%s), its saves in %s", a->game.number,
+                        described, a->game_dir);
+            } else {
+                V2_LOGI(LOG_TAG, "menu: a game not kept (%s)", described);
+            }
+        }
+    } else {
+        /* valis2_dev: the command line's game, its cheats in the menu. */
+        v2_game_default(&a->game);
+        a->game.enhanced_gameplay = g->enhanced_gameplay;
+        if (g->lang != NULL) {
+            SDL_strlcpy(a->game.language, g->lang, sizeof a->game.language);
+        }
+        a->game.skip_opening = g->skip_opening;
+        a->game.cheats = true;
+        a->game.full_equipment = g->full_equipment;
+    }
     if (!a->first_game) {
         /* What automates a run belongs to the first game only. */
         g->record_path = NULL;
@@ -2138,18 +2344,6 @@ static bool game_start(app *a, v2_menu_event how)
         g->raw_screenshot_path = NULL;
         g->dump_ram_path = NULL;
         g->dump_memory_path = NULL;
-    }
-    if (how != V2_MENU_EVENT_NONE) {
-        /* The subtitles in the language of the texts (valis2_dev: --subtitles may say otherwise). */
-        SDL_strlcpy(a->game_language, a->settings.language, sizeof a->game_language);
-        g->lang = a->game_language;
-        g->skip_opening = a->settings.skip_opening && how != V2_MENU_EVENT_MUSIC_MODE;
-        g->music_mode = how == V2_MENU_EVENT_MUSIC_MODE;
-        g->developer_menu = false;
-        g->stage = how == V2_MENU_EVENT_ACT ? v2_menu_act_stage(a->menu.act) : 0;
-        V2_LOGI(LOG_TAG, "menu: %s", g->music_mode   ? "the music mode"
-                                     : g->stage != 0 ? "a game from an act"
-                                                     : "a game");
     }
     a->first_game = false;
     a->skip_blank = g->instant_loading;
@@ -2167,23 +2361,30 @@ static bool game_start(app *a, v2_menu_event how)
     }
     a->playing = true;
     a->game_start_ns = SDL_GetTicksNS();
+    a->play_ns = 0;
     return true;
 }
 
+/* The game under way ended (left, or another one starting): kept first. */
 static void game_end(app *a)
 {
     if (!a->playing) {
         return;
     }
+    game_keep(a);
     end_session(a->s, (double)(SDL_GetTicksNS() - a->game_start_ns) / (double)SDL_NS_PER_SECOND);
     a->checks_failed += a->s->checks_failed;
     a->playing = false;
+    a->music_mode = false;
     v2_audio_pause(a->audio);
 }
 
 static void menu_show(app *a, bool in_game)
 {
-    v2_menu_open(&a->menu, in_game);
+    if (!in_game) {
+        games_refresh(a);
+    }
+    v2_menu_open(&a->menu, in_game, in_game && !a->music_mode ? &a->game : NULL);
     a->menu_open = true;
     a->stick_x = a->stick_y = 0;
     if (a->playing) {
@@ -2216,19 +2417,54 @@ static void developer_function(app *a, v2_menu_event event)
     menu_close(a);
 }
 
+/* A game of the menu (or the music mode) started, the menu closed. */
+static void menu_start(app *a, game_kind kind)
+{
+    game_end(a);
+    if (game_start(a, kind)) {
+        a->menu_open = false;
+    } else {
+        v2_menu_set_message(&a->menu, "The game could not start: see valis2.log");
+    }
+}
+
 /* What the menu chose; false: quit. */
 static bool menu_event(app *a, v2_menu_event event)
 {
     switch (event) {
-    case V2_MENU_EVENT_START:
-    case V2_MENU_EVENT_MUSIC_MODE:
-    case V2_MENU_EVENT_ACT:
+    case V2_MENU_EVENT_NEW_GAME:
+        /* The choices of this game are those the next one starts from. */
+        a->settings.enhanced_gameplay = a->menu.new_game.enhanced_gameplay;
+        SDL_strlcpy(a->settings.language, a->menu.new_game.language, sizeof a->settings.language);
+        a->settings.skip_opening = a->menu.new_game.skip_opening;
+        settings_keep(a);
         game_end(a);
-        if (game_start(a, event)) {
-            a->menu_open = false;
-        } else {
-            v2_menu_set_message(&a->menu, "The game could not start: see valis2.log");
+        game_make(a, &a->menu.new_game);
+        menu_start(a, GAME_PLAY);
+        return true;
+    case V2_MENU_EVENT_CONTINUE:
+        if (a->menu.chosen < a->menu.game_count) {
+            game_end(a);
+            a->game = a->menu.games[a->menu.chosen].game;
+            menu_start(a, GAME_PLAY);
         }
+        return true;
+    case V2_MENU_EVENT_DELETE_GAME:
+        if (a->menu.chosen < a->menu.game_count) {
+            const unsigned number = a->menu.games[a->menu.chosen].game.number;
+
+            if (v2_game_delete(a->games_root, number)) {
+                V2_LOGI(LOG_TAG, "menu: game %04u deleted", number);
+            } else {
+                V2_LOGW(LOG_TAG, "menu: game %04u cannot be deleted: %s", number,
+                        strerror(errno));
+                v2_menu_set_message(&a->menu, "The game could not be deleted");
+            }
+            games_refresh(a);
+        }
+        return true;
+    case V2_MENU_EVENT_MUSIC_MODE:
+        menu_start(a, GAME_MUSIC_MODE);
         return true;
     case V2_MENU_EVENT_RESUME:
         menu_close(a);
@@ -2247,19 +2483,23 @@ static bool menu_event(app *a, v2_menu_event event)
     case V2_MENU_EVENT_SETTINGS:
         settings_apply(a);
         settings_keep(a);
-        if (a->playing) {
-            if (a->game.enhanced_gameplay != a->settings.enhanced_gameplay) {
-                char how[64];
+        return true;
+    case V2_MENU_EVENT_GAMEPLAY:
+        if (a->playing && a->run.enhanced_gameplay != a->game.enhanced_gameplay) {
+            char how[64];
 
-                /* At once, from the next frame. */
-                a->game.enhanced_gameplay = a->settings.enhanced_gameplay;
-                SDL_snprintf(how, sizeof how, " (the menu, frame %llu)",
-                             (unsigned long long)a->s->machine.raster.frame);
-                set_gameplay(a->s, a->game.enhanced_gameplay, how);
-                if (a->s->recording) {
-                    V2_LOGW("input", "the recording keeps the gameplay it started with: its replay "
-                                     "will not follow this game");
-                }
+            /* At once, from the next frame; kept with the game. */
+            a->run.enhanced_gameplay = a->game.enhanced_gameplay;
+            SDL_snprintf(how, sizeof how, " (the menu, frame %llu)",
+                         (unsigned long long)a->s->machine.raster.frame);
+            set_gameplay(a->s, a->run.enhanced_gameplay, how);
+            if (a->game.number != 0 && !v2_game_write(a->games_root, &a->game)) {
+                V2_LOGW(LOG_TAG, "game %04u: cannot write its file: %s", a->game.number,
+                        strerror(errno));
+            }
+            if (a->s->recording) {
+                V2_LOGW("input", "the recording keeps the gameplay it started with: its replay "
+                                 "will not follow this game");
             }
         }
         return true;
@@ -2296,6 +2536,9 @@ static bool menu_key_of(SDL_Scancode scancode, v2_menu_key *key)
     case SDL_SCANCODE_BACKSPACE:
         *key = V2_MENU_BACK;
         return true;
+    case SDL_SCANCODE_DELETE:
+        *key = V2_MENU_DELETE;
+        return true;
     default:
         return false;
     }
@@ -2323,6 +2566,9 @@ static bool pad_menu_key_of(Uint8 button, v2_menu_key *key)
     case SDL_GAMEPAD_BUTTON_START:
     case SDL_GAMEPAD_BUTTON_BACK:
         *key = V2_MENU_BACK;
+        return true;
+    case SDL_GAMEPAD_BUTTON_NORTH:
+        *key = V2_MENU_DELETE;
         return true;
     default:
         return false;
@@ -2568,7 +2814,7 @@ static bool run_blank_frames(app *a)
             blank_end(s);
             return true;
         }
-        if (a->game.max_frames > 0 && s->machine.raster.frame >= (uint64_t)a->game.max_frames) {
+        if (a->run.max_frames > 0 && s->machine.raster.frame >= (uint64_t)a->run.max_frames) {
             V2_LOGI(LOG_TAG, "frame limit reached");
             blank_end(s);
             return false;
@@ -2588,6 +2834,7 @@ static void run_app(app *a)
     uint64_t pace_frames = 0;
     uint64_t rate_frame = 0;
     Uint64 rate_start_ns = pace_start_ns;
+    Uint64 loop_ns = pace_start_ns;
     bool running = true;
 
     while (running) {
@@ -2603,6 +2850,15 @@ static void run_app(app *a)
             break;
         }
         advance = a->playing && !a->menu_open && !a->inactive;
+        {
+            /* The time played: the game going on (not paused, not behind the menu). */
+            const Uint64 now = SDL_GetTicksNS();
+
+            if (advance) {
+                a->play_ns += now - loop_ns;
+            }
+            loop_ns = now;
+        }
         if (!advance) {
             /* Paused or no game: the pacing starts again when the game goes on. */
             pace_start_ns = SDL_GetTicksNS();
@@ -2635,7 +2891,7 @@ static void run_app(app *a)
                         break;
                     }
                     ++pace_frames;
-                    if (a->game.max_frames > 0 && s->machine.raster.frame >= (uint64_t)a->game.max_frames) {
+                    if (a->run.max_frames > 0 && s->machine.raster.frame >= (uint64_t)a->run.max_frames) {
                         V2_LOGI(LOG_TAG, "frame limit reached");
                         running = false;
                         count = 0;
@@ -2651,6 +2907,7 @@ static void run_app(app *a)
                     pace_frames = 0;
                 }
             }
+            note_stage(a);
             now = SDL_GetTicksNS();
             if (now - rate_start_ns >= SDL_NS_PER_SECOND) {
                 const double seconds = (double)(now - rate_start_ns) / (double)SDL_NS_PER_SECOND;
@@ -2674,7 +2931,10 @@ static void run_app(app *a)
     }
 }
 
-/* The settings at the start: those kept (valis2), or those of the command line (valis2_dev). */
+/*
+ * The settings at the start: those kept (valis2), or those of the command
+ * line (valis2_dev, which keeps no game either).
+ */
 static void start_settings(app *a, options *opt)
 {
     v2_settings_default(&a->settings);
@@ -2687,7 +2947,6 @@ static void start_settings(app *a, options *opt)
         a->settings.volume = (opt->volume + V2_SETTINGS_VOLUME_STEP / 2) /
                              V2_SETTINGS_VOLUME_STEP * V2_SETTINGS_VOLUME_STEP;
         a->settings.fullscreen = opt->fullscreen;
-        a->settings.full_equipment = opt->full_equipment;
         a->settings.enhanced_gameplay = opt->enhanced_gameplay;
         /* Windowed automated runs go on in the background. */
         a->pause_inactive = opt->max_frames == 0 && opt->replay_path == NULL && opt->press_count == 0;
@@ -2695,18 +2954,18 @@ static void start_settings(app *a, options *opt)
     }
     beside_executable(SAVE_DIR_NAME "/" V2_SETTINGS_FILE_NAME, a->settings_path,
                       sizeof a->settings_path);
+    beside_executable(SAVE_DIR_NAME "/" V2_GAMES_DIR_NAME, a->games_root, sizeof a->games_root);
     if (v2_settings_load(&a->settings, a->settings_path)) {
         V2_LOGI(LOG_TAG, "settings read from %s", a->settings_path);
     } else {
         V2_LOGI(LOG_TAG, "settings: the defaults (no %s yet)", a->settings_path);
     }
     V2_LOGI(LOG_TAG,
-            "settings: gameplay %s, language %s (texts and subtitles), opening %s, volume %u %%, "
-            "%s%s",
-            a->settings.enhanced_gameplay ? "enhanced" : "classic", a->settings.language,
-            a->settings.skip_opening ? "skipped" : "played",
+            "settings: volume %u %%, %s; the last new game: gameplay %s, language %s (texts and "
+            "subtitles), opening %s; the games kept in %s",
             a->settings.volume, a->settings.fullscreen ? "fullscreen" : "window",
-            a->settings.full_equipment ? ", full equipment (cheat)" : "");
+            a->settings.enhanced_gameplay ? "enhanced" : "classic", a->settings.language,
+            a->settings.skip_opening ? "skipped" : "played", a->games_root);
     opt->volume = a->settings.volume;
     opt->fullscreen = a->settings.fullscreen;
 }
@@ -2766,13 +3025,14 @@ static int run_with_window(const options *opt, session *s)
     menu_languages(&a);
     if (a.base.menu) {
         menu_show(&a, false);
-    } else if (!game_start(&a, V2_MENU_EVENT_NONE)) {
+    } else if (!game_start(&a, GAME_COMMAND_LINE)) {
         exit_code = 1;
     }
     if (exit_code == 0) {
         run_app(&a);
     }
     game_end(&a);
+    games_free(&a);
     v2_audio_close(a.audio);
     v2_gamepads_close(&a.gamepads);
     v2_display_destroy(a.display);
