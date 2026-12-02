@@ -19,7 +19,8 @@
  * any more, the jumps' model takes her, as it does from a jump on; in the air
  * her move is the model's (jump.h), against the map, until she lands (on the
  * map or on a solid object). Her actions that the game moves otherwise
- * (beyond those of the controls) keep the game's move.
+ * (beyond those of the controls) keep the game's move. The camera (camera.h)
+ * follows her move of the frame, whichever makes it.
  */
 #include "valis2/yuko.h"
 
@@ -324,6 +325,7 @@ static void yuko_move(v2r_ctx *r, uint32_t fields)
     const uint16_t step_x = rd16(r, step);
     const uint16_t step_y = rd16(r, step + 2);
     const uint8_t speed = o_rd8(r, fields + F_SPEED);
+    const bool enhanced = gameplay_enhanced(r);
     uint16_t gravity;
 
     v2r_set_a(r, 0, fields);
@@ -333,8 +335,12 @@ static void yuko_move(v2r_ctx *r, uint32_t fields)
     v2r_set_d(r, 2, speed);
     v2r_set_d(r, 0, step_component(step_x, speed));
     v2r_set_d(r, 1, step_component(step_y, speed));
-    if (gameplay_enhanced(r) && yuko_move_enhanced(r, (uint16_t)v2r_d(r, 0))) {
-        return;
+    if (enhanced) {
+        gameplay_move_begin(r); /* the camera follows her own move */
+        if (yuko_move_enhanced(r, (uint16_t)v2r_d(r, 0))) {
+            gameplay_move_end();
+            return;
+        }
     }
     yuko_rise(r);
     wr16(r, V_CARRIED, 0);
@@ -348,6 +354,9 @@ static void yuko_move(v2r_ctx *r, uint32_t fields)
     }
     yuko_move_in_scenery(r);
     wr16(r, V_GRAVITY, gravity);
+    if (enhanced) {
+        gameplay_move_end();
+    }
 }
 
 /* Yuko's action of the frame (the fields of her object at V_FIELDS). */

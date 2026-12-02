@@ -117,6 +117,7 @@ add_library(v2_valis2 STATIC
     valis2/act_frame.c
     valis2/act_loading.c
     valis2/boot.c
+    valis2/camera.c
     valis2/collisions.c
     valis2/controls.c
     valis2/cutscene.c

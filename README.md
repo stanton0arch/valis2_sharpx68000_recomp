@@ -432,7 +432,7 @@ Rewritten so far:
 | `music_mode.c` | The music mode's main program (MMODE): its picture read, unpacked and shown, then song after song its title (given by the driver) written in sprites, played on a trigger, never left (run only, never compared) (1 routine) |
 | `delays.h` | The busy waits of the game, timed as the 68000 takes them |
 | `phase.c` | The phase of the game, noted by the routines that start each part of it or read its controls (the opening, a cutscene, the window of a new game, another of its menus, the action, a visual scene): a note kept beside the machine, which neither changes the machine nor takes time, from which the program gives the game the host's keys and buttons (see [Running](#running)) |
-| `jump.c`, `gameplay.c` | The enhanced jumps (see [Running](#running)): their model (speeds and gravity in 1/256 of a dot, the rise cut short, steering and turning in the air, a press waiting for the ground, a jump just off a ledge), the program's choice of gameplay and the heroine's body in the air, kept beside the machine; used by `yuko_commands.c` (the jump started at a press, not ended by the direction held), `yuko.c` (her move in the air), `yuko_scenery.c` (that move against the map) and `objects.c` (the jump's crouch left out), only while the rewrites run |
+| `jump.c`, `camera.c`, `gameplay.c` | The enhanced gameplay (see [Running](#running)): the model of the jumps (speeds and gravity in 1/256 of a dot, the rise cut short, steering and turning in the air, a press waiting for the ground, a jump just off a ledge), the model of the camera (the margins of the scroll by the way the heroine goes and as she falls, those coming towards her slid), the program's choice of gameplay, the heroine's body in the air and the camera's state, kept beside the machine; used by `yuko_commands.c` (the jump started at a press, not ended by the direction held), `yuko.c` (her move in the air, her move followed by the camera), `yuko_scenery.c` (that move against the map, the margins moved before she pushes the screen), `objects.c` (the jump's crouch left out), `collisions.c` (the enemies as ground only from above) and `act_frame.c` (the frames in the air or following a slide made in no time), only while the rewrites run |
 | `ending.c` | The ending (ENDING): its body (the scenes, the cast over a scrolling picture, the contest screen and its ticker, never left), the interpreter of its scenes (E_PACHI.ADT: an instant and a command), their pictures, mouths and voices, the text of the cast and of the ticker, the frame interrupt that scrolls the BG; the copies of the visual scenes' decoder and fades (26 routines) |
 
 ## Languages
@@ -507,7 +507,7 @@ During a game, Esc or Backspace (Back on a gamepad) opens the menu over it, the
 game waiting behind: go on, the settings, the cheats (the health refilled, the
 scene ended, the full equipment), the game ended (back to the start menu),
 quit. The game also waits while its window is in the background. The settings
-are the gameplay (enhanced or classic jumps, below), the language (of the
+are the gameplay (enhanced or classic, below), the language (of the
 texts, and of the subtitles of the opening and the ending), the opening played
 or skipped, the volume, the window or fullscreen; the program keeps them from
 one launch to the next (`save/settings.dat`, not meant to be edited). The
@@ -567,12 +567,41 @@ at half its pace, in the game itself. While she is in the air, the act's frame
 makes its scroll and its objects in no time (`v2r_untimed_begin` in
 `src/native/rewrite.h`: the memory accesses of the rewrites take no time,
 device registers and waits keep theirs), so her jumps and falls never slow
-down; on the ground the game keeps its own pace. The rewritten
-routines make it, only while they run (compared with the translated code, and
-in the scenes where she floats, she moves as the game makes her); the choice
-applies at once, even during a game. `valis2_dev --gameplay classic` keeps the
-game's own jumps (the references of the regression tests are replayed that
-way); a recording keeps the gameplay it was made with (option `gameplay`).
+down; on the ground the game keeps its own pace.
+
+The enhanced gameplay changes the enemies as ground too (`gameplay.h`,
+`src/valis2/collisions.c`). In the game every object is solid as it is made,
+the enemies too, and what is left of one killed (an explosion, still solid)
+appears where it stood: the heroine, walking into it as she strikes, counts as
+above it (it is lower than she is) and is pushed 4 dots up and 4 back a frame,
+and each frame she is pushed takes two. With the enhanced gameplay, what is
+left of an enemy is no ground any more, and a live enemy carries her only when
+she comes down onto it in the air (her feet at most 8 dots into its top), then
+as long as she stands on it, lifted as the game lifts her and never pushed
+sideways; any other touch leaves her where she is (it still hurts her, unless
+her sword hits first). The platforms and the blocks the game marks as such
+(flags A8 and B4) stay as they are.
+
+And the view (`src/valis2/camera.h`). The game scrolls the screen when the
+heroine comes within a margin of the edges of its 256x192 dots of playfield:
+she sees 64 dots ahead of her as she walks either way and 32 below her feet,
+and a jump ahead lands out of sight. With the enhanced gameplay the margins
+follow the way she goes: 128 dots in sight ahead of her, 64 below her feet on
+the ground and 96 while she falls more than a block below where she left the
+ground. A margin that goes away from her changes at once; one that comes
+towards her slides (4 dots a frame across, only while she goes the way she
+looks; 3 down), the screen following by the slide and her move together,
+never more than 8 dots a frame on an axis (the scroll draws a column or a row
+of cells of 8 dots a frame). A frame in which the screen follows a slide is
+made in no time, as in the air. The scenes that scroll on their own keep the
+game's margins.
+
+The rewritten routines make all of it, only while they run (compared with the
+translated code, and in the scenes where she floats, she plays as the game
+makes her); the choice applies at once, even during a game. `valis2_dev
+--gameplay classic` keeps the game's own play (the references of the
+regression tests are replayed that way); a recording keeps the gameplay it was
+made with (option `gameplay`).
 
 `valis2_dev` is the same program run by its command line:
 

@@ -11,8 +11,13 @@
  *  - Her shots hurt an enemy by their strength, and keep what is left of it.
  * Yuko's box against an object: she is 32 dots wide and 48 high from her
  * place, less for her body (12 to 20 dots across, 18 to 48 down).
+ * With the enhanced gameplay, the enemies are ground only from above
+ * (gameplay.h).
  */
 #include "valis2/scenery.h"
+
+#include "base/log.h"
+#include "valis2/gameplay.h"
 
 enum {
     V_PAUSE = 0x098EDA,
@@ -295,6 +300,43 @@ static void ground_side_clear(v2r_ctx *r)
 }
 
 /*
+ * An enemy as ground, with the enhanced gameplay (gameplay.h): what is left
+ * of one killed (dying) is none; a live one carries Yuko only when she comes
+ * down onto it in the air (her feet at most GAMEPLAY_ENEMY_TOP dots into its
+ * top), then as long as she stands on it: lifted onto it as the game lifts
+ * her, never pushed sideways. Any other touch leaves her where she is, and
+ * the sides noted by the other objects as they were.
+ */
+static void enemy_under_yuko(v2r_ctx *r, uint32_t fields, box b)
+{
+    const uint16_t type = rd16(r, fields - SLOT_FIELDS + SLOT_TYPE);
+    int depth;
+
+    yuko_overlaps_body(r);
+    if (rd16(r, V_OVERLAP) == 0) {
+        return;
+    }
+    if (o_rd8(r, fields + F_DYING) != 0) {
+        V2_LOGD("enemy", "touches what is left of an enemy (type $%02X): not ground", type);
+        return;
+    }
+    depth = (int16_t)(uint16_t)(yuko_y(r) + 0x30u - b.top);
+    if (depth <= 0 || depth > GAMEPLAY_ENEMY_TOP || !gameplay_enemy_may_carry()) {
+        V2_LOGD("enemy", "touches an enemy (type $%02X, her feet %d dots into its top): no push",
+                type, depth);
+        return;
+    }
+    V2_LOGD("enemy", "stands on an enemy (type $%02X, her feet %d dots into its top): lifted", type,
+            depth);
+    gameplay_enemy_carries();
+    for (unsigned i = 0; i < 4; ++i) {
+        wr16(r, V_SIDES + 2u * i, 0);
+    }
+    wr16(r, V_GROUND_DX, 0);
+    ground_on_top(r);
+}
+
+/*
  * A solid object under (or around) Yuko: when it overlaps her, the sides she
  * is on (above it unless level with it; below it unless she stands on
  * something; right or left of it) and her pushes out of it.
@@ -310,6 +352,9 @@ void object_under_yuko(v2r_ctx *r)
     wr16(r, V_OBJECT_BOTTOM, b.bottom);
     if (o_rd8(r, fields + F_FLAG_A8) != 0 || o_rd8(r, fields + F_FLAG_B4) != 0) {
         yuko_overlaps_wide(r);
+    } else if (gameplay_enhanced(r)) {
+        enemy_under_yuko(r, fields, b);
+        return;
     } else {
         yuko_overlaps_body(r);
     }

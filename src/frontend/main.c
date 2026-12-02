@@ -16,9 +16,10 @@
  * with nothing to see or hear run at full speed (frontend/blank.h).
  * valis2_dev --original-loading keeps the machine's times (the references).
  *
- * Yuko jumps as the enhanced gameplay has her (valis2/gameplay.h), unless the
- * settings choose the classic one, the game's own (valis2_dev --gameplay
- * classic: the references); the choice applies at once, even over a game.
+ * Yuko plays as the enhanced gameplay has her (her jumps, the enemies, the
+ * camera: valis2/gameplay.h), unless the settings choose the classic one, the
+ * game's own (valis2_dev --gameplay classic: the references); the choice
+ * applies at once, even over a game.
  *
  * Built twice:
  *  - valis2, the game: no command line; it opens on its menu (a game, the
@@ -229,8 +230,10 @@ static void print_usage(void)
         "                     all)\n"
         "  --gameplay MODE    enhanced (default, as valis2): Yuko's jumps leave the ground\n"
         "                     at once, rise and fall under a gravity, are steered in the\n"
-        "                     air and cut short by letting up go (the rewritten routines\n"
-        "                     running); classic: the game's own jumps\n"
+        "                     air and cut short by letting up go; the enemies carry her\n"
+        "                     only from above; the screen shows more ahead of her and,\n"
+        "                     as she falls, below her (the rewritten routines running);\n"
+        "                     classic: the game's own play\n"
         "  --stage N          the main program starts at stage N, 1 to 9 or 13 to 16 (its\n"
         "                     own development feature; acts 1 to 6 begin at stages 1, 4,\n"
         "                     7, 9, 13 and 16)\n"
@@ -1638,9 +1641,8 @@ static void start_language(session *s)
 }
 
 /*
- * Yuko's jumps (valis2/gameplay.h): enhanced only when the rewritten
- * routines run (they make them); HOW tells the log where the choice comes
- * from.
+ * Yuko's play (valis2/gameplay.h): enhanced only when the rewritten routines
+ * run (they make it); HOW tells the log where the choice comes from.
  */
 static void set_gameplay(session *s, bool enhanced, const char *how)
 {
@@ -1652,9 +1654,10 @@ static void set_gameplay(session *s, bool enhanced, const char *how)
     v2_gameplay_set_enhanced(s->enhanced);
     V2_LOGI(LOG_TAG, "gameplay%s: %s", how,
             s->enhanced ? "enhanced (Yuko's jumps under a gravity, steered in the air, cut short "
-                          "by letting up go)"
-            : enhanced  ? "classic (the enhanced jumps need the rewritten routines running)"
-                        : "classic (the game's own jumps)");
+                          "by letting up go; enemies carry her only from above; the camera looks "
+                          "ahead and down)"
+            : enhanced  ? "classic (the enhanced gameplay needs the rewritten routines running)"
+                        : "classic (the game's own play)");
 }
 
 static bool start_session(session *s, const options *opt, char *message, size_t capacity)

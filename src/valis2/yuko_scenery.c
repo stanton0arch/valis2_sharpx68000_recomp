@@ -12,11 +12,14 @@
  * In the air, with the enhanced jumps (gameplay.h), her move is made a few
  * dots at a time, each way on its own: sideways until a corner on that side
  * meets something, up until her head does, down a row of 4 dots at a time
- * until her feet do.
+ * until her feet do. Before she pushes the screen, the enhanced camera moves
+ * the margins by her own move (gameplay.h).
  */
 #include "valis2/scenery.h"
 
 #include <string.h>
+
+#include "valis2/gameplay.h"
 
 enum {
     STUCK_STAGE = 0x0E, /* the scene that tests whether Yuko is stuck */
@@ -317,6 +320,7 @@ void yuko_move_in_scenery(v2r_ctx *r)
         v2r_set_d16(r, 0, step);
         add16(r, V_YUKO_X, (uint16_t)-step);
     }
+    gameplay_before_push(r); /* the enhanced camera's margins (her own move only) */
     scroll_pushed_by_yuko(r);
     yuko_clamp(r);
     if (rd16(r, V_SIDES) != 0) {
@@ -453,6 +457,7 @@ void yuko_move_airborne(v2r_ctx *r, int dx, int dy, bool rising, yuko_airborne_m
     wr16(r, V_ON_GROUND, met->landed ? 0xFF : 0);
     wr16(r, V_PUSH_X, (uint16_t)moved_x);
     wr16(r, V_PUSH_Y, (uint16_t)moved_y);
+    gameplay_before_push(r);
     scroll_pushed_by_yuko(r);
     yuko_clamp(r);
     met->moved_x = moved_x;

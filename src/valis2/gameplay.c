@@ -1,8 +1,12 @@
 /*
- * The program's choice of gameplay and Yuko's body in the air (gameplay.h).
+ * The program's choice of gameplay, Yuko's body in the air and the camera's
+ * state (gameplay.h).
  */
 #include "valis2/gameplay.h"
 
+#include <string.h>
+
+#include "base/log.h"
 #include "valis2/yuko.h"
 
 enum {
@@ -12,11 +16,36 @@ enum {
 
 static bool g_enhanced;
 static v2_jump_body g_body;
+static bool g_on_enemy;        /* an enemy carried Yuko in this frame of the act */
+static bool g_on_enemy_before; /* in the frame before */
+
+/* The camera, beside the machine (the margins themselves are the game's variables). */
+static struct {
+    v2_camera camera; /* the way Yuko goes; its margins read from the game's at each move */
+    bool changed;     /* the game's margins changed by the camera */
+    bool moving;      /* Yuko's own move of the frame runs: its push moves the margins */
+    bool may_slide;   /* this move may slide the margins coming towards her */
+    bool on_object;   /* she stood on a solid object as the move before started */
+    bool slid;        /* a margin slid since the last frame of the act */
+    uint16_t x;       /* her place on the screen as the move started */
+    uint16_t y;
+    int below; /* the dots she went down since she left the ground */
+} g_view;
+
+static void camera_forget(void)
+{
+    memset(&g_view, 0, sizeof g_view);
+    v2_camera_reset(&g_view.camera);
+}
 
 void v2_gameplay_set_enhanced(bool on)
 {
     g_enhanced = on;
     v2_jump_reset(&g_body);
+    g_on_enemy = false;
+    g_on_enemy_before = false;
+    g_view.camera.look = 0; /* (margins changed are put back by the act's next frame) */
+    g_view.moving = false;
 }
 
 bool v2_gameplay_enhanced(void)
@@ -48,9 +77,22 @@ v2_jump_body *gameplay_body(void)
     return &g_body;
 }
 
+bool gameplay_enemy_may_carry(void)
+{
+    return (g_body.airborne && g_body.vy >= 0) || g_on_enemy || g_on_enemy_before;
+}
+
+void gameplay_enemy_carries(void)
+{
+    g_on_enemy = true;
+}
+
 void gameplay_reset(void)
 {
     v2_jump_reset(&g_body);
+    g_on_enemy = false;
+    g_on_enemy_before = false;
+    camera_forget();
 }
 
 bool gameplay_skips_step(v2r_ctx *r)
@@ -77,4 +119,109 @@ bool gameplay_skips_step(v2r_ctx *r)
     }
     object_step_next(r);
     return true;
+}
+
+/*
+ * The camera. Its own reads and writes of the game's variables take no time:
+ * they are the program's, not the game's.
+ */
+
+/* True in the scenes that scroll on their own (or did, to their end): the game's margins. */
+static bool scrolls_on_its_own(v2r_ctx *r)
+{
+    return o_rd16(r, V_AUTO_SCROLL) != 0 || o_rd16(r, V_AUTO_ENDED) != 0;
+}
+
+bool gameplay_act_frame(v2r_ctx *r)
+{
+    bool slid;
+
+    if (!v2r_running(r)) {
+        return false; /* compared: the game as it is */
+    }
+    g_on_enemy_before = g_on_enemy;
+    g_on_enemy = false;
+    if (!g_view.changed) {
+        g_view.slid = false;
+        return false;
+    }
+    v2r_untimed_begin(r);
+    if (!gameplay_enhanced(r) || scrolls_on_its_own(r)) {
+        o_wr16(r, V_SCROLL_LEFT, V2_CAMERA_LEFT);
+        o_wr16(r, V_SCROLL_RIGHT, V2_CAMERA_RIGHT);
+        o_wr16(r, V_SCROLL_BOTTOM, V2_CAMERA_BOTTOM);
+        v2r_untimed_end(r);
+        V2_LOGD("camera", "the game's margins back");
+        camera_forget();
+        return false;
+    }
+    v2r_untimed_end(r);
+    slid = g_view.slid;
+    g_view.slid = false;
+    return slid;
+}
+
+void gameplay_move_begin(v2r_ctx *r)
+{
+    v2r_untimed_begin(r);
+    g_view.moving = !scrolls_on_its_own(r);
+    if (g_view.moving) {
+        /*
+         * Standing on a solid object, the frame of the act ends with a second
+         * one, whose push of the object replaces the push of her move before
+         * it: that move does not slide the margins (the slide would be lost).
+         */
+        const bool on_object = o_rd16(r, V_SIDES) != 0 || o_rd16(r, V_SIDES + 2) != 0;
+
+        g_view.may_slide = on_object || !g_view.on_object;
+        g_view.on_object = on_object;
+        g_view.x = o_rd16(r, V_YUKO_X);
+        g_view.y = o_rd16(r, V_YUKO_Y);
+        if (!g_body.airborne) {
+            g_view.below = 0;
+        }
+    }
+    v2r_untimed_end(r);
+}
+
+void gameplay_move_end(void)
+{
+    g_view.moving = false;
+}
+
+void gameplay_before_push(v2r_ctx *r)
+{
+    v2_camera *c = &g_view.camera;
+    v2_camera before;
+    int dx;
+    int dy;
+    bool falling;
+    const char *look;
+
+    if (!g_view.moving) {
+        return;
+    }
+    g_view.moving = false; /* one push a move */
+    v2r_untimed_begin(r);
+    dx = (int16_t)(uint16_t)(o_rd16(r, V_YUKO_X) - g_view.x);
+    dy = (int16_t)(uint16_t)(o_rd16(r, V_YUKO_Y) - g_view.y);
+    if (g_body.airborne) {
+        g_view.below += dy;
+    }
+    falling = g_body.airborne && dy > 0 && g_view.below > V2_CAMERA_FALL_DEPTH;
+    c->left = (int16_t)o_rd16(r, V_SCROLL_LEFT);
+    c->right = (int16_t)o_rd16(r, V_SCROLL_RIGHT);
+    c->bottom = (int16_t)o_rd16(r, V_SCROLL_BOTTOM);
+    before = *c;
+    g_view.slid |= v2_camera_move(c, dx, dy, falling, g_view.may_slide);
+    if (c->left != before.left || c->right != before.right || c->bottom != before.bottom) {
+        o_wr16(r, V_SCROLL_LEFT, (uint16_t)c->left);
+        o_wr16(r, V_SCROLL_RIGHT, (uint16_t)c->right);
+        o_wr16(r, V_SCROLL_BOTTOM, (uint16_t)c->bottom);
+        g_view.changed = true;
+        look = c->look < 0 ? "left" : "right";
+        V2_LOGD("camera", "margins %d, %d, %d (moved %+d, %+d, looks %s%s)", c->left, c->right,
+                c->bottom, dx, dy, c->look == 0 ? "ahead" : look, falling ? ", falling" : "");
+    }
+    v2r_untimed_end(r);
 }

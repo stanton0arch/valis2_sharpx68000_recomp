@@ -218,6 +218,79 @@ static void test_jump(void)
     CHECK(!v2_gameplay_enhanced());
 }
 
+/* Frames of a move of DX, DY dots until no margin slides any more (at most LIMIT). */
+static int camera_settles(v2_camera *c, int dx, int dy, bool falling, int limit, bool *bounded)
+{
+    int frames = 0;
+
+    *bounded = true;
+    for (;;) {
+        const v2_camera before = *c;
+        bool slid;
+
+        if (frames == limit) {
+            return frames;
+        }
+        slid = v2_camera_move(c, dx, dy, falling, true);
+        /* The screen follows a slide and her move together: never more than 8 dots a frame. */
+        if ((before.right - c->right) + (dx > 0 ? dx : 0) > V2_CAMERA_STEP ||
+            (c->left - before.left) - (dx < 0 ? dx : 0) > V2_CAMERA_STEP ||
+            (before.bottom - c->bottom) + (dy > 0 ? dy : 0) > V2_CAMERA_STEP) {
+            *bounded = false;
+        }
+        if (!slid) {
+            return frames;
+        }
+        ++frames;
+    }
+}
+
+static void test_camera(void)
+{
+    v2_camera c;
+    bool bounded;
+    int frames;
+
+    /* At first the game's margins: nothing moves while Yuko stands still. */
+    v2_camera_reset(&c);
+    CHECK(c.look == 0 && c.left == V2_CAMERA_LEFT && c.right == V2_CAMERA_RIGHT &&
+          c.bottom == V2_CAMERA_BOTTOM);
+    CHECK(!v2_camera_move(&c, 0, 0, false, true));
+    CHECK(c.right == V2_CAMERA_RIGHT && c.bottom == V2_CAMERA_BOTTOM);
+    /* Walking right: the margin ahead slides 4 dots a frame, the bottom one 3, to their places. */
+    frames = camera_settles(&c, 4, 0, false, 100, &bounded);
+    CHECK(bounded && frames == (V2_CAMERA_RIGHT - V2_CAMERA_LOOK_RIGHT) / V2_CAMERA_SLIDE);
+    CHECK(c.look == 1 && c.right == V2_CAMERA_LOOK_RIGHT && c.left == V2_CAMERA_LEFT &&
+          c.bottom == V2_CAMERA_GROUND);
+    /* Faster moves leave less to the slide; 8 dots a frame leave nothing. */
+    v2_camera_reset(&c);
+    CHECK(v2_camera_move(&c, 7, 0, false, true) && c.right == V2_CAMERA_RIGHT - 1);
+    CHECK(!v2_camera_move(&c, 8, 8, false, true) && c.right == V2_CAMERA_RIGHT - 1 &&
+          c.bottom == V2_CAMERA_BOTTOM - V2_CAMERA_SLIDE_DOWN);
+    /* Turning round: the margin now behind her at once, the one ahead slides as she walks. */
+    v2_camera_reset(&c);
+    camera_settles(&c, 4, 0, false, 100, &bounded);
+    CHECK(v2_camera_move(&c, -4, 0, false, true));
+    CHECK(c.look == -1 && c.right == V2_CAMERA_RIGHT && c.left == V2_CAMERA_LEFT + V2_CAMERA_SLIDE);
+    /* Stopped (or a stroke of the sword the other way): the slide waits. */
+    CHECK(!v2_camera_move(&c, 0, 0, false, true) && c.left == V2_CAMERA_LEFT + V2_CAMERA_SLIDE);
+    frames = camera_settles(&c, -2, 0, false, 100, &bounded);
+    CHECK(bounded && c.left == V2_CAMERA_LOOK_LEFT &&
+          frames == (V2_CAMERA_LOOK_LEFT - V2_CAMERA_LEFT) / V2_CAMERA_SLIDE - 1);
+    /* Slides left out (standing on a solid object): only the margins going away from her move. */
+    CHECK(!v2_camera_move(&c, 4, 0, false, false));
+    CHECK(c.look == 1 && c.left == V2_CAMERA_LEFT && c.right == V2_CAMERA_RIGHT);
+    /* Falling: the bottom margin slides, 3 dots a frame at most; landed, back at once. */
+    v2_camera_reset(&c);
+    camera_settles(&c, 4, 0, false, 100, &bounded);
+    frames = camera_settles(&c, 0, 5, true, 100, &bounded);
+    CHECK(bounded && c.bottom == V2_CAMERA_FALL && frames >= 10 && frames <= 11);
+    CHECK(!v2_camera_move(&c, 0, 0, false, true) && c.bottom == V2_CAMERA_GROUND);
+    camera_settles(&c, 0, 6, true, 100, &bounded);
+    CHECK(bounded && c.bottom == V2_CAMERA_FALL);
+    CHECK(c.right == V2_CAMERA_LOOK_RIGHT); /* a fall straight down leaves the look as it was */
+}
+
 /* Whether the table holds every routine of a file's table. */
 static bool holds(const v2r_routine *all, size_t count, const v2r_routine *part, size_t n)
 {
@@ -413,4 +486,5 @@ void test_valis2(void)
         CHECK(again == count);
     }
     test_jump();
+    test_camera();
 }

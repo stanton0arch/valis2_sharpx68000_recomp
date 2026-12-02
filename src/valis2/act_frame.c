@@ -1168,14 +1168,16 @@ static void starting_frame(v2r_ctx *r)
  * controls and the objects; when she was pushed against an object, a frame
  * more for it; the end of the frame.
  *
- * With the enhanced jumps (gameplay.h), a frame in which Yuko is in the air
- * makes its scroll and its objects in no time (v2r_untimed_begin): on the
- * machine, a frame that scrolls the screen both ways (or sideways alone)
- * redraws its edges and runs late, the action then at half its pace; her
- * jumps keep theirs. On the ground the frames keep the game's pace.
+ * With the enhanced gameplay (gameplay.h), a frame in which Yuko is in the
+ * air, or in which the screen follows a slide of the camera's margins, makes
+ * its scroll and its objects in no time (v2r_untimed_begin): on the machine,
+ * a frame that scrolls the screen both ways (or sideways alone) redraws its
+ * edges and runs late, the action then at half its pace; her jumps and the
+ * camera keep theirs. Otherwise the frames keep the game's pace.
  */
 static void act_frame(v2r_ctx *r)
 {
+    const bool slid = gameplay_act_frame(r);
     bool untimed;
 
     v2_phase_note(V2_PHASE_ACT);
@@ -1201,7 +1203,7 @@ static void act_frame(v2r_ctx *r)
     v2r_call(r, YUKO_TIMERS);
     v2r_call(r, YUKO_COUNTER_SPENT);
     stage_flags(r);
-    untimed = gameplay_airborne(r);
+    untimed = slid || gameplay_airborne(r);
     v2r_call(r, YUKO_COMMAND);
     untimed = untimed || gameplay_airborne(r);
     if (untimed) {

@@ -29,8 +29,9 @@ or quit. The game also waits while its window is not in front.
 
 Settings, kept from one launch to the next:
 
-  Gameplay          Enhanced (Yuko's jumps, see below) or Classic (the
-                    game's own jumps); it applies at once, even during a game
+  Gameplay          Enhanced (Yuko's jumps, the enemies, the view: see
+                    below) or Classic (the game's own play); it applies at
+                    once, even during a game
   Language          the language of the texts and of the subtitles of the
                     opening and the ending (English; Japanese: the original
                     texts, no subtitles; another one when its folder is in
@@ -79,8 +80,19 @@ The sword strikes at any time in the air. A jump pressed a little before
 landing is made at the landing, and one pressed just after walking off a
 ledge is still made; holding up does not jump again. The game no longer
 slows down while she is in the air (it does, on the machine, when the screen
-scrolls); on the ground it keeps its own pace. The Classic gameplay keeps the
-game's own jumps: a crouch first, then a fixed path.
+scrolls); on the ground it keeps its own pace.
+
+The enemies, with the Enhanced gameplay: striking one as she walks into it,
+or what is left of it once killed, no longer throws her up and back; an
+enemy only carries her when she comes down onto it from above.
+
+The view, with the Enhanced gameplay: the screen shows twice as much of the
+way ahead of her (128 dots instead of 64), and more below her feet (64 dots,
+96 as she falls), sliding there as she goes; the scenes that scroll on their
+own keep the game's view.
+
+The Classic gameplay keeps the game's own play: its jumps (a crouch first,
+then a fixed path), its enemies and its view.
 
 In the equipment screen and the game's other windows: up and down choose,
 Space, X, A or RT take, Z, Enter, B or Start go back (and leave).
