@@ -14,8 +14,8 @@ typedef enum page_id {
     PAGE_START,
     PAGE_GAME,
     PAGE_SETTINGS,
-    PAGE_CHEATS,      /* from the start menu: games that start otherwise */
-    PAGE_GAME_CHEATS, /* over a game: what changes it */
+    PAGE_GAME_SETTINGS, /* over a game: only the settings that apply at once */
+    PAGE_CHEATS,        /* from the start menu only: games that start otherwise */
     PAGE_CONFIRM_END,
     PAGE_CONFIRM_QUIT
 } page_id;
@@ -36,7 +36,7 @@ typedef enum item_id {
     ITEM_BACK,
     ITEM_ACT,
     ITEM_FULL_EQUIPMENT,
-    ITEM_REFILL_HEALTH,
+    ITEM_REFILL_HEALTH, /* cheats over a game: in no page at present */
     ITEM_END_SCENE,
     ITEM_NO,
     ITEM_YES
@@ -49,7 +49,7 @@ static const char *const k_labels[] = {
     [ITEM_CHEATS] = "Cheats",
     [ITEM_QUIT] = "Quit",
     [ITEM_RESUME] = "Resume",
-    [ITEM_END_GAME] = "End this game",
+    [ITEM_END_GAME] = "Return to the main menu",
     [ITEM_GAMEPLAY] = "Gameplay",
     [ITEM_LANGUAGE] = "Language",
     [ITEM_OPENING] = "Opening",
@@ -66,13 +66,13 @@ static const char *const k_labels[] = {
 
 static const item_id k_start_items[] = {ITEM_START, ITEM_MUSIC, ITEM_SETTINGS, ITEM_CHEATS,
                                         ITEM_QUIT};
-static const item_id k_game_items[] = {ITEM_RESUME, ITEM_SETTINGS, ITEM_CHEATS, ITEM_END_GAME,
-                                       ITEM_QUIT};
+static const item_id k_game_items[] = {ITEM_RESUME, ITEM_SETTINGS, ITEM_END_GAME, ITEM_QUIT};
 static const item_id k_settings_items[] = {ITEM_GAMEPLAY, ITEM_LANGUAGE, ITEM_OPENING,
                                            ITEM_VOLUME,   ITEM_DISPLAY,  ITEM_BACK};
+/* The language and the opening only apply to the next game: not over one. */
+static const item_id k_game_settings_items[] = {ITEM_GAMEPLAY, ITEM_VOLUME, ITEM_DISPLAY,
+                                                ITEM_BACK};
 static const item_id k_cheats_items[] = {ITEM_ACT, ITEM_FULL_EQUIPMENT, ITEM_BACK};
-static const item_id k_game_cheats_items[] = {ITEM_REFILL_HEALTH, ITEM_END_SCENE,
-                                              ITEM_FULL_EQUIPMENT, ITEM_BACK};
 static const item_id k_confirm_items[] = {ITEM_NO, ITEM_YES};
 
 typedef struct page_def {
@@ -88,9 +88,10 @@ static const page_def k_pages[] = {
     [PAGE_START] = {"VALIS II", NULL, ITEMS(k_start_items)},
     [PAGE_GAME] = {"PAUSE", NULL, ITEMS(k_game_items)},
     [PAGE_SETTINGS] = {"SETTINGS", NULL, ITEMS(k_settings_items)},
+    [PAGE_GAME_SETTINGS] = {"SETTINGS", NULL, ITEMS(k_game_settings_items)},
     [PAGE_CHEATS] = {"CHEATS", NULL, ITEMS(k_cheats_items)},
-    [PAGE_GAME_CHEATS] = {"CHEATS", NULL, ITEMS(k_game_cheats_items)},
-    [PAGE_CONFIRM_END] = {"END THIS GAME", "What was not saved is lost.", ITEMS(k_confirm_items)},
+    [PAGE_CONFIRM_END] = {"RETURN TO THE MAIN MENU", "What was not saved is lost.",
+                          ITEMS(k_confirm_items)},
     [PAGE_CONFIRM_QUIT] = {"QUIT", "What was not saved is lost.", ITEMS(k_confirm_items)},
 };
 
@@ -138,7 +139,6 @@ void v2_menu_open(v2_menu *m, bool in_game)
     m->page = in_game ? PAGE_GAME : PAGE_START;
     m->cursor = 0;
     m->back_cursor = 0;
-    m->later = false;
     m->message[0] = '\0';
 }
 
@@ -225,11 +225,9 @@ static v2_menu_event change(v2_menu *m, item_id item, int direction, bool wrap)
         return V2_MENU_EVENT_SETTINGS;
     case ITEM_LANGUAGE:
         change_language(m, direction);
-        m->later = m->later || m->in_game;
         return V2_MENU_EVENT_SETTINGS;
     case ITEM_OPENING:
         s->skip_opening = !s->skip_opening;
-        m->later = m->later || m->in_game;
         return V2_MENU_EVENT_SETTINGS;
     case ITEM_VOLUME:
         if (direction > 0) {
@@ -300,10 +298,10 @@ static v2_menu_event choose(v2_menu *m, item_id item)
     case ITEM_MUSIC:
         return V2_MENU_EVENT_MUSIC_MODE;
     case ITEM_SETTINGS:
-        go_to(m, PAGE_SETTINGS, 0);
+        go_to(m, m->in_game ? PAGE_GAME_SETTINGS : PAGE_SETTINGS, 0);
         return V2_MENU_EVENT_NONE;
     case ITEM_CHEATS:
-        go_to(m, m->in_game ? PAGE_GAME_CHEATS : PAGE_CHEATS, 0);
+        go_to(m, PAGE_CHEATS, 0);
         return V2_MENU_EVENT_NONE;
     case ITEM_QUIT:
         if (m->in_game) {
@@ -509,7 +507,7 @@ void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
     /* The start menu's first page has the large title above it instead of its own. */
     const bool titled = m->in_game || m->page != PAGE_START;
     const int rows = (titled ? 2 : 0) + (page->question != NULL ? 2 : 0) + (int)page->count +
-                     ((m->later || m->message[0] != '\0') ? 2 : 0);
+                     (m->message[0] != '\0' ? 2 : 0);
     const int panel_h = rows * ROW + ROW;
     int panel_y;
     int y;
@@ -567,11 +565,10 @@ void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
         }
         y += ROW;
     }
-    if (m->message[0] != '\0' || m->later) {
-        const char *note = m->message[0] != '\0' ? m->message : "Applies to the next game";
-
+    if (m->message[0] != '\0') {
         y += ROW;
-        draw_text(&c, panel_x + (panel_w - text_width(&c, note)) / 2, y, note, COLOR_NOTE, 1);
+        draw_text(&c, panel_x + (panel_w - text_width(&c, m->message)) / 2, y, m->message,
+                  COLOR_NOTE, 1);
     }
     draw_text(&c, (V2_MENU_WIDTH - text_width(&c, help_line(m))) / 2, V2_MENU_HEIGHT - 32,
               help_line(m), COLOR_DIM, 1);
@@ -632,9 +629,8 @@ size_t v2_menu_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t 
                      k_labels[item]);
         }
     }
-    if ((m->message[0] != '\0' || m->later) && count < capacity) {
-        snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s",
-                 m->message[0] != '\0' ? m->message : "Applies to the next game");
+    if (m->message[0] != '\0' && count < capacity) {
+        snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", m->message);
     }
     if (count < capacity) {
         snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", help_line(m));

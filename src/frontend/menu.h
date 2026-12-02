@@ -1,8 +1,8 @@
 /*
  * The program's menu: shown as the program starts (to start a game, the
  * music mode, the settings, the cheats) and over a game, which waits behind
- * it (to go on, change the settings, use the cheats, end the game or quit).
- * The cheats are the game's own developer functions.
+ * it (to go on, change the settings that apply at once, return to the start
+ * menu or quit). The cheats are the game's own developer functions.
  *
  * It knows nothing of the host: it is moved through with six keys
  * (v2_menu_press), tells what was chosen (v2_menu_event), changes the
@@ -63,7 +63,6 @@ typedef struct v2_menu {
     unsigned cursor;      /* its line chosen */
     unsigned back_cursor; /* the line of the page before, to go back to */
     unsigned act;         /* 1 to V2_MENU_ACTS: the act of the cheats page */
-    bool later;           /* a setting changed over a game that applies to the next one */
     char message[V2_MENU_COLUMNS + 1]; /* a line shown under the menu until the next key */
     const char *version;               /* shown at the foot of the start menu */
 } v2_menu;

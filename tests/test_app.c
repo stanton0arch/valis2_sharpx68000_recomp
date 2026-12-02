@@ -156,7 +156,6 @@ static void test_menu_keys(void)
     v2_menu_press(&m, V2_MENU_LEFT);
     v2_menu_press(&m, V2_MENU_LEFT);
     CHECK_STR(s.language, "ja"); /* round */
-    CHECK(!m.later);             /* not over a game */
     v2_menu_press(&m, V2_MENU_DOWN);
     v2_menu_press(&m, V2_MENU_CONFIRM);
     CHECK(s.skip_opening);
@@ -196,38 +195,37 @@ static void test_menu_keys(void)
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* back */
     CHECK(m.cursor == 3);                                            /* on "Cheats" again */
 
-    /* Over a game: going on, the cheats, the settings for the next game, the questions. */
+    /* Over a game: going on, the settings that apply at once, no cheats, the questions. */
     v2_menu_open(&m, true);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_RESUME);
     CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_RESUME);
-    press(&m, V2_MENU_DOWN, 2);
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
-    CHECK(menu_shows(&m, "CHEATS") && menu_shows(&m, "Refill the health"));
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_REFILL_HEALTH);
+    CHECK(!menu_shows(&m, "Cheats") && !menu_shows(&m, "End this game"));
+    CHECK(menu_shows(&m, "Return to the main menu"));
     v2_menu_set_message(&m, "Only while Yuko is playing");
+    CHECK(menu_shows(&m, "Only while Yuko is playing"));
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(m.message[0] == '\0'); /* until the next key */
-    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_END_SCENE);
-    v2_menu_press(&m, V2_MENU_DOWN);
-    CHECK(v2_menu_press(&m, V2_MENU_LEFT) == V2_MENU_EVENT_SETTINGS);
-    CHECK(s.full_equipment);
-    CHECK(!m.later); /* at the next window of a new game, maybe in this one */
-    CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_NONE);
-    CHECK(m.cursor == 2);
-    v2_menu_press(&m, V2_MENU_UP);
-    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "SETTINGS") && menu_shows(&m, "> Gameplay"));
+    CHECK(!menu_shows(&m, "Language") && !menu_shows(&m, "Opening")); /* for the next game */
     CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
-    CHECK(!s.enhanced_gameplay && !m.later); /* the gameplay: at once, over a game too */
+    CHECK(!s.enhanced_gameplay); /* the gameplay: at once, over a game too */
     v2_menu_press(&m, V2_MENU_LEFT);
     CHECK(s.enhanced_gameplay);
     v2_menu_press(&m, V2_MENU_DOWN);
-    v2_menu_press(&m, V2_MENU_RIGHT);
-    CHECK(m.later); /* the language: at the next game */
-    v2_menu_press(&m, V2_MENU_BACK);
-    press(&m, V2_MENU_DOWN, 2);
-    v2_menu_press(&m, V2_MENU_CONFIRM);                              /* end this game? */
+    CHECK(menu_shows(&m, "> Volume"));
+    CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
+    CHECK(s.volume == 20);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Display"));
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* back */
+    CHECK(m.cursor == 1);                                            /* on "Settings" again */
+    v2_menu_press(&m, V2_MENU_DOWN);
+    v2_menu_press(&m, V2_MENU_CONFIRM); /* return to the main menu? */
+    CHECK(menu_shows(&m, "RETURN TO THE MAIN MENU"));
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* no */
-    CHECK(m.cursor == 3);
+    CHECK(m.cursor == 2);
     v2_menu_press(&m, V2_MENU_CONFIRM);
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_END_GAME);
@@ -235,7 +233,7 @@ static void test_menu_keys(void)
     v2_menu_press(&m, V2_MENU_UP);
     v2_menu_press(&m, V2_MENU_CONFIRM); /* quit? */
     v2_menu_press(&m, V2_MENU_BACK);
-    CHECK(m.cursor == 4);
+    CHECK(m.cursor == 3);
     v2_menu_press(&m, V2_MENU_CONFIRM);
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_QUIT);
@@ -286,7 +284,7 @@ static void test_menu_picture(void)
     v2_menu_draw(&m, NULL, pixels);
     CHECK(count_color(pixels, 0xB0000000u) == (size_t)V2_MENU_WIDTH * V2_MENU_HEIGHT);
     count = v2_menu_text(&m, lines, 12);
-    CHECK(count == 7); /* title, five lines, the keys */
+    CHECK(count == 6); /* title, four lines, the keys */
     CHECK_STR(lines[0], "PAUSE");
     CHECK(strncmp(lines[1], "> Resume", 8) == 0);
     for (size_t i = 2; i < count; ++i) {

@@ -504,15 +504,14 @@ texts and of the subtitles are kept with a recording (options `lang`,
 mode, the settings, the cheats (the game's own developer features: a game
 started at one of the six acts, the full equipment at each new game), quit.
 During a game, Esc or Backspace (Back on a gamepad) opens the menu over it, the
-game waiting behind: go on, the settings, the cheats (the health refilled, the
-scene ended, the full equipment), the game ended (back to the start menu),
-quit. The game also waits while its window is in the background. The settings
-are the gameplay (enhanced or classic, below), the language (of the
-texts, and of the subtitles of the opening and the ending), the opening played
-or skipped, the volume, the window or fullscreen; the program keeps them from
-one launch to the next (`save/settings.dat`, not meant to be edited). The
-language and the opening apply to the next game, the others at once. The
-menu is drawn with the character ROM image's 16-dot fonts (as plain text
+game waiting behind: go on, the settings that apply at once, return to the main
+menu (the game ended), quit. The game also waits while its window is in the
+background. The settings are the gameplay (enhanced or classic, below), the
+language (of the texts, and of the subtitles of the opening and the ending), the
+opening played or skipped, the volume, the window or fullscreen; the program
+keeps them from one launch to the next (`save/settings.dat`, not meant to be
+edited). The language and the opening apply to the next game, and are only
+offered by the start menu; the others apply at once. The menu is drawn with the character ROM image's 16-dot fonts (as plain text
 without them). Keys in the menu: the arrows (or the D-pad and the left stick),
 Enter, Space or A to choose, Esc, Backspace, B, Start or Back to go back.
 
@@ -654,11 +653,12 @@ the translated versions are supported):
 | `--stage N` | the stage number the main program reads on its command line: 1 to 9 and 13 to 16 (acts 1 to 6 begin at stages 1, 4, 7, 9, 13 and 16; the other stages need a program that only the stage before them loads) |
 | `--full-equipment` | SHIFT and W held while the game shows its window of a new game ("start", "continue", the program holding them as the game notes that phase): every weapon, suit and magic, invincibility |
 
-The menu of either program (its Cheats pages) gives the act and the full
-equipment, and two more over a game, which hold the game's developer keys a
-few frames during the action: SHIFT+H+Y refills the heroine's health,
-SHIFT+M+C ends the scene under way (a part of an act). No key of the keyboard
-gives them any longer; the game's own developer menu is left to `--dev-menu`.
+The start menu of either program (its Cheats page) gives the act and the full
+equipment. The game's other developer keys, SHIFT+H+Y (the heroine's health
+refilled) and SHIFT+M+C (the scene under way ended, a part of an act), are no
+longer reachable: no key of the keyboard gives them, and the menu over a game
+no longer has a Cheats page. The game's own developer menu is left to
+`--dev-menu`.
 
 The game's programs run as native code when the build has it (see
 [Native code](#native-code)). `--interpreter` runs them on the interpreter

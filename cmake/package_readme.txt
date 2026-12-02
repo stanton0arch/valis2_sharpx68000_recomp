@@ -23,9 +23,9 @@ Run valis2.exe. It opens on its menu:
   Quit
 
 During a game, Esc or Backspace (Back on a gamepad) opens the menu over it,
-the game waiting behind: go on, change the settings, the cheats (refill the
-health, end the scene, full equipment), end the game (back to the start menu)
-or quit. The game also waits while its window is not in front.
+the game waiting behind: go on, change the gameplay, the volume or the
+display, return to the main menu (the game ends) or quit. The game also waits
+while its window is not in front.
 
 Settings, kept from one launch to the next:
 
@@ -40,7 +40,8 @@ Settings, kept from one launch to the next:
   Volume            0 to 100 %
   Display           window or fullscreen (also F11, or Alt+Enter)
 
-The language and the opening apply to the next game.
+The language and the opening apply to the next game: they are only in the
+settings of the start menu.
 
 Nothing is waited for that only stood for the slowness of the machine: the
 game loads at once, never asks for a disk, and runs on at full speed through

@@ -2248,7 +2248,6 @@ static bool menu_event(app *a, v2_menu_event event)
         settings_apply(a);
         settings_keep(a);
         if (a->playing) {
-            a->s->full_equipment = a->settings.full_equipment; /* at the next new game */
             if (a->game.enhanced_gameplay != a->settings.enhanced_gameplay) {
                 char how[64];
 
