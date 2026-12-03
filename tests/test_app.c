@@ -667,6 +667,8 @@ static void test_menu_artwork(void)
         free(pixels);
         return;
     }
+    /* Every dot of 'V' and 'S' set, the other glyphs empty. */
+    memset(cgrom + V2_CGROM_HALF16 + 'V' * 16, 0xFF, 16);
     memset(cgrom + V2_CGROM_HALF16 + 'S' * 16, 0xFF, 16);
     v2_settings_default(&s);
     v2_menu_init(&m, &s, "1.0");
@@ -682,10 +684,24 @@ static void test_menu_artwork(void)
     CHECK(abs(start.width * 1068 - start.height * 907) <= 1068); /* its proportions */
     v2_menu_draw(&m, cgrom, pixels);
     CHECK(pixels[0] == 0xFF000000u);
-    /* No name in large letters: only the subtitle's S, in yellow just under the picture. */
-    CHECK(count_color(pixels, 0xFFFFD866u) == 8u * 16u);
+    /*
+     * No name in large letters: only the subtitle, in yellow just under the picture,
+     * "Valis 2 - Sharp X68000 - Native recompilation" centred (45 characters): its V
+     * first, its S the 11th.
+     */
+    CHECK(count_color(pixels, 0xFFFFD866u) == 2u * 8u * 16u);
     color_rows(pixels, 0xFFFFD866u, &first, &last);
     CHECK(first == start.y + start.height + 2 && last == first + 15);
+    {
+        const int left = (V2_MENU_WIDTH - 45 * 8) / 2;
+        const size_t row = (size_t)first * V2_MENU_WIDTH;
+
+        CHECK(pixels[row + (size_t)left] == 0xFFFFD866u);
+        CHECK(pixels[row + (size_t)left - 1] != 0xFFFFD866u);
+        CHECK(pixels[row + (size_t)left + 8] != 0xFFFFD866u);
+        CHECK(pixels[row + (size_t)left + 10 * 8] == 0xFFFFD866u);
+        CHECK(pixels[row + (size_t)left + 11 * 8] != 0xFFFFD866u);
+    }
     /* The panel just under the subtitle, above the foot. */
     column_rows(pixels, PANEL_X, 0xFF5A6A8Au, &first, &last);
     CHECK(first == start.y + start.height + 2 + 16 + 4);

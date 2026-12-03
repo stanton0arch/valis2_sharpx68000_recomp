@@ -961,7 +961,7 @@ void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
          * At the top, the artwork (the host draws it at its place) or the game's name in
          * large letters; then what the program is, in yellow; the panel just under it.
          */
-        const char *subtitle = "Sharp X68000 - native recompilation";
+        const char *subtitle = "Valis 2 - Sharp X68000 - Native recompilation";
         v2_menu_place artwork;
         int subtitle_y;
 
