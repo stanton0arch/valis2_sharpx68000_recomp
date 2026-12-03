@@ -118,6 +118,10 @@ then a fixed path), its enemies and its view.
 In the equipment screen and the game's other windows: up and down choose,
 Space, X, A or RT take, Z, Enter, B or Start go back (and leave).
 
+In the music mode: up and down go to the next and the previous song (held,
+the songs follow after a moment, about seven a second); Enter or Space, A,
+B, X, Y, RT or Start play it; the menu (Esc, Backspace, Back) leaves it.
+
 Opening: Enter, A or Start skip it. Cutscenes: Enter, B or Start skip them.
 Visual scenes: Enter, B or Start leave them, Space or A go on at once.
 

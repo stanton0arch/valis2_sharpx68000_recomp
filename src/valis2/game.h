@@ -133,6 +133,25 @@ extern const size_t v2_opening_table_count;
 extern const v2r_routine v2_music_mode_table[];
 extern const size_t v2_music_mode_table_count;
 
+/*
+ * music_mode.c: up and down in the music mode, read once a frame. The game
+ * goes to another song at every read while a direction is held (a song every
+ * three frames on the machine, eighteen a second): too fast to stop on one.
+ * Here a press goes to the next song at once; held, the songs then follow
+ * after a pause, at a pace one can stop at, as a keyboard repeats a key.
+ */
+enum {
+    V2_MUSIC_MODE_REPEAT_DELAY =
+        24,                        /* reads (frames) a direction is held before the songs follow */
+    V2_MUSIC_MODE_REPEAT_EVERY = 8 /* then a song every so many reads */
+};
+typedef struct v2_music_mode_held {
+    uint32_t way;   /* the directions held at the last read */
+    unsigned reads; /* reads since they were pressed */
+} v2_music_mode_held;
+/* The directions to act on at this read (way: those held now), 0 for none. */
+uint32_t v2_music_mode_way(v2_music_mode_held *held, uint32_t way);
+
 /* Where they can be taken up again from a state of the game (native/rewrite.h). */
 extern const v2r_resume v2_game_flow_resumes[];
 extern const size_t v2_game_flow_resumes_count;

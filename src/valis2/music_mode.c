@@ -3,8 +3,10 @@
  * program. The picture of the mode (MUSIC.A68, its palette then a byte per
  * dot) is read, unpacked into text VRAM and shown; then, song after song, its
  * title (given by the sound driver) is written in sprites, and the controls
- * choose: right and left the next and the previous song (34 of them), the
- * attack or the magic trigger plays it. There is no way out of it.
+ * choose: down and up the next and the previous song (34 of them), either
+ * trigger plays it. There is no way out of it. Unlike the game, a direction
+ * held goes to one song only, then to the next ones after a pause
+ * (v2_music_mode_way, game.h).
  *
  * It never returns: no comparison can follow it (it is skipped, over its
  * budget); it runs only in place of the translated code (native/rewrite.h).
@@ -43,10 +45,24 @@ enum {
     CRTC_R12 = 0xE80018, /* R12-R15: the scroll of the graphic pages */
     MFP_GPIP = 0xE88001,
     GPIP_VDISP = 0x10,
-    CONTROL_RIGHT = 0x02, /* the bits READ_CONTROLS leaves in D0 */
-    CONTROL_LEFT = 0x01,
-    CONTROL_PLAY = 0x60 /* either trigger */
+    CONTROL_NEXT = 0x02,     /* the bits READ_CONTROLS leaves in D0: down */
+    CONTROL_PREVIOUS = 0x01, /* up */
+    CONTROL_PLAY = 0x60      /* either trigger */
 };
+
+uint32_t v2_music_mode_way(v2_music_mode_held *held, uint32_t way)
+{
+    if (way != held->way) {
+        held->way = way;
+        held->reads = 0;
+        return way;
+    }
+    if (way == 0 || ++held->reads < V2_MUSIC_MODE_REPEAT_DELAY) {
+        return 0;
+    }
+    held->reads -= V2_MUSIC_MODE_REPEAT_EVERY;
+    return way;
+}
 
 /* The frame waited for: the display, then the blank. */
 static void wait_frame(v2r_ctx *r)
@@ -206,7 +222,7 @@ static void music_mode(v2r_ctx *r)
     }
     v2r_wr16(r, VC_R2, (uint16_t)(v2r_rd16(r, VC_R2) | 3u));
     v2r_wr16(r, V_SONG, 0);
-    for (;;) {
+    for (v2_music_mode_held held = {0, 0};;) {
         bool other = false;
 
         show_song(r);
@@ -222,12 +238,15 @@ static void music_mode(v2r_ctx *r)
             controls = v2r_d(r, 0);
             if ((controls & CONTROL_PLAY) != 0) {
                 play_song(r);
-            } else if ((controls & CONTROL_RIGHT) != 0) {
+                continue;
+            }
+            controls = v2_music_mode_way(&held, controls & (CONTROL_NEXT | CONTROL_PREVIOUS));
+            if ((controls & CONTROL_NEXT) != 0) {
                 const uint16_t song = (uint16_t)(v2r_rd16(r, V_SONG) + 1u);
 
                 v2r_wr16(r, V_SONG, song == SONGS ? 0 : song);
                 other = true;
-            } else if ((controls & CONTROL_LEFT) != 0) {
+            } else if ((controls & CONTROL_PREVIOUS) != 0) {
                 const uint16_t song = (uint16_t)(v2r_rd16(r, V_SONG) - 1u);
 
                 v2r_wr16(r, V_SONG, (int16_t)song < 0 ? SONGS - 1u : song);

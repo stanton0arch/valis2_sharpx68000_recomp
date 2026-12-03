@@ -293,6 +293,61 @@ static void test_camera(void)
     CHECK(c.right == V2_CAMERA_LOOK_RIGHT); /* a fall straight down leaves the look as it was */
 }
 
+/* The reads of a direction held (or of none) the music mode goes to another song at. */
+static unsigned music_mode_moves(v2_music_mode_held *held, uint32_t way, unsigned reads,
+                                 unsigned *first, unsigned *last)
+{
+    unsigned moves = 0;
+
+    for (unsigned i = 0; i < reads; ++i) {
+        const uint32_t go = v2_music_mode_way(held, way);
+
+        if (go != 0) {
+            CHECK(go == way);
+            if (moves++ == 0) {
+                *first = i;
+            }
+            *last = i;
+        }
+    }
+    return moves;
+}
+
+/* The music mode's directions: a press moves once, a direction held repeats after a pause. */
+static void test_music_mode(void)
+{
+    enum { DELAY = V2_MUSIC_MODE_REPEAT_DELAY, EVERY = V2_MUSIC_MODE_REPEAT_EVERY };
+    v2_music_mode_held held = {0, 0};
+    unsigned first = 0;
+    unsigned last = 0;
+
+    /* Nothing held: nothing. */
+    CHECK(music_mode_moves(&held, 0, 100, &first, &last) == 0);
+    /* A press of a read, of a few reads, of just under the pause: one song. */
+    CHECK(music_mode_moves(&held, 0x02, 1, &first, &last) == 1 && first == 0);
+    CHECK(music_mode_moves(&held, 0, 1, &first, &last) == 0);
+    CHECK(music_mode_moves(&held, 0x02, 6, &first, &last) == 1 && first == 0);
+    CHECK(music_mode_moves(&held, 0, 1, &first, &last) == 0);
+    CHECK(music_mode_moves(&held, 0x01, DELAY, &first, &last) == 1 && first == 0);
+    /* Held on: the next song at the end of the pause, then one every EVERY reads. */
+    CHECK(music_mode_moves(&held, 0x01, 1, &first, &last) == 1 && first == 0);
+    CHECK(music_mode_moves(&held, 0x01, EVERY * 10, &first, &last) == 10 && first == EVERY - 1 &&
+          last == EVERY * 10 - 1);
+    /* Held from the start: 1 + 1 + (reads - DELAY - 1) / EVERY songs. */
+    CHECK(music_mode_moves(&held, 0, 1, &first, &last) == 0);
+    CHECK(music_mode_moves(&held, 0x02, 111, &first, &last) == 1 + 1 + (111 - DELAY - 1) / EVERY &&
+          last == DELAY + EVERY * ((111 - DELAY - 1) / EVERY));
+    /* The other way pressed while one is held: at once, the pause again. */
+    CHECK(music_mode_moves(&held, 0x01, DELAY, &first, &last) == 1 && first == 0);
+    /* Both: a change too (the game then takes the next song). */
+    CHECK(music_mode_moves(&held, 0x03, 1, &first, &last) == 1);
+    /* Let go then pressed again: at once. */
+    CHECK(music_mode_moves(&held, 0, 1, &first, &last) == 0);
+    CHECK(music_mode_moves(&held, 0x03, 1, &first, &last) == 1);
+    /* The pace held: a song a few times a second, the pause under half a second. */
+    CHECK(DELAY > EVERY && EVERY >= 6 && DELAY <= 28);
+}
+
 /* The title screen's music: started once, over when its nine tracks have ended. */
 static void test_title_music(void)
 {
@@ -517,5 +572,6 @@ void test_valis2(void)
     }
     test_jump();
     test_camera();
+    test_music_mode();
     test_title_music();
 }
