@@ -131,6 +131,7 @@ add_library(v2_valis2 STATIC
     valis2/file_loading.c
     valis2/file_system.c
     valis2/files.c
+    valis2/flight.c
     valis2/game_flow.c
     valis2/gameplay.c
     valis2/items.c

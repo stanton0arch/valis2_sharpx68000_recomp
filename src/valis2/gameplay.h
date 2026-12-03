@@ -14,17 +14,22 @@
  *    hurts her as in the game, unless her sword hits first). The platforms
  *    (objects of flag A8) and the blocks (flag B4) stay as the game has them;
  *  - the camera (camera.h): more in sight ahead of her and, as she falls,
- *    below her; in the scenes that scroll on their own, the game's.
+ *    below her; in the scenes that scroll on their own, the game's;
+ *  - the flying enemies (flight.h): they glide and turn round instead of
+ *    leaping by hops and turning square, the swoopers of act 6 at one speed,
+ *    the pursuers slower and turning by degrees; their scripts run as the
+ *    game has them. The bosses stay as they are.
  *
  * It is made by the rewritten routines of Yuko and the objects (her commands,
  * her move, her script's steps, the solid objects, the act's frame: no
- * slowdown while she is in the air, nor while the camera slides), only while
- * they run in place of the translated code and only in the scenes with a
- * gravity: compared with the translated code, and in the scenes where Yuko
- * floats, she plays as the game makes her.
+ * slowdown while she is in the air, nor while the camera slides; an enemy's
+ * frame), only while they run in place of the translated code and, for Yuko
+ * and the camera, only in the scenes with a gravity: compared with the
+ * translated code, and in the scenes where Yuko floats, she plays as the game
+ * makes her.
  *
- * The setting, Yuko's body and the camera's state are kept by the program
- * beside the machine, as the phase (phase.h).
+ * The setting, Yuko's body, the camera's state and the flyers' are kept by
+ * the program beside the machine, as the phase (phase.h).
  */
 #ifndef V2_VALIS2_GAMEPLAY_H
 #define V2_VALIS2_GAMEPLAY_H
@@ -43,7 +48,10 @@ enum {
 /* The program's choice (classic by default); setting it puts Yuko's body back on the ground. */
 void v2_gameplay_set_enhanced(bool on);
 bool v2_gameplay_enhanced(void);
-/* Yuko's body and the camera's state (not the choice of gameplay), for a state of the game. */
+/*
+ * Yuko's body, the camera's and the flyers' state (not the choice of
+ * gameplay), for a state of the game.
+ */
 void v2_gameplay_save_state(v2_blob *b);
 bool v2_gameplay_load_state(v2_blob_reader *r);
 
@@ -65,8 +73,19 @@ bool gameplay_enemy_may_carry(void);
 /* An enemy carries her (lifted onto it). */
 void gameplay_enemy_carries(void);
 
-/* A scene starts: Yuko on the ground, the camera with the game's margins. */
+/* A scene starts: Yuko on the ground, the camera with the game's margins, no flyer. */
 void gameplay_reset(void);
+
+/*
+ * An enemy (its fields at FIELDS) has just run its move of the frame
+ * (object_move: D0, D1 the dots of its hop when it was due). When the
+ * enhanced gameplay is chosen and the rewrites run, and it is one of the
+ * flyers (flight.h), its place moved by its flight's dots instead.
+ */
+void gameplay_enemy_moved(v2r_ctx *r, uint32_t fields);
+
+/* An object put in the slot at SLOT: a flight of its own. */
+void gameplay_object_spawned(uint32_t slot);
 
 /*
  * A frame of the act starts. The camera: the game's margins put back when the

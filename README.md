@@ -432,7 +432,7 @@ Rewritten so far:
 | `music_mode.c` | The music mode's main program (MMODE): its picture read, unpacked and shown, then song after song its title (given by the driver) written in sprites, played on a trigger, never left (run only, never compared) (1 routine); unlike the game, which goes to another song at every frame a direction is held, a press goes to one song and a direction held repeats after a pause (`v2_music_mode_way`, `game.h`) |
 | `delays.h` | The busy waits of the game, timed as the 68000 takes them |
 | `phase.c` | The phase of the game, noted by the routines that start each part of it or read its controls (the opening, a cutscene, the window of a new game, another of its menus, the action, a visual scene): a note kept beside the machine, which neither changes the machine nor takes time, from which the program gives the game the host's keys and buttons (see [Running](#running)) |
-| `jump.c`, `camera.c`, `gameplay.c` | The enhanced gameplay (see [Running](#running)): the model of the jumps (speeds and gravity in 1/256 of a dot, the rise cut short, steering and turning in the air, a press waiting for the ground, a jump just off a ledge), the model of the camera (the margins of the scroll by the way the heroine goes and as she falls, those coming towards her slid), the program's choice of gameplay, the heroine's body in the air and the camera's state, kept beside the machine; used by `yuko_commands.c` (the jump started at a press, not ended by the direction held), `yuko.c` (her move in the air, her move followed by the camera), `yuko_scenery.c` (that move against the map, the margins moved before she pushes the screen), `objects.c` (the jump's crouch left out), `collisions.c` (the enemies as ground only from above) and `act_frame.c` (the frames in the air or following a slide made in no time), only while the rewrites run |
+| `jump.c`, `camera.c`, `flight.c`, `gameplay.c` | The enhanced gameplay (see [Running](#running)): the model of the jumps (speeds and gravity in 1/256 of a dot, the rise cut short, steering and turning in the air, a press waiting for the ground, a jump just off a ledge), the model of the camera (the margins of the scroll by the way the heroine goes and as she falls, those coming towards her slid), the model of the flying enemies (the flyers by scene and type; a hop spread over its period, a velocity eased towards the script's, diagonals as fast as the axes, the pursuers' top speed and turn), the program's choice of gameplay, the heroine's body in the air, the camera's state and the flyers', kept beside the machine; used by `yuko_commands.c` (the jump started at a press, not ended by the direction held), `yuko.c` (her move in the air, her move followed by the camera), `yuko_scenery.c` (that move against the map, the margins moved before she pushes the screen), `objects.c` (the jump's crouch left out, a new object's flight), `collisions.c` (the enemies as ground only from above), `object_actions.c` (a flyer's move of the frame) and `act_frame.c` (the frames in the air or following a slide made in no time), only while the rewrites run |
 | `ending.c` | The ending (ENDING): its body (the scenes, the cast over a scrolling picture, the contest screen and its ticker, never left), the interpreter of its scenes (E_PACHI.ADT: an instant and a command), their pictures, mouths and voices, the text of the cast and of the ticker, the frame interrupt that scrolls the BG; the copies of the visual scenes' decoder and fades (26 routines) |
 
 ## Languages
@@ -639,6 +639,23 @@ never more than 8 dots a frame on an axis (the scroll draws a column or a row
 of cells of 8 dots a frame). A frame in which the screen follows a slide is
 made in no time, as in the air. The scenes that scroll on their own keep the
 game's margins.
+
+And the flying enemies (`src/valis2/flight.h`). The game moves an enemy by
+hops: every few frames (2 to 5 for most flyers) it adds its direction's step
+times its speed, up to 8 dots on an axis, and its script turns it square or
+back every few hops (the zigzags of act 2, the rectangles of act 4); a
+diagonal goes 1.41 times as fast as an axis; some flyers aim at the heroine
+as fast as she walks (act 1) or twice as fast (act 6), and the swoopers of act
+6 take whatever speed the object before them in their slot had (0, 11 or 23
+dots a frame). With the enhanced gameplay their scripts run as the game has
+them (actions, durations, aims, shots), but each hop is spread over the frames
+of its period, the velocity closes a fifth of its gap to the script's each
+frame (a turn takes about ten frames), a diagonal goes as fast as an axis, the
+swoopers fly at one speed (4: 5.7 dots a frame along their diagonals), and a
+pursuer goes 3 dots a frame at most and turns by one of the 32 directions at
+most a frame. Zigzags whose legs cancel out drift as they did, but the paths
+that go diagonally on the whole are slower, by up to 29 %. The bosses, and the
+enemies that walk, fall or barely move, keep their hops.
 
 The rewritten routines make all of it, only while they run (compared with the
 translated code, and in the scenes where she floats, she plays as the game

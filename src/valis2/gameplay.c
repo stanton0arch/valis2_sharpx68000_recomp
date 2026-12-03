@@ -1,12 +1,13 @@
 /*
- * The program's choice of gameplay, Yuko's body in the air and the camera's
- * state (gameplay.h).
+ * The program's choice of gameplay, Yuko's body in the air, the camera's
+ * state and the flyers' (gameplay.h).
  */
 #include "valis2/gameplay.h"
 
 #include <string.h>
 
 #include "base/log.h"
+#include "valis2/flight.h"
 #include "valis2/yuko.h"
 
 enum {
@@ -18,6 +19,20 @@ static bool g_enhanced;
 static v2_jump_body g_body;
 static bool g_on_enemy;        /* an enemy carried Yuko in this frame of the act */
 static bool g_on_enemy_before; /* in the frame before */
+
+/* The flyers, one a slot of the objects. */
+static struct {
+    v2_flight flight;
+    uint16_t type; /* the type of the object it is the flight of */
+} g_flyers[OBJECT_SLOT_COUNT];
+
+static void flyers_forget(void)
+{
+    for (size_t i = 0; i < OBJECT_SLOT_COUNT; ++i) {
+        v2_flight_reset(&g_flyers[i].flight);
+        g_flyers[i].type = 0;
+    }
+}
 
 /* The camera, beside the machine (the margins themselves are the game's variables). */
 static struct {
@@ -46,6 +61,7 @@ void v2_gameplay_set_enhanced(bool on)
     g_on_enemy_before = false;
     g_view.camera.look = 0; /* (margins changed are put back by the act's next frame) */
     g_view.moving = false;
+    flyers_forget();
 }
 
 bool v2_gameplay_enhanced(void)
@@ -53,7 +69,10 @@ bool v2_gameplay_enhanced(void)
     return g_enhanced;
 }
 
-enum { STATE_VERSION = 1 };
+enum {
+    STATE_VERSION = 2,  /* the flyers' added */
+    STATE_NO_FLYERS = 1 /* still read: the flyers start again */
+};
 
 static void put_int(v2_blob *b, int value)
 {
@@ -93,11 +112,23 @@ void v2_gameplay_save_state(v2_blob *b)
     v2_blob_u16(b, g_view.x);
     v2_blob_u16(b, g_view.y);
     put_int(b, g_view.below);
+    for (size_t i = 0; i < OBJECT_SLOT_COUNT; ++i) {
+        const v2_flight *f = &g_flyers[i].flight;
+
+        v2_blob_bool(b, f->flying);
+        v2_blob_u16(b, g_flyers[i].type);
+        put_int(b, f->vx);
+        put_int(b, f->vy);
+        put_int(b, f->fx);
+        put_int(b, f->fy);
+    }
 }
 
 bool v2_gameplay_load_state(v2_blob_reader *r)
 {
-    if (v2_blob_get_u16(r) != STATE_VERSION) {
+    const unsigned version = v2_blob_get_u16(r);
+
+    if (version != STATE_VERSION && version != STATE_NO_FLYERS) {
         return false;
     }
     g_body.airborne = v2_blob_get_bool(r);
@@ -125,6 +156,19 @@ bool v2_gameplay_load_state(v2_blob_reader *r)
     g_view.x = v2_blob_get_u16(r);
     g_view.y = v2_blob_get_u16(r);
     g_view.below = get_int(r);
+    flyers_forget();
+    if (version == STATE_VERSION) {
+        for (size_t i = 0; i < OBJECT_SLOT_COUNT; ++i) {
+            v2_flight *f = &g_flyers[i].flight;
+
+            f->flying = v2_blob_get_bool(r);
+            g_flyers[i].type = v2_blob_get_u16(r);
+            f->vx = get_int(r);
+            f->vy = get_int(r);
+            f->fx = get_int(r);
+            f->fy = get_int(r);
+        }
+    }
     return !r->failed;
 }
 
@@ -168,6 +212,7 @@ void gameplay_reset(void)
     g_on_enemy = false;
     g_on_enemy_before = false;
     camera_forget();
+    flyers_forget();
 }
 
 bool gameplay_skips_step(v2r_ctx *r)
@@ -194,6 +239,87 @@ bool gameplay_skips_step(v2r_ctx *r)
     }
     object_step_next(r);
     return true;
+}
+
+/*
+ * The flyers. Their reads and writes of the game's variables take no time:
+ * they are the program's, not the game's.
+ */
+
+static const char *const k_flight_names[] = {"none", "smooth", "swoop", "pursue"};
+
+/* The dots of a hop along the component C of a direction, at SPEED: as the game's move makes it. */
+static int hop(int16_t c, unsigned speed)
+{
+    const int dots = (int)(((unsigned)(c < 0 ? -c : c) * speed & 0xFFFFu) >> 2);
+
+    return c < 0 ? -dots : dots;
+}
+
+void gameplay_enemy_moved(v2r_ctx *r, uint32_t fields)
+{
+    const uint32_t slot = fields - SLOT_FIELDS;
+    const uint32_t index = (slot - OBJECT_SLOTS) / OBJECT_SLOT_SIZE;
+    uint16_t type;
+    unsigned stage;
+    v2_flight_kind kind;
+    v2_flight *f;
+    uint8_t direction;
+    unsigned speed;
+    int hx = 0;
+    int hy = 0;
+    int moved_x = 0;
+    int moved_y = 0;
+    int dx;
+    int dy;
+
+    if (!g_enhanced || !v2r_running(r) || slot < OBJECT_SLOTS || index >= OBJECT_SLOT_COUNT) {
+        return;
+    }
+    v2r_untimed_begin(r);
+    type = o_rd16(r, slot + SLOT_TYPE);
+    stage = o_rd16(r, V_STAGE);
+    kind = v2_flight_kind_of(stage, type);
+    f = &g_flyers[index].flight;
+    if (kind == V2_FLIGHT_NONE) {
+        v2_flight_reset(f);
+        v2r_untimed_end(r);
+        return;
+    }
+    if (g_flyers[index].type != type) {
+        v2_flight_reset(f);
+        g_flyers[index].type = type;
+    }
+    if (!f->flying) {
+        V2_LOGD("flight", "slot %u: type $%02X of scene %u flies (%s)", (unsigned)index, type,
+                stage, k_flight_names[kind]);
+    }
+    if (o_rd16(r, fields + F_MOVE_COUNT) == 0) {
+        moved_x = (int16_t)(uint16_t)v2r_d(r, 0); /* the move was due: the game's hop (D0, D1) */
+        moved_y = (int16_t)(uint16_t)v2r_d(r, 1);
+    }
+    direction = o_rd8(r, fields + F_DIRECTION);
+    speed = kind == V2_FLIGHT_SWOOP ? V2_FLIGHT_SWOOP_SPEED : o_rd8(r, fields + F_SPEED);
+    if (direction < 32) {
+        const uint32_t step = V_DIRECTIONS + direction * 4u;
+
+        hx = hop((int16_t)o_rd16(r, step), speed);
+        hy = hop((int16_t)o_rd16(r, step + 2), speed);
+    }
+    v2_flight_step(f, kind, hx, hy, o_rd8(r, fields + F_MOVE_PERIOD), &dx, &dy);
+    o_wr16(r, V_SCREEN_X, (uint16_t)(o_rd16(r, V_SCREEN_X) + dx - moved_x));
+    o_wr16(r, V_SCREEN_Y, (uint16_t)(o_rd16(r, V_SCREEN_Y) + dy - moved_y));
+    v2r_untimed_end(r);
+}
+
+void gameplay_object_spawned(uint32_t slot)
+{
+    const uint32_t index = (slot - OBJECT_SLOTS) / OBJECT_SLOT_SIZE;
+
+    if (slot >= OBJECT_SLOTS && index < OBJECT_SLOT_COUNT) {
+        v2_flight_reset(&g_flyers[index].flight);
+        g_flyers[index].type = 0;
+    }
 }
 
 /*

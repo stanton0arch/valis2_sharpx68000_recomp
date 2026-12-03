@@ -15,6 +15,7 @@
  *    and tested against Yuko.
  *  - Yuko acts on her own (yuko.h).
  */
+#include "valis2/gameplay.h"
 #include "valis2/objects.h"
 #include "valis2/scenery.h"
 
@@ -484,6 +485,7 @@ static void enemy_act(v2r_ctx *r)
             object_hold(r);
         } else {
             object_move(r);
+            gameplay_enemy_moved(r, fields); /* the enhanced flight of a flyer */
         }
     }
     if (!ends) {

@@ -14,6 +14,7 @@
 #include "test.h"
 #include "valis2/act.h"
 #include "valis2/ending.h"
+#include "valis2/flight.h"
 #include "valis2/game.h"
 #include "valis2/gameplay.h"
 #include "valis2/jump.h"
@@ -291,6 +292,175 @@ static void test_camera(void)
     camera_settles(&c, 0, 6, true, 100, &bounded);
     CHECK(bounded && c.bottom == V2_CAMERA_FALL);
     CHECK(c.right == V2_CAMERA_LOOK_RIGHT); /* a fall straight down leaves the look as it was */
+}
+
+/* What a flyer did: the dots it moved, the largest of a frame on an axis. */
+typedef struct flight_path {
+    int x;
+    int y;
+    int largest;
+} flight_path;
+
+/* FRAMES frames of a flyer whose script hops HX, HY every PERIOD frames, added to P. */
+static void flight_run(v2_flight *f, v2_flight_kind kind, int hx, int hy, unsigned period,
+                       int frames, flight_path *p)
+{
+    for (int i = 0; i < frames; ++i) {
+        int dx;
+        int dy;
+
+        v2_flight_step(f, kind, hx, hy, period, &dx, &dy);
+        p->x += dx;
+        p->y += dy;
+        dx = dx < 0 ? -dx : dx;
+        dy = dy < 0 ? -dy : dy;
+        if (dx > p->largest) {
+            p->largest = dx;
+        }
+        if (dy > p->largest) {
+            p->largest = dy;
+        }
+    }
+}
+
+/* A new flyer, and nothing done yet. */
+static void flight_start(v2_flight *f, flight_path *p)
+{
+    v2_flight_reset(f);
+    p->x = 0;
+    p->y = 0;
+    p->largest = 0;
+}
+
+/* True when the velocity went from A to B by a turn of about one of the 32 directions at most. */
+static bool flight_turn_small(int ax, int ay, int bx, int by)
+{
+    const double dot = (double)ax * bx + (double)ay * by;
+    const double a = (double)ax * ax + (double)ay * ay;
+    const double b = (double)bx * bx + (double)by * by;
+
+    if (a == 0 || b == 0) {
+        return true;
+    }
+    return dot > 0 && dot * dot >= 0.95 * a * b; /* cos 12.9 degrees, squared */
+}
+
+/* The enhanced flight of the flying enemies. */
+static void test_flight(void)
+{
+    v2_flight f;
+    flight_path p;
+    int frames;
+
+    /* The flyers by scene and type; the bosses' scenes and the others keep their hops. */
+    CHECK(v2_flight_kind_of(2, 0x32) == V2_FLIGHT_SMOOTH &&
+          v2_flight_kind_of(2, 0x33) == V2_FLIGHT_PURSUE);
+    CHECK(v2_flight_kind_of(4, 0x32) == V2_FLIGHT_SMOOTH &&
+          v2_flight_kind_of(10, 0x4B) == V2_FLIGHT_SMOOTH);
+    CHECK(v2_flight_kind_of(16, 0x35) == V2_FLIGHT_SWOOP &&
+          v2_flight_kind_of(20, 0x39) == V2_FLIGHT_SWOOP);
+    CHECK(v2_flight_kind_of(19, 0x38) == V2_FLIGHT_PURSUE &&
+          v2_flight_kind_of(14, 0x35) == V2_FLIGHT_SMOOTH);
+    CHECK(v2_flight_kind_of(1, 0x32) == V2_FLIGHT_NONE &&
+          v2_flight_kind_of(3, 0x32) == V2_FLIGHT_NONE);
+    CHECK(v2_flight_kind_of(9, 0x3E) == V2_FLIGHT_NONE &&
+          v2_flight_kind_of(12, 0x40) == V2_FLIGHT_NONE);
+    CHECK(v2_flight_kind_of(16, 0x38) == V2_FLIGHT_NONE &&
+          v2_flight_kind_of(4, 0x53) == V2_FLIGHT_NONE);
+
+    /* A hop spread over its period, from the first frame: 12 hops of 6 dots every 4 frames. */
+    flight_start(&f, &p);
+    flight_run(&f, V2_FLIGHT_SMOOTH, 6, 0, 4, 48, &p);
+    CHECK(p.x == 72 && p.y == 0 && p.largest == 2);
+    flight_start(&f, &p);
+    flight_run(&f, V2_FLIGHT_SMOOTH, -6, 0, 4, 48, &p);
+    CHECK(p.x == -72 && p.y == 0 && p.largest == 2);
+    /* A period of 0 or 1: every frame. */
+    flight_start(&f, &p);
+    flight_run(&f, V2_FLIGHT_SMOOTH, 0, 5, 0, 10, &p);
+    CHECK(p.x == 0 && p.y == 50 && p.largest == 5);
+
+    /* A diagonal as fast as an axis: 8, 8 every 2 frames goes 4 dots a frame (2.83 an axis). */
+    flight_start(&f, &p);
+    flight_run(&f, V2_FLIGHT_SMOOTH, 8, 8, 2, 100, &p);
+    CHECK(p.x >= 281 && p.x <= 284 && p.y == p.x && p.largest == 3);
+    /* The swoopers keep the game's diagonals: 4, 4 a frame. */
+    flight_start(&f, &p);
+    flight_run(&f, V2_FLIGHT_SWOOP, 4, -4, 1, 10, &p);
+    CHECK(p.x == 40 && p.y == -40);
+
+    /* A turn back: the velocity eases round, 9/10 of the way in about ten frames. */
+    flight_start(&f, &p);
+    flight_run(&f, V2_FLIGHT_SMOOTH, 4, 0, 1, 20, &p);
+    CHECK(p.x == 80 && f.vx == 4 * V2_FLIGHT_ONE);
+    {
+        bool gentle = true;
+
+        frames = 0;
+        while (f.vx > -4 * V2_FLIGHT_ONE + 8 * V2_FLIGHT_ONE / 10 && frames < 100) {
+            const int before = f.vx;
+            int dx;
+            int dy;
+
+            v2_flight_step(&f, V2_FLIGHT_SMOOTH, -4, 0, 1, &dx, &dy);
+            if (before - f.vx > 8 * V2_FLIGHT_ONE * V2_FLIGHT_EASE / 256 + 1 || f.vx > before) {
+                gentle = false;
+            }
+            ++frames;
+        }
+        CHECK(gentle && frames >= 9 && frames <= 13);
+        flight_run(&f, V2_FLIGHT_SMOOTH, -4, 0, 1, 40, &p);
+        CHECK(f.vx == -4 * V2_FLIGHT_ONE && f.vy == 0);
+    }
+    /* A square turn: never faster than the script on an axis. */
+    flight_start(&f, &p);
+    flight_run(&f, V2_FLIGHT_SMOOTH, 8, 0, 2, 10, &p);
+    flight_run(&f, V2_FLIGHT_SMOOTH, 0, 8, 2, 40, &p);
+    CHECK(p.largest == 4 && f.vx == 0 && f.vy == 4 * V2_FLIGHT_ONE);
+    /* Stopped: it eases to a standstill and stays there. */
+    flight_run(&f, V2_FLIGHT_SMOOTH, 0, 0, 2, 50, &p);
+    CHECK(f.vx == 0 && f.vy == 0);
+    {
+        const flight_path still = p;
+
+        flight_run(&f, V2_FLIGHT_SMOOTH, 0, 0, 2, 10, &p);
+        CHECK(p.x == still.x && p.y == still.y);
+    }
+
+    /* A pursuer: 3 dots a frame at most, whatever its script's speed. */
+    flight_start(&f, &p);
+    flight_run(&f, V2_FLIGHT_PURSUE, 8, 8, 1, 20, &p);
+    CHECK(f.vx * f.vx + f.vy * f.vy <=
+          V2_FLIGHT_PURSUE_MAX * V2_FLIGHT_PURSUE_MAX + 2 * V2_FLIGHT_ONE);
+    CHECK(f.vx * f.vx + f.vy * f.vy >= (V2_FLIGHT_PURSUE_MAX - 4) * (V2_FLIGHT_PURSUE_MAX - 4));
+    CHECK(p.largest == 3 && p.x >= 40 && p.x <= 43 && p.y == p.x);
+    /* Aimed the other way at once: it turns by one direction at most a frame. */
+    {
+        bool small = true;
+
+        frames = 0;
+        while (frames < 60 && !(f.vx < 0 && f.vy < 0 && f.vx == f.vy)) {
+            const int ax = f.vx;
+            const int ay = f.vy;
+            int dx;
+            int dy;
+
+            v2_flight_step(&f, V2_FLIGHT_PURSUE, -8, -8, 1, &dx, &dy);
+            if (!flight_turn_small(ax, ay, f.vx, f.vy)) {
+                small = false;
+            }
+            ++frames;
+        }
+        CHECK(small && frames >= 16 && frames <= 18);
+        CHECK(f.vx * f.vx + f.vy * f.vy <=
+              V2_FLIGHT_PURSUE_MAX * V2_FLIGHT_PURSUE_MAX + 2 * V2_FLIGHT_ONE);
+    }
+    /* Reached (no direction): it slows down to a stop. */
+    flight_run(&f, V2_FLIGHT_PURSUE, 0, 0, 1, 60, &p);
+    CHECK(f.vx == 0 && f.vy == 0);
+    /* A new object in the slot: its own flight. */
+    v2_flight_reset(&f);
+    CHECK(!f.flying && f.vx == 0 && f.vy == 0 && f.fx == 0 && f.fy == 0);
 }
 
 /* The reads of a direction held (or of none) the music mode goes to another song at. */
@@ -572,6 +742,7 @@ void test_valis2(void)
     }
     test_jump();
     test_camera();
+    test_flight();
     test_music_mode();
     test_title_music();
 }

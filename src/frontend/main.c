@@ -250,8 +250,9 @@ static void print_usage(void)
         "                     at once, rise and fall under a gravity, are steered in the\n"
         "                     air and cut short by letting up go; the enemies carry her\n"
         "                     only from above; the screen shows more ahead of her and,\n"
-        "                     as she falls, below her (the rewritten routines running);\n"
-        "                     classic: the game's own play\n"
+        "                     as she falls, below her; the flying enemies glide and\n"
+        "                     turn round (the rewritten routines running); classic:\n"
+        "                     the game's own play\n"
         "  --stage N          the main program starts at stage N, 1 to 9 or 13 to 16 (its\n"
         "                     own development feature; acts 1 to 6 begin at stages 1, 4,\n"
         "                     7, 9, 13 and 16)\n"
@@ -2029,7 +2030,7 @@ static void set_gameplay(session *s, bool enhanced, const char *how)
     V2_LOGI(LOG_TAG, "gameplay%s: %s", how,
             s->enhanced ? "enhanced (Yuko's jumps under a gravity, steered in the air, cut short "
                           "by letting up go; enemies carry her only from above; the camera looks "
-                          "ahead and down)"
+                          "ahead and down; flying enemies glide and turn round)"
             : enhanced  ? "classic (the enhanced gameplay needs the rewritten routines running)"
                         : "classic (the game's own play)");
 }

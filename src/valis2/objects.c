@@ -335,6 +335,7 @@ static void object_spawn_from(v2r_ctx *r, uint32_t slot, uint16_t count)
         }
     }
     o_wr32(r, V_SPAWNED, slot);
+    gameplay_object_spawned(slot);
     o_wr16(r, slot + SLOT_TYPE, o_rd16(r, V_SPAWN_TYPE));
     o_wr16(r, slot + SLOT_STEP, 0);
     fields = slot + SLOT_FIELDS;
