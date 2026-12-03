@@ -1815,14 +1815,23 @@ static void language_script_report(void *context, const char *file, unsigned lin
 }
 
 /*
- * The characters of the language's dialogue with no code in the game's set
- * (lang/glyphs.h): their glyphs put in the character ROM, from the fonts.
+ * The characters of the language with no code in the game's set
+ * (lang/glyphs.h): their glyphs put in the character ROM, from the fonts, in
+ * the cells of the codes they were given (dialogue, console, full-width).
  */
 static void start_glyphs(session *s)
 {
     uint32_t code_points[V2_GLYPH_CODES];
     uint8_t codes[V2_GLYPH_CODES];
-    const size_t count = v2_glyphs_used(code_points, codes, V2_GLYPH_CODES);
+    uint32_t console_points[V2_GLYPH_CONSOLE_CODES];
+    uint8_t console_codes[V2_GLYPH_CONSOLE_CODES];
+    uint32_t full_points[V2_GLYPH_FULL_CODES];
+    uint16_t full_codes[V2_GLYPH_FULL_CODES];
+    const size_t dialogue = v2_glyphs_used(code_points, codes, V2_GLYPH_CODES);
+    const size_t console =
+        v2_glyphs_console_used(console_points, console_codes, V2_GLYPH_CONSOLE_CODES);
+    const size_t full = v2_glyphs_full_used(full_points, full_codes, V2_GLYPH_FULL_CODES);
+    const size_t count = dialogue + console + full;
     char dir[PATH_CAPACITY];
     unsigned placed;
 
@@ -1837,10 +1846,14 @@ static void start_glyphs(session *s)
                 count);
         return;
     }
-    placed = v2_cgrom_add_extra_half(s->machine.cgrom, dir, code_points, codes, count);
-    V2_LOGI(LOG_TAG, "glyphs: %zu characters of the language with no code in the game's set, %u "
-                     "of them drawn from the fonts of %s",
-            count, placed, dir);
+    placed = v2_cgrom_add_extra_half(s->machine.cgrom, dir, code_points, codes, dialogue) +
+             v2_cgrom_add_extra_half(s->machine.cgrom, dir, console_points, console_codes,
+                                     console) +
+             v2_cgrom_add_extra_full(s->machine.cgrom, dir, full_points, full_codes, full);
+    V2_LOGI(LOG_TAG, "glyphs: %zu characters of the language with no code in the game's set "
+                     "(%zu in the dialogue, %zu printed, %zu full-width), %u of them drawn from "
+                     "the fonts of %s",
+            count, dialogue, console, full, placed, dir);
 }
 
 /*

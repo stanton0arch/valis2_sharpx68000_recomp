@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.29)
 
 project(valis2_recomp
-    VERSION 0.40.0
+    VERSION 0.41.0
     DESCRIPTION "Native recompilation of Valis II for the Sharp X68000"
     LANGUAGES C CXX)
 
@@ -108,6 +108,9 @@ add_custom_target(valis2_package
     VERBATIM)
 if(TARGET valis2_languages)
     add_dependencies(valis2_package valis2_languages)
+endif()
+if(TARGET valis2_extra_languages)
+    add_dependencies(valis2_package valis2_extra_languages)
 endif()
 if(TARGET valis2_artwork)
     add_dependencies(valis2_package valis2_artwork)

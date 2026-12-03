@@ -439,33 +439,57 @@ done:
 typedef struct extra_context {
     uint8_t *image;
     const uint32_t *code_points;
-    const uint8_t *codes;
+    const uint8_t *half_codes;  /* half-width codes, or NULL */
+    const uint16_t *full_codes; /* Shift-JIS codes, or NULL */
     size_t count;
     unsigned placed;
 } extra_context;
+
+/* An 8x16 glyph put in the middle of a 16x16 cell (dots 4 to 11), as the ROM's full-width letters. */
+static void render_in_full_cell(uint8_t *cell, const v2_bdf_font *font, const v2_bdf_glyph *g)
+{
+    uint8_t half[16];
+
+    render_glyph(half, 8, 1, font, g);
+    for (unsigned row = 0; row < 16; ++row) {
+        cell[2u * row] = (uint8_t)(half[row] >> 4);
+        cell[2u * row + 1u] = (uint8_t)(half[row] << 4);
+    }
+}
 
 static void place_extra(void *context, const v2_bdf_font *font, const v2_bdf_glyph *g)
 {
     extra_context *c = context;
 
     for (size_t i = 0; i < c->count; ++i) {
-        if (g->encoding >= 0 && (uint32_t)g->encoding == c->code_points[i]) {
-            render_glyph(c->image + V2_CGROM_HALF16 + (unsigned)c->codes[i] * 16u, 8, 1, font, g);
+        if (g->encoding < 0 || (uint32_t)g->encoding != c->code_points[i]) {
+            continue;
+        }
+        if (c->half_codes != NULL) {
+            render_glyph(c->image + V2_CGROM_HALF16 + (unsigned)c->half_codes[i] * 16u, 8, 1, font,
+                         g);
             ++c->placed;
+        } else {
+            unsigned index;
+
+            if (v2_cgrom_full16_index(v2_sjis_to_jis(c->full_codes[i]), &index)) {
+                render_in_full_cell(c->image + V2_CGROM_FULL16 + index * 32u, font, g);
+                ++c->placed;
+            }
         }
     }
 }
 
-unsigned v2_cgrom_add_extra_half(uint8_t *image, const char *dir, const uint32_t *code_points,
-                                 const uint8_t *codes, size_t count)
+/* The glyphs of c->code_points placed from the best 8x16 Latin font of a directory. */
+static unsigned add_extra(const char *dir, extra_context *c)
 {
     listing *files = calloc(1, sizeof *files);
     candidate best;
-    extra_context c = {image, code_points, codes, count, 0};
     char path[V2_PATH_CAPACITY];
     uint8_t *data = NULL;
     size_t size = 0;
     v2_bdf_font font;
+    const size_t count = c->count;
 
     memset(&best, 0, sizeof best);
     if (files == NULL || count == 0 || !v2_fs_list_dir(dir, collect_bdf, files)) {
@@ -492,7 +516,23 @@ unsigned v2_cgrom_add_extra_half(uint8_t *image, const char *dir, const uint32_t
         !v2_fs_read_file(path, 64u * 1024u * 1024u, &data, &size)) {
         return 0;
     }
-    v2_bdf_parse((const char *)data, size, &font, place_extra, &c);
+    v2_bdf_parse((const char *)data, size, &font, place_extra, c);
     free(data);
-    return c.placed;
+    return c->placed;
+}
+
+unsigned v2_cgrom_add_extra_half(uint8_t *image, const char *dir, const uint32_t *code_points,
+                                 const uint8_t *codes, size_t count)
+{
+    extra_context c = {image, code_points, codes, NULL, count, 0};
+
+    return add_extra(dir, &c);
+}
+
+unsigned v2_cgrom_add_extra_full(uint8_t *image, const char *dir, const uint32_t *code_points,
+                                 const uint16_t *codes, size_t count)
+{
+    extra_context c = {image, code_points, NULL, codes, count, 0};
+
+    return add_extra(dir, &c);
 }

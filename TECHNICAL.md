@@ -69,6 +69,7 @@ The build takes these locations from CMake cache variables (`-DNAME=VALUE`):
 |---|---|---|
 | `V2_ROM_DIR` | `rom` | the disk images (`*.dim`) the native code and the languages are made from |
 | `V2_TRANSLATION_PATCH` | `docs/traduction/Mugen Senshi Valis II Jap-Eng Translation.ips` | the English translation patch the English language is written from (without it, Japanese only) |
+| `V2_EXTRA_LANG_DIR` | `lang` | further languages made by hand, a directory each with its `language.txt`, copied next to the executables (`bin/lang/`) and into the folder ready to play (see [Languages](#languages)) |
 | `V2_MENU_PICTURE` | `artwork/title.png` (the game's box art) | the picture at the top of the start menu (PNG, with transparency), copied beside the executables as `artwork/title.png` (without it, the menu shows the game's name) |
 | `V2_FONT_DIR` | `third_party/bdf` | the BDF fonts copied into the folder ready to play |
 | `V2_SDL3_DIR` | `third_party/SDL3-3.4.20` | the SDL3 development package |
@@ -486,8 +487,31 @@ scripts (`src/lang/scripts.c`), and its dialogue may be drawn half-width as the
 translation draws it, with its own codes, in text VRAM (the cutscenes, the
 opening's subtitles) or in sprites (the visual scenes, the ending's subtitles
 and ticker). A character the game's character set lacks (an accented letter)
-may be used in that dialogue: it gets one of 20 unused codes, its glyph drawn
-from the bitmap fonts into the character ROM (`src/lang/glyphs.c`).
+may be used in any text, and gets a code the game's own texts never use
+(`src/lang/glyphs.c`), from one of three sets by the way the text is drawn:
+
+| Set | Codes | Texts |
+|---|---|---|
+| half-width dialogue | 20 control codes (`$0C`, `$0E`-`$1F`, `$7F`) | the scripts' dialogue, the subtitles, the ticker |
+| console | 18 bytes the console draws as one half-width character (`$80`, `$A0`, `$F0`-`$FF`) | the main program's printed texts (the messages over the action, the developer menu) |
+| full-width | 66 Cyrillic codes of JIS row 7 (`$8440`-`$8491`) | the main program's written texts and records (its windows, the equipment screen), the cast of the ending |
+
+A code is given when a language's text first needs it; at the start of each
+session the glyphs of the codes given are drawn from the ISO 8859-1 bitmap
+font (8×16) into the character ROM, in the half-width cell of the code or in
+the middle of its full-width cell (`v2_cgrom_add_extra_half`,
+`v2_cgrom_add_extra_full`). A character without a glyph in that font (the
+ligature œ), or past the room of its set, is drawn as a question mark and
+reported in the log.
+
+Further languages are made by hand from those two (a copy of `en` whose quoted
+texts are translated, see `lang/README.txt` next to the executable), in a
+directory of `lang/` at the root of the sources (or of `V2_EXTRA_LANG_DIR`)
+named by the language's code, its `language.txt` in it. The build copies each
+next to the executables (`bin/lang/<code>/`), from where the folder ready to
+play takes it, and the menu offers it with the others; `ja` and `en` are never
+taken from there. Like the others they hold the game's texts and are never
+versioned (the root `lang/` is ignored by git).
 
 The patch packs its English into `VAL1.Z` (HLZD, see `tools/lang/hlzd.h`): an
 archive of the original main program, its changes, code of its own, the English

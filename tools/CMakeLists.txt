@@ -87,3 +87,38 @@ if(V2_LANG_IMAGES)
         VERBATIM)
     add_custom_target(valis2_languages ALL DEPENDS ${lang_outputs})
 endif()
+
+# Languages made by hand from those (a directory per language, its language.txt in it), copied
+# next to the executable; never versioned either, for the same reason. The two written above
+# are not taken from there.
+set(V2_EXTRA_LANG_DIR "${PROJECT_SOURCE_DIR}/lang"
+    CACHE PATH "Directory of further languages (one directory each) copied next to the game")
+file(GLOB extra_langs LIST_DIRECTORIES true CONFIGURE_DEPENDS "${V2_EXTRA_LANG_DIR}/*")
+set(extra_lang_outputs "")
+set(extra_lang_codes "")
+foreach(dir IN LISTS extra_langs)
+    get_filename_component(code "${dir}" NAME)
+    if(NOT IS_DIRECTORY "${dir}" OR NOT EXISTS "${dir}/language.txt" OR code STREQUAL "ja" OR
+       code STREQUAL "en")
+        continue()
+    endif()
+    list(APPEND extra_lang_codes "${code}")
+    file(GLOB_RECURSE files CONFIGURE_DEPENDS "${dir}/*")
+    foreach(file IN LISTS files)
+        file(RELATIVE_PATH relative "${V2_EXTRA_LANG_DIR}" "${file}")
+        set(out "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/lang/${relative}")
+        get_filename_component(out_dir "${out}" DIRECTORY)
+        add_custom_command(
+            OUTPUT "${out}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${out_dir}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${file}" "${out}"
+            DEPENDS "${file}"
+            VERBATIM)
+        list(APPEND extra_lang_outputs "${out}")
+    endforeach()
+endforeach()
+if(extra_lang_outputs)
+    add_custom_target(valis2_extra_languages ALL DEPENDS ${extra_lang_outputs}
+        COMMENT "Copying the further languages")
+    message(STATUS "Further languages: ${extra_lang_codes} (${V2_EXTRA_LANG_DIR})")
+endif()

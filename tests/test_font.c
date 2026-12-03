@@ -269,6 +269,21 @@ static void test_font_directory(void)
         CHECK(strstr(report.source, "another16.bdf") == NULL);
         CHECK(image[3 * 94 * 32] == 0x80);
         CHECK(image[V2_CGROM_HALF16 + 65 * 16 + 2] == 0x7E); /* JIS X 0201 before ISO 8859-1 */
+        /* Characters with no code: in a chosen 8x16 cell, or in the middle of a 16x16 one. */
+        {
+            const uint32_t eacute[2] = {0xE9, 0x2603};
+            const uint8_t half_codes[2] = {0x0E, 0x0F};
+            const uint16_t full_codes[2] = {0x8440, 0x8441};
+            unsigned index = 0;
+
+            CHECK(v2_cgrom_add_extra_half(image, dir, eacute, half_codes, 2) == 1);
+            CHECK(image[V2_CGROM_HALF16 + 0x0E * 16] == 0xFF &&
+                  image[V2_CGROM_HALF16 + 0x0F * 16] == 0);
+            CHECK(v2_cgrom_full16_index(v2_sjis_to_jis(0x8440), &index) && index == 6 * 94);
+            CHECK(v2_cgrom_add_extra_full(image, dir, eacute, full_codes, 2) == 1);
+            CHECK(image[index * 32] == 0x0F && image[index * 32 + 1] == 0xF0 &&
+                  image[index * 32 + 2] == 0 && image[index * 32 + 31] == 0);
+        }
     }
     free(other);
     free(bold);

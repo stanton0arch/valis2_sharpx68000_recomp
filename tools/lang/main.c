@@ -1295,10 +1295,16 @@ static const char k_readme[] =
     "numbers) and the dialogue between quotes (see the head of those files).\n"
     "\n"
     "A character the game's character set lacks (an accented letter...) may be\n"
-    "used in the dialogue of the scripts, the subtitles and the ticker: the game\n"
-    "draws it from the bitmap fonts, up to 20 such characters in all. Elsewhere\n"
-    "(val1.txt, the cast) it is shown as a question mark.\n"
-    "\n"
+    "used in every text: the game draws it from the bitmap fonts (ISO 8859-1\n"
+    "only: no oe ligature). There is room for 20 such characters in the dialogue\n"
+    "of the scripts, the subtitles and the ticker, 18 in the console texts of\n"
+    "val1.txt (printed, lines, list) and 66 in its full-width texts (written,\n"
+    "records) and the cast. Past that, or without a glyph in the font, a\n"
+    "character is shown as a question mark, and the log tells which.\n"
+    "\n";
+
+/* Two literals: one would pass the length a C compiler has to support. */
+static const char k_readme_texts[] =
     "The texts\n"
     "---------\n"
     "\n"
@@ -1334,9 +1340,12 @@ static const char k_readme[] =
 static bool write_readme(const char *root)
 {
     char path[V2_PATH_CAPACITY];
+    char text[sizeof k_readme + sizeof k_readme_texts];
 
+    memcpy(text, k_readme, sizeof k_readme - 1);
+    memcpy(text + sizeof k_readme - 1, k_readme_texts, sizeof k_readme_texts);
     return v2_path_join(path, sizeof path, root, "README.txt") &&
-           v2_fs_write_file(path, k_readme, sizeof k_readme - 1);
+           v2_fs_write_file(path, text, sizeof k_readme + sizeof k_readme_texts - 2);
 }
 
 /* ---------------------------------------------------------------------------------------------

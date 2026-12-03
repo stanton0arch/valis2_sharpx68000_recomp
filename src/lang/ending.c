@@ -392,8 +392,15 @@ static void encode_credits(const v2_lang_entry *e, buffer *out, v2_ending_report
 
             at += v2_utf8_decode(s + at, n - at, &cp);
             if (v2_sjis_encode(v2_full_width(cp), bytes) != 2) {
-                say(report, context, e, "a character with no full-width form: '？' instead");
-                v2_sjis_encode(0xFF1F, bytes);
+                const uint16_t code = cp != V2_UNICODE_REPLACEMENT ? v2_glyph_full_code(cp) : 0;
+
+                if (code != 0) {
+                    bytes[0] = (uint8_t)(code >> 8); /* a code of its own (glyphs.h) */
+                    bytes[1] = (uint8_t)code;
+                } else {
+                    say(report, context, e, "a character with no full-width form: '？' instead");
+                    v2_sjis_encode(0xFF1F, bytes);
+                }
             }
             put(out, bytes, 2);
         }

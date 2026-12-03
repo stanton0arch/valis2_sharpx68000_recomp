@@ -491,6 +491,69 @@ static void test_glyphs(void)
         CHECK(half && size == 6 && memcmp(bytes, "?\"\x0E\"\r\n", 6) == 0);
         free(bytes);
     }
+    /* The console's codes and the full-width ones: sets of their own. */
+    v2_glyphs_reset();
+    {
+        uint32_t points[V2_GLYPH_FULL_CODES];
+        uint16_t full[V2_GLYPH_FULL_CODES];
+
+        CHECK(v2_glyph_console_code(0xE9) == 0xF0 && v2_glyph_console_code(0xE0) == 0xF1);
+        CHECK(v2_glyph_console_in_use(0xF1) && !v2_glyph_console_in_use(0xF2) &&
+              v2_glyph_console_code('a') == 0 && !v2_glyph_in_use(0x0E));
+        CHECK(v2_glyphs_console_used(points, codes, V2_GLYPH_CONSOLE_CODES) == 2 &&
+              points[1] == 0xE0 && codes[1] == 0xF1);
+        CHECK(v2_glyph_full_code(0xC9) == 0x8440 && v2_glyph_full_code(0xE9) == 0x8441);
+        for (uint32_t cp = 0x100; cp < 0x200; ++cp) {
+            (void)v2_glyph_full_code(cp);
+            (void)v2_glyph_console_code(cp);
+        }
+        CHECK(v2_glyphs_full_used(points, full, V2_GLYPH_FULL_CODES) == V2_GLYPH_FULL_CODES &&
+              full[32] == 0x8460 && full[33] == 0x8470 && full[47] == 0x847E &&
+              full[48] == 0x8480 && full[65] == 0x8491 && v2_glyph_full_code(0x300) == 0);
+        CHECK(v2_glyphs_console_used(points, codes, V2_GLYPH_CONSOLE_CODES) ==
+                  V2_GLYPH_CONSOLE_CODES &&
+              codes[15] == 0xFF && codes[16] == 0x80 && codes[17] == 0xA0);
+    }
+    /* Texts of the main program: full-width codes in windows, console codes when printed. */
+    v2_glyphs_reset();
+    {
+        const v2_text *ask = &v2_texts[V2_TEXT_MENU_START];
+        const v2_text *message = &v2_texts[V2_TEXT_MESSAGE_FIRST + 1];
+        const v2_text *on = &v2_texts[V2_TEXT_DEVELOPER_ON];
+        char *ask_lines[] = {"\xC3\xA9t\xC3\xA9"};
+        char *message_lines[] = {"\xC3\xA0 l'\xC3\xA9"};
+        char *on_lines[] = {"\xC3\xA9t\xC3\xA9!"};
+        v2_lang_entry e;
+        v2_text_bytes b;
+        unsigned reports = 0;
+
+        entry_of(&e, ask_lines, 1);
+        CHECK(v2_text_encode(ask, &e, &b, report_text, &reports) && reports == 0);
+        CHECK(b.size == 3 * 2 + 2 && memcmp(b.data, "\x84\x40\x82\x94\x84\x40", 6) == 0);
+        v2_text_bytes_free(&b);
+        entry_of(&e, message_lines, 1);
+        CHECK(v2_text_encode(message, &e, &b, report_text, &reports) && reports == 0);
+        CHECK(memcmp(b.data, "\xF0 l'\xF1 ", 6) == 0 && b.data[30] == 0);
+        v2_text_bytes_free(&b);
+        /* Cut to 3 characters, a console code counted as one. */
+        entry_of(&e, on_lines, 1);
+        CHECK(v2_text_encode(on, &e, &b, report_text, &reports) && reports == 1);
+        CHECK(b.size == 4 && memcmp(b.data, "\xF1t\xF1", 4) == 0);
+        v2_text_bytes_free(&b);
+    }
+    /* The cast: a full-width code of its own. */
+    v2_glyphs_reset();
+    {
+        static const char text[] = "credits =\n    \"\xC3\x89t\xC3\xA9\"\n";
+        v2_lang_file f;
+        v2_ending_data d;
+
+        CHECK(v2_lang_file_parse(&f, "ending.txt", text, sizeof text - 1, NULL, NULL));
+        CHECK(v2_ending_encode(&f, &d, NULL, NULL));
+        CHECK(d.credits_size >= 6 && memcmp(d.credits, "\x84\x40\x82\x94\x84\x41", 6) == 0);
+        v2_ending_data_free(&d);
+        v2_lang_file_free(&f);
+    }
     v2_glyphs_reset();
 }
 

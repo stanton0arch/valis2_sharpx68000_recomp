@@ -77,4 +77,12 @@ unsigned v2_cgrom_add_bdf(uint8_t *image, const char *text, size_t size);
 unsigned v2_cgrom_add_extra_half(uint8_t *image, const char *dir, const uint32_t *code_points,
                                  const uint8_t *codes, size_t count);
 
+/*
+ * The same in the 16x16 cells of chosen full-width codes (codes[i], Shift-JIS,
+ * for code_points[i]): the 8x16 glyph put in the middle of the cell, where the
+ * ROM's full-width letters are drawn. A code with no 16x16 cell is left out.
+ */
+unsigned v2_cgrom_add_extra_full(uint8_t *image, const char *dir, const uint32_t *code_points,
+                                 const uint16_t *codes, size_t count);
+
 #endif

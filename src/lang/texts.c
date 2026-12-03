@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "lang/glyphs.h"
 #include "lang/sjis.h"
 
 enum {
@@ -336,8 +337,10 @@ static void say(v2_text_report report, void *context, const v2_text *t, const v2
 /*
  * One line of a language entry encoded into b: full-width when asked (the
  * writer's characters), every character in two bytes when `double_only`; the
- * fields of a written text recorded. Returns false when a character could not
- * be encoded (it was replaced).
+ * fields of a written text recorded. A character the game's set has no code
+ * for takes a code of its own (glyphs.h): a full-width one, or a byte of the
+ * console's. Returns false when a character could not be encoded (it was
+ * replaced).
  */
 static bool encode_line(const v2_text *t, const char *line, bool full_width, bool double_only,
                         buffer *b, size_t field_offset[V2_TEXT_FIELDS], bool field_seen[])
@@ -374,6 +377,23 @@ static bool encode_line(const v2_text *t, const char *line, bool full_width, boo
             cp = v2_full_width(cp);
         }
         n = cp == V2_UNICODE_REPLACEMENT ? 0 : v2_sjis_encode(cp, out);
+        if (n == 0 && cp != V2_UNICODE_REPLACEMENT) {
+            if (full_width) {
+                const uint16_t code = v2_glyph_full_code(cp);
+
+                if (code != 0) {
+                    put_word(b, code);
+                    continue;
+                }
+            } else if (!double_only) {
+                const uint8_t code = v2_glyph_console_code(cp);
+
+                if (code != 0) {
+                    put_byte(b, code);
+                    continue;
+                }
+            }
+        }
         if (n == 0 || (double_only && n != 2) || (full_width && n == 1 && cp >= 0x20)) {
             put_word(b, FULL_QUESTION);
             all = false;
@@ -384,14 +404,16 @@ static bool encode_line(const v2_text *t, const char *line, bool full_width, boo
     return all;
 }
 
-/* The bytes of b cut to at most `limit`, at a character's end. */
+/* The bytes of b cut to at most `limit`, at a character's end (a console code is one byte). */
 static void cut(buffer *b, size_t start, size_t limit)
 {
     size_t at = start;
 
     while (at < b->size) {
         uint32_t cp;
-        const size_t n = v2_sjis_decode(b->data + at, b->size - at, &cp);
+        const size_t n = v2_glyph_console_in_use(b->data[at])
+                             ? 1
+                             : v2_sjis_decode(b->data + at, b->size - at, &cp);
 
         if (at + n - start > limit) {
             break;

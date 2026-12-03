@@ -19,7 +19,9 @@ its five floppy disks.
   synthesised as on the machine (YM2151 FM music, ADPCM voices).
 - **English or Japanese**: texts, cutscenes, visual scenes and ending in
   English (from the 2009 fan translation), with subtitles added to the
-  opening and the ending; or the original Japanese.
+  opening and the ending; or the original Japanese. Further languages can be
+  made from the English files, their accented letters drawn from the fonts
+  (see [TECHNICAL.md](TECHNICAL.md#languages)).
 - **Game launcher**: each game keeps its own settings, cheats and saves.
   Continue takes a game up again exactly where it was left, shown with a
   picture of that moment.
