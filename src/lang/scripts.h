@@ -135,6 +135,15 @@ bool v2_scripts_install(const char *dir, const char *subtitles_dir, const v2_dis
                         uint8_t *memory, size_t memory_size, v2_script_report report, void *context,
                         v2_scripts_report *done);
 
+/*
+ * Puts one script, given as the text of its language file, in memory in place
+ * of the original, whatever the original is; the others stay as they were.
+ * False when memory is too short, the text cannot be encoded or the script is
+ * longer than the game has room for.
+ */
+bool v2_scripts_install_text(v2_script_id id, const char *text, uint8_t *memory,
+                             size_t memory_size);
+
 /* Back to the original scripts. */
 void v2_scripts_reset(void);
 

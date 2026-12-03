@@ -2,12 +2,17 @@
  * Host display built on the SDL renderer. The picture is uploaded to the
  * top-left corner of a streaming texture of the largest size once per
  * presented frame, and that part of the texture is drawn.
+ *
+ * The artwork is kept as read; whenever the screen shows it at a new size no
+ * larger than the file's, it is made smaller to that size (artwork.h) and
+ * drawn dot for dot; larger, the renderer scales the picture as read.
  */
 #include "frontend/display.h"
 
 #include <SDL3/SDL.h>
 
 #include "base/log.h"
+#include "frontend/artwork.h"
 
 #define LOG_TAG "video"
 
@@ -25,6 +30,15 @@ struct v2_display {
     int aspect_num;
     int aspect_den;
     bool vsync;
+
+    /* The artwork (NULL: none): as read, and made smaller to the size it last took. */
+    SDL_Texture *artwork;
+    uint32_t *artwork_pixels; /* 0xAARRGGBB */
+    int artwork_width;
+    int artwork_height;
+    SDL_Texture *artwork_shown;
+    int shown_width;
+    int shown_height;
 };
 
 static void log_displays(void)
@@ -239,6 +253,13 @@ void v2_display_destroy(v2_display *display)
     if (display->layer != NULL) {
         SDL_DestroyTexture(display->layer);
     }
+    if (display->artwork != NULL) {
+        SDL_DestroyTexture(display->artwork);
+    }
+    if (display->artwork_shown != NULL) {
+        SDL_DestroyTexture(display->artwork_shown);
+    }
+    SDL_free(display->artwork_pixels);
     if (display->renderer != NULL) {
         SDL_DestroyRenderer(display->renderer);
     }
@@ -248,9 +269,126 @@ void v2_display_destroy(v2_display *display)
     SDL_free(display);
 }
 
+bool v2_display_load_artwork(v2_display *display, const char *path, int *width, int *height)
+{
+    SDL_Surface *loaded = SDL_LoadPNG(path);
+    SDL_Surface *argb;
+    uint32_t *pixels;
+    SDL_Texture *texture;
+
+    if (loaded == NULL) {
+        V2_LOGW(LOG_TAG, "the start menu's picture %s cannot be read: %s", path, SDL_GetError());
+        return false;
+    }
+    argb = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_ARGB8888);
+    SDL_DestroySurface(loaded);
+    if (argb == NULL) {
+        V2_LOGW(LOG_TAG, "the start menu's picture %s: %s", path, SDL_GetError());
+        return false;
+    }
+    pixels = SDL_malloc((size_t)argb->w * (size_t)argb->h * sizeof *pixels);
+    texture = SDL_CreateTexture(display->renderer, SDL_PIXELFORMAT_ARGB8888,
+                                SDL_TEXTUREACCESS_STATIC, argb->w, argb->h);
+    if (pixels == NULL || texture == NULL) {
+        V2_LOGW(LOG_TAG, "the start menu's picture %s: no room for it (%dx%d)", path, argb->w,
+                argb->h);
+        SDL_free(pixels);
+        if (texture != NULL) {
+            SDL_DestroyTexture(texture);
+        }
+        SDL_DestroySurface(argb);
+        return false;
+    }
+    for (int y = 0; y < argb->h; ++y) {
+        SDL_memcpy(pixels + (size_t)y * (size_t)argb->w,
+                   (const Uint8 *)argb->pixels + (size_t)y * (size_t)argb->pitch,
+                   (size_t)argb->w * sizeof *pixels);
+    }
+    SDL_UpdateTexture(texture, NULL, pixels, argb->w * (int)sizeof *pixels);
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
+    if (display->artwork != NULL) {
+        SDL_DestroyTexture(display->artwork);
+    }
+    if (display->artwork_shown != NULL) {
+        SDL_DestroyTexture(display->artwork_shown);
+        display->artwork_shown = NULL;
+    }
+    SDL_free(display->artwork_pixels);
+    display->artwork = texture;
+    display->artwork_pixels = pixels;
+    display->artwork_width = argb->w;
+    display->artwork_height = argb->h;
+    display->shown_width = 0;
+    display->shown_height = 0;
+    *width = argb->w;
+    *height = argb->h;
+    V2_LOGI(LOG_TAG, "the start menu's picture: %s, %dx%d", path, argb->w, argb->h);
+    SDL_DestroySurface(argb);
+    return true;
+}
+
+/* The artwork made smaller to w x h (the texture kept until the size changes); false: cannot. */
+static bool artwork_at_size(v2_display *display, int w, int h)
+{
+    uint32_t *pixels;
+    SDL_Texture *texture = NULL;
+
+    if (display->artwork_shown != NULL && display->shown_width == w && display->shown_height == h) {
+        return true;
+    }
+    if (w > display->artwork_width || h > display->artwork_height) {
+        return false;
+    }
+    pixels = SDL_malloc((size_t)w * (size_t)h * sizeof *pixels);
+    if (pixels != NULL && v2_artwork_scale(display->artwork_pixels, display->artwork_width,
+                                           display->artwork_height, pixels, w, h)) {
+        texture = SDL_CreateTexture(display->renderer, SDL_PIXELFORMAT_ARGB8888,
+                                    SDL_TEXTUREACCESS_STATIC, w, h);
+        if (texture != NULL) {
+            SDL_UpdateTexture(texture, NULL, pixels, w * (int)sizeof *pixels);
+            SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+        }
+    }
+    SDL_free(pixels);
+    if (texture == NULL) {
+        return false;
+    }
+    if (display->artwork_shown != NULL) {
+        SDL_DestroyTexture(display->artwork_shown);
+    }
+    display->artwork_shown = texture;
+    display->shown_width = w;
+    display->shown_height = h;
+    V2_LOGD(LOG_TAG, "the start menu's picture made %dx%d", w, h);
+    return true;
+}
+
+/* The artwork at its place of the layer, the layer shown in dst. */
+static void draw_artwork(v2_display *display, const SDL_FRect *dst, const v2_display_place *at)
+{
+    const float sx = dst->w / (float)display->layer_width;
+    const float sy = dst->h / (float)display->layer_height;
+    const float x0 = SDL_roundf(dst->x + (float)at->x * sx);
+    const float y0 = SDL_roundf(dst->y + (float)at->y * sy);
+    const float x1 = SDL_roundf(dst->x + (float)(at->x + at->width) * sx);
+    const float y1 = SDL_roundf(dst->y + (float)(at->y + at->height) * sy);
+    const SDL_FRect rect = {x0, y0, x1 - x0, y1 - y0};
+
+    if (rect.w < 1.0f || rect.h < 1.0f) {
+        return;
+    }
+    if (artwork_at_size(display, (int)rect.w, (int)rect.h)) {
+        SDL_RenderTexture(display->renderer, display->artwork_shown, NULL, &rect);
+    } else {
+        SDL_RenderTexture(display->renderer, display->artwork, NULL, &rect);
+    }
+}
+
 void v2_display_present(v2_display *display, const uint32_t *pixels, int width, int height,
-                        int pitch, const uint32_t *layer, const char *const *overlay,
-                        int overlay_count)
+                        int pitch, const uint32_t *layer, const v2_display_place *artwork,
+                        const char *const *overlay, int overlay_count)
 {
     SDL_Renderer *renderer = display->renderer;
     SDL_Rect area;
@@ -282,6 +420,10 @@ void v2_display_present(v2_display *display, const uint32_t *pixels, int width, 
         }
         if (layer != NULL && display->layer != NULL) {
             SDL_RenderTexture(renderer, display->layer, NULL, &dst);
+        }
+        if (artwork != NULL && display->artwork != NULL && display->layer_width > 0 &&
+            display->layer_height > 0) {
+            draw_artwork(display, &dst, artwork);
         }
         draw_overlay(renderer, out_h, overlay, overlay_count);
     }

@@ -1,6 +1,7 @@
 # Makes the folder ready to play (the valis2_package target runs it with cmake -P): the game,
-# SDL3.dll, the disk images, the fonts, the languages, the licences and a README. It holds the
-# game's data and code translated from it: it is for its maker's own use, never to be passed on.
+# SDL3.dll, the disk images, the fonts, the languages, the start menu's picture (V2_ARTWORK_FILE,
+# when given), the licences and a README. It holds the game's data and code translated from it:
+# it is for its maker's own use, never to be passed on.
 #
 # What the player made there (save/, the log) is kept from one making to the next.
 
@@ -30,7 +31,7 @@ if(NOT EXISTS "${V2_LANG_DIR}/en/language.txt")
 endif()
 
 # What a previous making put there goes; the player's files stay.
-foreach(old rom fonts lang licenses)
+foreach(old rom fonts lang artwork licenses)
     file(REMOVE_RECURSE "${V2_PACKAGE_DIR}/${old}")
 endforeach()
 file(REMOVE "${V2_PACKAGE_DIR}/valis2.exe" "${V2_PACKAGE_DIR}/SDL3.dll"
@@ -73,6 +74,18 @@ file(COPY ${fonts} DESTINATION "${V2_PACKAGE_DIR}/fonts")
 # The languages.
 file(COPY "${V2_LANG_DIR}/" DESTINATION "${V2_PACKAGE_DIR}/lang")
 
+# The start menu's picture (without it, the menu shows the game's name).
+set(artwork_copied FALSE)
+if(DEFINED V2_ARTWORK_FILE AND NOT "${V2_ARTWORK_FILE}" STREQUAL "")
+    if(EXISTS "${V2_ARTWORK_FILE}")
+        file(MAKE_DIRECTORY "${V2_PACKAGE_DIR}/artwork")
+        file(COPY_FILE "${V2_ARTWORK_FILE}" "${V2_PACKAGE_DIR}/artwork/title.png")
+        set(artwork_copied TRUE)
+    else()
+        message(WARNING "${V2_ARTWORK_FILE} is not there: the start menu will show the game's name")
+    endif()
+endif()
+
 # The licences and credits of what the folder holds.
 set(licenses "${V2_PACKAGE_DIR}/licenses")
 file(MAKE_DIRECTORY "${licenses}")
@@ -100,6 +113,11 @@ endif()
 string(APPEND list_text
        "- rom/ and the code of valis2.exe translated from it: the game Mugen Senshi Valis II "
        "(Telenet, 1989), from its owner's own disk images; for that owner's use only\n")
+if(artwork_copied)
+    string(APPEND list_text
+           "- artwork/title.png: artwork of the game Mugen Senshi Valis II, belonging to its "
+           "rights holders; for the folder's owner's use only\n")
+endif()
 file(WRITE "${licenses}/README.txt" "${list_text}")
 
 configure_file("${V2_README}" "${V2_PACKAGE_DIR}/README.txt" @ONLY NEWLINE_STYLE CRLF)

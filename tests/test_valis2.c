@@ -18,6 +18,7 @@
 #include "valis2/gameplay.h"
 #include "valis2/jump.h"
 #include "valis2/scenery.h"
+#include "valis2/title_music.h"
 #include "valis2/valis2.h"
 #include "valis2/visual.h"
 #include "valis2/yuko.h"
@@ -292,6 +293,34 @@ static void test_camera(void)
     CHECK(c.right == V2_CAMERA_LOOK_RIGHT); /* a fall straight down leaves the look as it was */
 }
 
+/* The title screen's music: started once, over when its nine tracks have ended. */
+static void test_title_music(void)
+{
+    enum { RAM = 0x200000, PLAYING = 0x042CEC, ON = 0x042CEE, TRACKS = 0x0B583E };
+    static uint8_t ram[RAM];
+    const char *loop = strstr(v2_title_music_script, "MSTART(");
+
+    /* The song asked for without its loop, after the driver and its samples. */
+    CHECK(strncmp(v2_title_music_script, "TOKUSHU(8)\n", 11) == 0);
+    CHECK(loop != NULL && strncmp(loop, "MSTART(43,0)\n", 13) == 0);
+    memset(ram, 0, sizeof ram);
+    CHECK(!v2_title_music_ended(ram, sizeof ram)); /* nothing started */
+    ram[ON] = 0x00;
+    ram[ON + 1] = 0xFF;
+    ram[PLAYING + 1] = 42;
+    CHECK(!v2_title_music_ended(ram, sizeof ram)); /* another song */
+    ram[PLAYING + 1] = V2_TITLE_MUSIC_SONG;
+    for (unsigned track = 0; track < 9; ++track) {
+        ram[TRACKS + track * 0x30 + 3] = 0x10; /* the low byte alone: not where it goes on */
+    }
+    ram[TRACKS + 8 * 0x30 + 1] = 0x0B; /* the last track still going */
+    CHECK(!v2_title_music_ended(ram, sizeof ram));
+    ram[TRACKS + 8 * 0x30 + 1] = 0;
+    CHECK(v2_title_music_ended(ram, sizeof ram));
+    CHECK(!v2_title_music_ended(ram, TRACKS + 9 * 0x30 - 1)); /* memory too short */
+    CHECK(!v2_title_music_ended(NULL, 0));
+}
+
 /* Whether the table holds every routine of a file's table. */
 static bool holds(const v2r_routine *all, size_t count, const v2r_routine *part, size_t n)
 {
@@ -488,4 +517,5 @@ void test_valis2(void)
     }
     test_jump();
     test_camera();
+    test_title_music();
 }

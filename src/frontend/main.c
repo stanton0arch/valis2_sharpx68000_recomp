@@ -77,6 +77,7 @@
 #include "v2_version.h"
 #include "valis2/gameplay.h"
 #include "valis2/phase.h"
+#include "valis2/title_music.h"
 #include "valis2/valis2.h"
 #include "video/video.h"
 
@@ -93,6 +94,7 @@
 #define TRACE_FILE_NAME "valis2_trace.tsv"
 #define SAVE_DIR_NAME "save"
 #define CGROM_FILE_NAME "CGROM.DAT"
+#define ARTWORK_FILE_NAME "artwork/title.png" /* the start menu's picture, beside the program */
 
 enum {
     WINDOW_HEIGHT = 768,
@@ -111,7 +113,11 @@ enum {
     CHECKPOINT_PERIOD = 64, /* frames between two state hashes of a recording */
     /* How long the game's developer keys are held for a developer function of the menu. */
     DEVELOPER_KEY_FRAMES = 8,
-    STICK_THRESHOLD = 16000 /* the left stick moving through the menu */
+    STICK_THRESHOLD = 16000, /* the left stick moving through the menu */
+    /* The title screen's music: silent frames after its end before the sound stops (more than
+       the audio device keeps queued). */
+    TITLE_QUIET_FRAMES = 12,
+    TITLE_MUSIC_MAX_FRAMES = 20000 /* valis2_dev --title-music: the run's end at the latest */
 };
 
 /*
@@ -198,6 +204,7 @@ typedef struct options {
     bool run_rewrites;   /* --rewrites run: they run in place of the translated code */
     bool run_compared;   /* --rewrites run-check: and each one is compared with it first */
     bool menu;           /* --menu: the start menu first (valis2 always) */
+    bool title_music;    /* the title screen's music alone: behind the start menu, or --title-music */
 } options;
 
 #if V2_DEVELOPER
@@ -257,6 +264,9 @@ static void print_usage(void)
         "  --skip-opening     skip the opening (as RETURN held when the game starts)\n"
         "  --music-mode       the game's music mode instead of the game (as F5 held when\n"
         "                     the game starts)\n"
+        "  --title-music      with --no-window: the music of the title screen alone, once,\n"
+        "                     as valis2's start menu plays it (--wav to keep it); the run\n"
+        "                     ends once it has been heard to its end (or at --frames N)\n"
         "  --no-sound         no audio output\n"
         "  --volume N         audio output volume, 0 to 100 (default 100)\n"
         "  --wav FILE         record the sound to a WAV file (62500 Hz, 16-bit stereo),\n"
@@ -393,6 +403,8 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             opt->menu = true;
         } else if (strcmp(arg, "--no-image-save") == 0) {
             opt->no_image_save = true;
+        } else if (strcmp(arg, "--title-music") == 0) {
+            opt->title_music = true;
         } else if (needs_value(arg)) {
             if (value == NULL) {
                 fprintf(stderr, "error: %s needs a value\n", arg);
@@ -587,8 +599,21 @@ static parse_result parse_options(int argc, char **argv, options *opt)
             return PARSE_ERROR;
         }
     }
-    if (!opt->window && opt->max_frames == 0 && opt->replay_path == NULL) {
+    if (!opt->window && opt->max_frames == 0 && opt->replay_path == NULL && !opt->title_music) {
         fprintf(stderr, "error: --no-window needs --frames N (or --replay FILE)\n");
+        return PARSE_ERROR;
+    }
+    if (opt->title_music &&
+        (opt->window || opt->menu || opt->replay_path != NULL || opt->record_path != NULL ||
+         opt->patch_path != NULL || opt->state_in != NULL || opt->stage != 0 ||
+         opt->developer_menu || opt->skip_opening || opt->music_mode)) {
+        fprintf(stderr, "error: --title-music goes with --no-window, and without a game's options "
+                        "(the window's start menu plays it on its own)\n");
+        return PARSE_ERROR;
+    }
+    if (opt->title_music && (opt->interpreter || !opt->rewrites || !opt->run_rewrites)) {
+        fprintf(stderr, "error: --title-music needs the native code and the rewritten routines "
+                        "running (--rewrites run or run-check)\n");
         return PARSE_ERROR;
     }
     if (opt->stage != 0 && opt->developer_menu) {
@@ -722,6 +747,8 @@ typedef struct session {
     bool stop_logged;
     bool enhanced;          /* Yuko's enhanced jumps in effect (valis2/gameplay.h) */
     bool frame_silent;      /* the sound of the frame just run is silent (or nobody hears it) */
+    uint64_t title_sound;   /* the title screen's music: the frame of its first sound (0: none), */
+    uint64_t title_quiet;   /* and the frame its sound went quiet at its end (0: not yet) */
     bool blank;             /* black and silent: the frames run as fast as they can (blank.h) */
     uint64_t blank_start;   /* the frame where it began */
     Uint64 blank_start_ns;
@@ -1960,6 +1987,34 @@ static void start_language(session *s)
 }
 
 /*
+ * The session of the title screen's music (valis2/title_music.h): no
+ * language; the opening's script is the one that plays the music once, which
+ * the rewritten routines alone take from memory.
+ */
+static bool start_title_music(session *s, char *message, size_t capacity)
+{
+    v2_texts_reset();
+    v2_scripts_reset();
+    v2_ending_reset();
+    v2_images_reset();
+    v2_glyphs_reset();
+    if (s->native == NULL || !s->opt->rewrites || !s->opt->run_rewrites) {
+        SDL_snprintf(message, capacity,
+                     "it needs the rewritten routines running, with native code");
+        return false;
+    }
+    if (!v2_scripts_install_text(V2_SCRIPT_OPENING, v2_title_music_script, s->machine.ram,
+                                 s->machine.ram_size)) {
+        SDL_snprintf(message, capacity, "its script cannot be put in memory");
+        return false;
+    }
+    V2_LOGI(LOG_TAG, "the title screen's music: the opening's script replaced by one that plays the "
+                     "song %d.0B once and waits",
+            V2_TITLE_MUSIC_SONG);
+    return true;
+}
+
+/*
  * Yuko's play (valis2/gameplay.h): enhanced only when the rewritten routines
  * run (they make it); HOW tells the log where the choice comes from.
  */
@@ -2067,7 +2122,13 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
                      v2_hle_stop_reason(s->hle));
         return false;
     }
-    start_language(s);
+    if (opt->title_music) {
+        if (!start_title_music(s, message, capacity)) {
+            return false;
+        }
+    } else {
+        start_language(s);
+    }
     if ((opt->window && opt->sound) || opt->wav_path != NULL) {
         s->sound = v2_sound_create();
         if (s->sound == NULL) {
@@ -2183,6 +2244,14 @@ static void end_session(session *s, double seconds)
     if (s->opt != NULL && s->opt->states) {
         V2_LOGI(LOG_TAG, "states of the game: %llu taken", (unsigned long long)s->states_taken);
     }
+    if (s->hle != NULL && s->opt->title_music) {
+        /* The title screen's music: the state of its machine says nothing of a game. */
+        V2_LOGI(LOG_TAG, "the title screen's music: %llu frames emulated",
+                (unsigned long long)s->machine.raster.frame);
+        v2_hle_shutdown(s->hle, NULL);
+        v2_hle_destroy(s->hle);
+        s->hle = NULL;
+    }
     if (s->hle != NULL) {
         const v2_m68k_cpu *cpu = &s->machine.cpu;
         uint64_t hits;
@@ -2263,6 +2332,37 @@ static void end_session(session *s, double seconds)
     free(s->state_thumbnail);
     s->state_thumbnail = NULL;
     s->state_valid = false;
+}
+
+/*
+ * The title screen's music heard to its end, looked at after each frame:
+ * every track ended (valis2/title_music.h) and the sound silent for
+ * TITLE_QUIET_FRAMES, longer than what the audio device keeps queued (the end
+ * of its last notes is heard before the sound stops). Logged once.
+ */
+static bool title_music_heard(session *s)
+{
+    const uint64_t frame = s->machine.raster.frame;
+
+    if (!s->frame_silent && s->title_sound == 0) {
+        s->title_sound = frame;
+        V2_LOGI(LOG_TAG, "the title screen's music: first sound at frame %llu",
+                (unsigned long long)frame);
+    }
+    if (!v2_title_music_ended(s->machine.ram, s->machine.ram_size) || !s->frame_silent) {
+        s->title_quiet = 0;
+        return false;
+    }
+    if (s->title_quiet == 0) {
+        s->title_quiet = frame;
+    }
+    if (frame - s->title_quiet < TITLE_QUIET_FRAMES) {
+        return false;
+    }
+    V2_LOGI(LOG_TAG, "the title screen's music: heard to its end, frames %llu to %llu (%.1f s)",
+            (unsigned long long)s->title_sound, (unsigned long long)s->title_quiet,
+            (double)(s->title_quiet - s->title_sound) / v2_machine_frame_rate(&s->machine));
+    return true;
 }
 
 /* Runs one emulated frame, drawn or not; returns false once the machine has stopped. */
@@ -2359,10 +2459,15 @@ static void log_keyboard_layout(void)
  * settings and the sectors the game writes; as it is left (the main menu,
  * Quit, the window closed), the picture on the screen and what the menu
  * shows of it are written there. valis2_dev keeps none.
+ *
+ * While the start menu shows and no game is under way, the session plays the
+ * music of the game's title screen, once (valis2/title_music.h).
  */
 typedef struct app {
-    options base; /* every game's options: the command line's, or the defaults */
-    options run;  /* those of the game under way */
+    options base;      /* every game's options: the command line's, or the defaults */
+    options run;       /* those of the game under way */
+    options title_run; /* those of the title screen's music */
+    bool title_music;  /* s plays the title screen's music behind the start menu */
     char game_language[V2_SETTINGS_CODE];
     bool first_game; /* the next game is the first: it takes the command line's automation */
     v2_settings settings;
@@ -2489,6 +2594,23 @@ static void load_menu_font(app *a)
         V2_LOGW(LOG_TAG, "menu: no fonts, drawn as plain text");
         free(a->font);
         a->font = NULL;
+    }
+}
+
+/* The picture at the top of the start menu, beside the program; without it, the game's name. */
+static void load_artwork(app *a)
+{
+    char path[PATH_CAPACITY];
+    int width;
+    int height;
+
+    beside_executable(ARTWORK_FILE_NAME, path, sizeof path);
+    if (!v2_fs_is_file(path)) {
+        V2_LOGI(LOG_TAG, "menu: no picture (%s), the game's name instead", path);
+        return;
+    }
+    if (v2_display_load_artwork(a->display, path, &width, &height)) {
+        v2_menu_set_artwork(&a->menu, width, height);
     }
 }
 
@@ -2671,6 +2793,82 @@ static void game_make(app *a, const v2_game *choices)
 }
 
 /* ---------------------------------------------------------------------------------------------
+ * The title screen's music
+ */
+
+/*
+ * The music of the game's title screen, played once as the start menu shows:
+ * a session of its own in s, the game booted with the opening's script that
+ * plays it (valis2/title_music.h); its picture is never shown and it reads no
+ * key. Nothing of a game's automation or saves, and always the rewritten
+ * routines running (they take the script). Without an audio device, nothing.
+ */
+static void title_music_start(app *a)
+{
+    options *t = &a->title_run;
+    char message[512];
+
+    if (a->title_music || a->playing || a->audio == NULL) {
+        return;
+    }
+    *t = a->base;
+    t->title_music = true;
+    t->record_path = NULL;
+    t->replay_path = NULL;
+    t->wav_path = NULL;
+    t->press_count = 0;
+    t->capture_count = 0;
+    t->capture_every = 0;
+    t->max_frames = 0;
+    t->screenshot_path = NULL;
+    t->raw_screenshot_path = NULL;
+    t->dump_ram_path = NULL;
+    t->dump_memory_path = NULL;
+    t->state_in = NULL;
+    t->state_out = NULL;
+    t->states = false;
+    t->trace = false;
+    t->patch_path = NULL;
+    t->no_image_save = false;
+    t->lang = NULL;
+    t->subtitles = NULL;
+    t->stage = 0;
+    t->developer_menu = false;
+    t->full_equipment = false;
+    t->skip_opening = false;
+    t->music_mode = false;
+    t->interpreter = false;
+    t->native_check = false;
+    t->rewrites = true;
+    t->probes = false;
+    t->run_rewrites = true;
+    t->run_compared = false;
+    V2_LOGI(LOG_TAG, "menu: the music of the title screen (%d.0B), played once",
+            V2_TITLE_MUSIC_SONG);
+    if (!start_session(a->s, t, message, sizeof message)) {
+        V2_LOGW(LOG_TAG, "menu: no music of the title screen: %s", message);
+        end_session(a->s, 0);
+        return;
+    }
+    a->s->audio = a->audio;
+    a->title_music = true;
+    a->skip_blank = false; /* its rests are heard as long as they last */
+}
+
+/* The title screen's music ended (why: for the log), its session closed. */
+static void title_music_end(app *a, const char *why)
+{
+    if (!a->title_music) {
+        return;
+    }
+    V2_LOGI(LOG_TAG, "menu: the music of the title screen %s at frame %llu", why,
+            (unsigned long long)a->s->machine.raster.frame);
+    end_session(a->s, 0);
+    a->title_music = false;
+    v2_audio_pause(a->audio);
+}
+
+/* ---------------------------------------------------------------------------------------------
  * The games under way
  */
 
@@ -2687,6 +2885,7 @@ static bool game_start(app *a, game_kind kind)
     char message[512];
     bool started;
 
+    title_music_end(a, "stopped as a game starts");
     *g = a->base;
     a->music_mode = kind == GAME_MUSIC_MODE;
     a->game_dir[0] = '\0';
@@ -2802,6 +3001,7 @@ static void menu_show(app *a, bool in_game)
 {
     if (!in_game) {
         games_refresh(a);
+        title_music_start(a);
     }
     v2_menu_open(&a->menu, in_game, in_game && !a->music_mode ? &a->game : NULL);
     a->menu_open = true;
@@ -3145,6 +3345,8 @@ static void present(app *a)
     int lines = 0;
     const uint32_t *picture = NULL;
     const uint32_t *layer = NULL;
+    v2_display_place artwork_place;
+    const v2_display_place *artwork = NULL;
     int width = 0;
     int height = 0;
     int pitch = 0;
@@ -3158,8 +3360,17 @@ static void present(app *a)
     }
     if (a->menu_open) {
         if (a->font != NULL) {
+            v2_menu_place place;
+
             v2_menu_draw(&a->menu, a->font, a->layer);
             layer = a->layer;
+            if (v2_menu_artwork_place(&a->menu, &place)) {
+                artwork_place.x = place.x;
+                artwork_place.y = place.y;
+                artwork_place.width = place.width;
+                artwork_place.height = place.height;
+                artwork = &artwork_place;
+            }
         } else {
             const size_t count = v2_menu_text(&a->menu, menu_lines, 16);
 
@@ -3170,7 +3381,7 @@ static void present(app *a)
     } else if (a->inactive && a->playing) {
         overlay[lines++] = "Paused: the window is in the background";
     }
-    v2_display_present(a->display, picture, width, height, pitch, layer, overlay, lines);
+    v2_display_present(a->display, picture, width, height, pitch, layer, artwork, overlay, lines);
 }
 
 /* The picture of the frame last drawn is all black. */
@@ -3257,9 +3468,12 @@ static void run_app(app *a)
     Uint64 rate_start_ns = pace_start_ns;
     Uint64 loop_ns = pace_start_ns;
     bool running = true;
+    bool paced_title = false;
 
     while (running) {
         SDL_Event event;
+        bool game;
+        bool title;
         bool advance;
 
         while (SDL_PollEvent(&event)) {
@@ -3270,22 +3484,26 @@ static void run_app(app *a)
         if (!running) {
             break;
         }
-        advance = a->playing && !a->menu_open && !a->inactive;
+        game = a->playing && !a->menu_open && !a->inactive;
+        /* The title screen's music goes on behind the start menu, not in the background. */
+        title = a->title_music && !a->inactive;
+        advance = game || title;
         {
             /* The time played: the game going on (not paused, not behind the menu). */
             const Uint64 now = SDL_GetTicksNS();
 
-            if (advance) {
+            if (game) {
                 a->play_ns += now - loop_ns;
             }
             loop_ns = now;
         }
-        if (!advance) {
-            /* Paused or no game: the pacing starts again when the game goes on. */
+        if (!advance || title != paced_title) {
+            /* Paused, no game, or another session: the pacing starts again when it goes on. */
             pace_start_ns = SDL_GetTicksNS();
             pace_frames = 0;
             rate_start_ns = pace_start_ns;
-            rate_frame = a->playing ? a->s->machine.raster.frame : 0;
+            rate_frame = a->playing || a->title_music ? a->s->machine.raster.frame : 0;
+            paced_title = title;
         } else {
             session *s = a->s;
             const double rate = v2_machine_frame_rate(&s->machine);
@@ -3294,6 +3512,7 @@ static void run_app(app *a)
             const uint64_t due =
                 (uint64_t)((double)(now - pace_start_ns) * rate / (double)SDL_NS_PER_SECOND);
             unsigned count = 0;
+            bool title_over = false;
 
             if (s->blank && !s->fast) {
                 /* Nothing to see or hear: no waiting (blank.h). */
@@ -3307,12 +3526,20 @@ static void run_app(app *a)
                     count = (unsigned)SDL_min(due - pace_frames, (uint64_t)MAX_FRAMES_PER_UPDATE);
                 }
                 for (unsigned i = 0; i < count; ++i) {
-                    if (!run_frame(s, i + 1 == count)) {
+                    /* The title screen's music: its picture is never shown. */
+                    if (!run_frame(s, game && i + 1 == count)) {
+                        title_over = title;
                         count = 0;
                         break;
                     }
                     ++pace_frames;
-                    if (a->run.max_frames > 0 && s->machine.raster.frame >= (uint64_t)a->run.max_frames) {
+                    if (title && title_music_heard(s)) {
+                        title_over = true;
+                        count = 0;
+                        break;
+                    }
+                    if (s->opt->max_frames > 0 &&
+                        s->machine.raster.frame >= (uint64_t)s->opt->max_frames) {
                         V2_LOGI(LOG_TAG, "frame limit reached");
                         running = false;
                         count = 0;
@@ -3328,7 +3555,9 @@ static void run_app(app *a)
                     pace_frames = 0;
                 }
             }
-            note_stage(a);
+            if (game) {
+                note_stage(a);
+            }
             now = SDL_GetTicksNS();
             if (now - rate_start_ns >= SDL_NS_PER_SECOND) {
                 const double seconds = (double)(now - rate_start_ns) / (double)SDL_NS_PER_SECOND;
@@ -3339,6 +3568,10 @@ static void run_app(app *a)
                 }
                 rate_frame = s->machine.raster.frame;
                 rate_start_ns = now;
+            }
+            if (title_over) {
+                title_music_end(a, v2_hle_stopped(s->hle) ? "stopped with the machine"
+                                                          : "played to its end");
             }
         }
         if (!v2_display_is_minimized(a->display)) {
@@ -3443,6 +3676,7 @@ static int run_with_window(const options *opt, session *s)
         a.audio = v2_audio_open(V2_SOUND_RATE, V2_SOUND_CHANNELS, (float)a.base.volume / 100.0f);
     }
     load_menu_font(&a);
+    load_artwork(&a);
     menu_languages(&a);
     if (a.base.menu) {
         menu_show(&a, false);
@@ -3452,6 +3686,7 @@ static int run_with_window(const options *opt, session *s)
     if (exit_code == 0) {
         run_app(&a);
     }
+    title_music_end(&a, "stopped: the program ends");
     game_end(&a);
     games_free(&a);
     v2_audio_close(a.audio);
@@ -3484,25 +3719,35 @@ static int run_windowless(const options *opt, session *s)
      * instant loading, a picture every few frames tells the runs of blank frames, logged as the
      * window would run them (the sound counts only when it is made: --wav).
      */
-    limit = opt->max_frames > 0 ? (uint64_t)opt->max_frames : recording_end(&s->replay);
+    limit = opt->max_frames > 0 ? (uint64_t)opt->max_frames
+            : opt->title_music  ? TITLE_MUSIC_MAX_FRAMES
+                                : recording_end(&s->replay);
     if (limit == 0) {
         V2_LOGW(LOG_TAG, "the recording has no end: give --frames N");
     }
     while (s->machine.raster.frame < limit) {
         const uint64_t next = s->machine.raster.frame + 1;
-        const bool look = opt->instant_loading && next % BLANK_CHECK_FRAMES == 0;
+        /* The title screen's music: its rests are not skipped, as behind the start menu. */
+        const bool skip_blank = opt->instant_loading && !opt->title_music;
+        const bool look = skip_blank && next % BLANK_CHECK_FRAMES == 0;
 
         if (!run_frame(s, next >= limit || look)) {
             break;
         }
-        if (opt->instant_loading) {
+        if (skip_blank) {
             blank_track(s, look || next >= limit);
+        }
+        if (opt->title_music && title_music_heard(s)) {
+            break;
         }
     }
     if (s->blank) {
         blank_end(s);
     }
-    V2_LOGI(LOG_TAG, "%s after %llu frames", v2_hle_stopped(s->hle) ? "stopped" : "frame limit reached",
+    V2_LOGI(LOG_TAG, "%s after %llu frames",
+            v2_hle_stopped(s->hle)               ? "stopped"
+            : s->machine.raster.frame < limit    ? "the title screen's music over"
+                                                 : "frame limit reached",
             (unsigned long long)s->machine.raster.frame);
     end_session(s, (double)(SDL_GetTicksNS() - start_ns) / (double)SDL_NS_PER_SECOND);
     if (s->checks_failed != 0) {

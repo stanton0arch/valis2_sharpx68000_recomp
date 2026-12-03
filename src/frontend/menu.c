@@ -224,6 +224,14 @@ void v2_menu_set_message(v2_menu *m, const char *message)
     snprintf(m->message, sizeof m->message, "%s", message);
 }
 
+void v2_menu_set_artwork(v2_menu *m, int width, int height)
+{
+    const bool some = width > 0 && height > 0;
+
+    m->artwork_width = some ? width : 0;
+    m->artwork_height = some ? height : 0;
+}
+
 static const page_def *page_of(const v2_menu *m)
 {
     return &k_pages[m->page];
@@ -606,7 +614,7 @@ static void game_time_line(const v2_game *g, char *out, size_t capacity)
 
 /* Colours, 0xAARRGGBB. */
 #define COLOR_OVER_GAME UINT32_C(0xB0000000) /* the game behind, darkened */
-#define COLOR_START_BACK UINT32_C(0xFF080A12)
+#define COLOR_START_BACK UINT32_C(0xFF000000)
 #define COLOR_PANEL UINT32_C(0xF0141C2C)
 #define COLOR_BORDER UINT32_C(0xFF5A6A8A)
 #define COLOR_TITLE UINT32_C(0xFFFFD866)
@@ -622,6 +630,15 @@ enum {
     PANEL_COLUMNS = 44,
     ROW = 18, /* a line of the panel */
     GLYPH = 8,
+    GLYPH_HEIGHT = 16,
+    /* The start menu, from its top: the artwork (or the name), the subtitle, the panel. */
+    START_TOP = 4,
+    SUBTITLE_GAP = 2, /* between the artwork and the subtitle */
+    PANEL_GAP = 4,    /* between the subtitle and the panel */
+    NAME_TOP = 28,    /* the game's name in large letters, without the artwork */
+    NAME_SCALE = 3,
+    START_FOOT = V2_MENU_HEIGHT - 20, /* the line of the keys (or the message) and the version */
+    FOOT_GAP = 6,                     /* at least, between the panel and that line */
     /* The page of the thumbnails. */
     THUMB_W = 144, /* the thumbnail drawn, 4:3 */
     THUMB_H = 108,
@@ -854,6 +871,71 @@ static void draw_continue(const v2_menu *m, const canvas *c)
     draw_centered(c, 0, V2_MENU_WIDTH, V2_MENU_HEIGHT - 18, help_line(m), COLOR_DIM);
 }
 
+/* The page's title shown in its panel: all but the start menu's first page (the artwork's). */
+static bool titled(const v2_menu *m)
+{
+    return m->in_game || m->page != PAGE_START;
+}
+
+/*
+ * The rows of the page's panel for so many lines: its title, its question,
+ * the lines, and over a game the message (the start menu shows it at its
+ * foot).
+ */
+static int panel_rows(const v2_menu *m, unsigned lines)
+{
+    return (titled(m) ? 2 : 0) + (page_of(m)->question != NULL ? 2 : 0) + (int)lines +
+           (m->in_game && m->message[0] != '\0' ? 2 : 0);
+}
+
+static int panel_height(int rows)
+{
+    return rows * ROW + ROW;
+}
+
+/* The most lines the page can have: a new game's, with its cheats' own. */
+static unsigned longest_form(const v2_menu *m)
+{
+    item_id items[ITEMS_MAX];
+    unsigned count = items_of(m, (page_id)m->page, items);
+
+    if (m->page == PAGE_NEW_GAME && !m->new_game.cheats) {
+        count += 2; /* the act to start at, the full equipment */
+    }
+    return count;
+}
+
+bool v2_menu_artwork_place(const v2_menu *m, v2_menu_place *place)
+{
+    int height;
+    int width;
+
+    if (m->in_game || m->page == PAGE_CONTINUE || m->artwork_width <= 0 ||
+        m->artwork_height <= 0) {
+        return false;
+    }
+    height = START_FOOT - FOOT_GAP - panel_height(panel_rows(m, longest_form(m))) - PANEL_GAP -
+             GLYPH_HEIGHT - SUBTITLE_GAP - START_TOP;
+    if (height <= 0) {
+        return false;
+    }
+    width = (int)(((long long)height * m->artwork_width + m->artwork_height / 2) /
+                  m->artwork_height);
+    if (width > V2_MENU_WIDTH) {
+        width = V2_MENU_WIDTH;
+        height =
+            (int)(((long long)width * m->artwork_height + m->artwork_width / 2) / m->artwork_width);
+    }
+    if (width <= 0 || height <= 0) {
+        return false;
+    }
+    place->x = (V2_MENU_WIDTH - width) / 2;
+    place->y = START_TOP;
+    place->width = width;
+    place->height = height;
+    return true;
+}
+
 void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
 {
     const canvas c = {pixels, cgrom};
@@ -862,11 +944,7 @@ void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
     const unsigned count = items_of(m, (page_id)m->page, items);
     const int panel_w = PANEL_COLUMNS * GLYPH;
     const int panel_x = (V2_MENU_WIDTH - panel_w) / 2;
-    /* The start menu's first page has the large title above it instead of its own. */
-    const bool titled = m->in_game || m->page != PAGE_START;
-    const int rows = (titled ? 2 : 0) + (page->question != NULL ? 2 : 0) + (int)count +
-                     (m->message[0] != '\0' ? 2 : 0);
-    const int panel_h = rows * ROW + ROW;
+    const int panel_h = panel_height(panel_rows(m, count));
     int panel_y;
     int y;
 
@@ -879,19 +957,31 @@ void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
         return;
     }
     if (!m->in_game) {
-        /* The title, large, over the start menu's pages. */
-        const char *title = "VALIS II";
+        /*
+         * At the top, the artwork (the host draws it at its place) or the game's name in
+         * large letters; then what the program is, in yellow; the panel just under it.
+         */
         const char *subtitle = "Sharp X68000 - native recompilation";
+        v2_menu_place artwork;
+        int subtitle_y;
 
-        draw_text(&c, (V2_MENU_WIDTH - text_width(&c, title) * 3) / 2, 28, title, COLOR_TITLE, 3);
-        draw_text(&c, (V2_MENU_WIDTH - text_width(&c, subtitle)) / 2, 84, subtitle, COLOR_DIM, 1);
-        panel_y = 124;
+        if (v2_menu_artwork_place(m, &artwork)) {
+            subtitle_y = artwork.y + artwork.height + SUBTITLE_GAP;
+        } else {
+            const char *name = "VALIS II";
+
+            draw_text(&c, (V2_MENU_WIDTH - text_width(&c, name) * NAME_SCALE) / 2, NAME_TOP, name,
+                      COLOR_TITLE, NAME_SCALE);
+            subtitle_y = NAME_TOP + GLYPH_HEIGHT * NAME_SCALE + 8;
+        }
+        draw_centered(&c, 0, V2_MENU_WIDTH, subtitle_y, subtitle, COLOR_TITLE);
+        panel_y = subtitle_y + GLYPH_HEIGHT + PANEL_GAP;
     } else {
         panel_y = (V2_MENU_HEIGHT - panel_h) / 2;
     }
     frame_box(&c, panel_x, panel_y, panel_w, panel_h);
     y = panel_y + ROW / 2 + 1;
-    if (titled) {
+    if (titled(m)) {
         draw_centered(&c, panel_x, panel_w, y, page->title, COLOR_TITLE);
         y += 2 * ROW;
     }
@@ -926,14 +1016,23 @@ void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
         }
         y += ROW;
     }
-    if (m->message[0] != '\0') {
-        y += ROW;
-        draw_centered(&c, panel_x, panel_w, y, m->message, COLOR_NOTE);
+    if (m->in_game) {
+        if (m->message[0] != '\0') {
+            y += ROW;
+            draw_centered(&c, panel_x, panel_w, y, m->message, COLOR_NOTE);
+        }
+        draw_centered(&c, 0, V2_MENU_WIDTH, V2_MENU_HEIGHT - 32, help_line(m), COLOR_DIM);
+        return;
     }
-    draw_centered(&c, 0, V2_MENU_WIDTH, V2_MENU_HEIGHT - 32, help_line(m), COLOR_DIM);
-    if (!m->in_game && m->version != NULL) {
-        draw_text(&c, V2_MENU_WIDTH - text_width(&c, m->version) - GLYPH, V2_MENU_HEIGHT - 20,
-                  m->version, COLOR_DIM, 1);
+    /* The start menu's foot: the keys, or the message in their place; the version. */
+    if (m->message[0] != '\0') {
+        draw_centered(&c, 0, V2_MENU_WIDTH, START_FOOT, m->message, COLOR_NOTE);
+    } else {
+        draw_centered(&c, 0, V2_MENU_WIDTH, START_FOOT, help_line(m), COLOR_DIM);
+    }
+    if (m->version != NULL) {
+        draw_text(&c, V2_MENU_WIDTH - text_width(&c, m->version) - GLYPH, START_FOOT, m->version,
+                  COLOR_DIM, 1);
     }
 }
 

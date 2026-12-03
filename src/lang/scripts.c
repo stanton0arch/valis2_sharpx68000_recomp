@@ -775,6 +775,37 @@ bool v2_script_half_width(v2_script_id id)
     return (unsigned)id < V2_SCRIPT_COUNT && g_at[id] != 0 && g_half_width[id];
 }
 
+bool v2_scripts_install_text(v2_script_id id, const char *text, uint8_t *memory,
+                             size_t memory_size)
+{
+    const v2_script *s;
+    uint8_t *made = NULL;
+    size_t made_size = 0;
+    bool half = false;
+
+    if ((unsigned)id >= V2_SCRIPT_COUNT || text == NULL ||
+        memory_size < (size_t)V2_SCRIPT_AREA + V2_SCRIPT_AREA_SIZE) {
+        return false;
+    }
+    s = &v2_scripts[id];
+    if (!v2_script_encode(s, text, strlen(text), &made, &made_size, &half, NULL, NULL)) {
+        return false;
+    }
+    if (made_size + 1 > s->capacity) {
+        free(made);
+        return false;
+    }
+    memset(memory + s->address, 0, s->capacity);
+    memcpy(memory + s->address, made, made_size);
+    if (s->kind == V2_SCRIPT_TEXT) {
+        memory[s->address + made_size] = TEXT_END;
+    }
+    free(made);
+    g_at[id] = s->address;
+    g_half_width[id] = half;
+    return true;
+}
+
 bool v2_scripts_install(const char *dir, const char *subtitles_dir, const v2_disk_set *set,
                         uint8_t *memory, size_t memory_size, v2_script_report report, void *context,
                         v2_scripts_report *done)

@@ -306,6 +306,46 @@ static void test_scripts_text(void)
     CHECK(!v2_script_decode(s, (const uint8_t *)"A\nB\r\n", 5, false, &back, why, sizeof why));
 }
 
+/* One script put in memory from its text, in place of the original; the others unchanged. */
+static void test_scripts_install_text(void)
+{
+    const v2_script *s = &v2_scripts[V2_SCRIPT_OPENING];
+    const size_t memory_size = (size_t)V2_SCRIPT_AREA + V2_SCRIPT_AREA_SIZE;
+    static const char made[] = "TOKUSHU(8)\r\nMSTART(43,0)\r\nEND\r\n\x1A";
+    uint8_t *memory = calloc(1, memory_size);
+    char *long_text = malloc((size_t)s->capacity + 1);
+
+    CHECK(memory != NULL && long_text != NULL);
+    if (memory == NULL || long_text == NULL) {
+        free(memory);
+        free(long_text);
+        return;
+    }
+    v2_scripts_reset();
+    memset(memory + s->address, 0x55, s->capacity); /* what was there before */
+    CHECK(v2_scripts_install_text(V2_SCRIPT_OPENING, "TOKUSHU(8)\nMSTART(43,0)\nEND\n", memory,
+                                  memory_size));
+    CHECK(v2_script_at(V2_SCRIPT_OPENING) == s->address);
+    CHECK(!v2_script_half_width(V2_SCRIPT_OPENING));
+    CHECK(memcmp(memory + s->address, made, sizeof made - 1) == 0);
+    CHECK(memory[s->address + sizeof made - 1] == 0); /* the rest of its room cleared */
+    CHECK(memory[s->address + s->capacity - 1] == 0);
+    CHECK(v2_script_at(V2_SCRIPT_CUTSCENE_1) == 0); /* the others: the originals */
+    /* Too long for the game's room, memory too short, no such script: nothing changes. */
+    memset(long_text, 'A', s->capacity);
+    long_text[s->capacity] = '\0';
+    CHECK(!v2_scripts_install_text(V2_SCRIPT_OPENING, long_text, memory, memory_size));
+    CHECK(memcmp(memory + s->address, made, sizeof made - 1) == 0);
+    CHECK(!v2_scripts_install_text(V2_SCRIPT_CUTSCENE_1, "END\n", memory, memory_size - 1));
+    CHECK(v2_script_at(V2_SCRIPT_CUTSCENE_1) == 0);
+    CHECK(!v2_scripts_install_text(V2_SCRIPT_COUNT, "END\n", memory, memory_size));
+    CHECK(v2_script_at(V2_SCRIPT_OPENING) == s->address);
+    v2_scripts_reset();
+    CHECK(v2_script_at(V2_SCRIPT_OPENING) == 0);
+    free(memory);
+    free(long_text);
+}
+
 /* A visual script: commands a line, the dialogue between quotes, half-width or full-width. */
 static void test_scripts_visual(void)
 {
@@ -462,6 +502,7 @@ void test_lang(void)
     test_texts_install();
     test_hlzd();
     test_scripts_text();
+    test_scripts_install_text();
     test_scripts_visual();
     test_ending();
     test_images();

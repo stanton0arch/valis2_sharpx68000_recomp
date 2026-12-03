@@ -15,6 +15,11 @@
  * settings and the game it is given, and draws itself into a picture of its
  * own, laid over the game's (v2_menu_draw), with the 16-dot fonts of the
  * character ROM image; without them, as plain lines of text (v2_menu_text).
+ *
+ * The start menu is on black: at its top, the game's artwork when the
+ * program has it (drawn by the host where v2_menu_artwork_place says, at the
+ * size it takes on the screen), else the game's name in large letters; below
+ * it, in yellow, what the program is; just under that, the page's lines.
  */
 #ifndef V2_FRONTEND_MENU_H
 #define V2_FRONTEND_MENU_H
@@ -66,6 +71,14 @@ typedef struct v2_menu_language {
     char name[96];
 } v2_menu_language;
 
+/* A place in the menu's picture, in its dots. */
+typedef struct v2_menu_place {
+    int x;
+    int y;
+    int width;
+    int height;
+} v2_menu_place;
+
 /* A game to continue: what is kept of it, its thumbnail (or NULL). */
 typedef struct v2_menu_game {
     v2_game game;
@@ -87,6 +100,8 @@ typedef struct v2_menu {
     unsigned chosen;                   /* the game chosen among them */
     char message[V2_MENU_COLUMNS + 1]; /* a line shown under the menu until the next key */
     const char *version;               /* shown at the foot of the start menu */
+    int artwork_width;                 /* the start menu's artwork (0: none) */
+    int artwork_height;
 } v2_menu;
 
 void v2_menu_init(v2_menu *m, v2_settings *settings, const char *version);
@@ -98,6 +113,8 @@ void v2_menu_set_games(v2_menu *m, const v2_menu_game *games, unsigned count);
 void v2_menu_open(v2_menu *m, bool in_game, v2_game *game);
 /* A line shown under the menu until the next key. */
 void v2_menu_set_message(v2_menu *m, const char *message);
+/* The artwork the start menu shows at its top: its size in pixels (0, 0: none). */
+void v2_menu_set_artwork(v2_menu *m, int width, int height);
 /* A key: what was chosen (V2_MENU_EVENT_NONE: the menu goes on). */
 v2_menu_event v2_menu_press(v2_menu *m, v2_menu_key key);
 
@@ -110,6 +127,15 @@ unsigned v2_menu_act_stage(unsigned act);
  * character ROM image (font/cgrom.h).
  */
 void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels);
+
+/*
+ * Where the artwork goes in the menu's picture, its proportions kept: at the
+ * top of the start menu's pages, but that of the games to continue, as tall
+ * as the page's longest form leaves room for (it keeps its size when lines
+ * come and go). False when it is not shown: over a game, on the page of the
+ * games to continue, without an artwork.
+ */
+bool v2_menu_artwork_place(const v2_menu *m, v2_menu_place *place);
 
 /* The menu as lines of text (ASCII, a '>' before the line chosen); returns their number. */
 size_t v2_menu_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t capacity);

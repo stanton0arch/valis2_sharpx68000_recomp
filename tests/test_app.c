@@ -1,13 +1,14 @@
 /*
- * Tests of the program's settings, games, menu, controls and blank frames
- * (frontend/settings.h, frontend/games.h, frontend/menu.h,
- * frontend/controls.h, frontend/blank.h).
+ * Tests of the program's settings, games, menu, controls, blank frames and
+ * start menu picture (frontend/settings.h, frontend/games.h, frontend/menu.h,
+ * frontend/controls.h, frontend/blank.h, frontend/artwork.h).
  */
 #include <stdlib.h>
 #include <string.h>
 
 #include "base/fs.h"
 #include "font/cgrom.h"
+#include "frontend/artwork.h"
 #include "frontend/blank.h"
 #include "frontend/controls.h"
 #include "frontend/games.h"
@@ -576,9 +577,10 @@ static void test_menu_picture(void)
     v2_game_default(&game);
     v2_menu_open(&m, false, NULL);
     v2_menu_draw(&m, cgrom, pixels);
-    CHECK(pixels[0] == 0xFF080A12u);                      /* the start menu's background */
-    CHECK(count_color(pixels, 0xFFFFD866u) == 24u * 48u); /* the title's S, 3 times as large */
-    CHECK(count_color(pixels, 0xF0141C2Cu) > 10000);      /* the panel */
+    CHECK(pixels[0] == 0xFF000000u); /* the start menu's background */
+    /* Without a picture: the name's S, 3 times as large, and the subtitle's ("Sharp"). */
+    CHECK(count_color(pixels, 0xFFFFD866u) == 24u * 48u + 8u * 16u);
+    CHECK(count_color(pixels, 0xF0141C2Cu) > 10000); /* the panel */
     CHECK(count_color(pixels, 0xFF2C4A86u) > 1000);       /* the bar of the line chosen */
 
     /* The thumbnails: the first one's picture, framed in the colour of the one chosen. */
@@ -611,6 +613,172 @@ static void test_menu_picture(void)
     CHECK(!chosen);
     free(cgrom);
     free(pixels);
+}
+
+/* The first and last rows holding a pixel of this colour in a column (-1: none). */
+static void column_rows(const uint32_t *pixels, int x, uint32_t color, int *first, int *last)
+{
+    *first = -1;
+    *last = -1;
+    for (int y = 0; y < V2_MENU_HEIGHT; ++y) {
+        if (pixels[(size_t)y * V2_MENU_WIDTH + (size_t)x] == color) {
+            if (*first < 0) {
+                *first = y;
+            }
+            *last = y;
+        }
+    }
+}
+
+/* The rows holding a pixel of this colour anywhere (-1: none). */
+static void color_rows(const uint32_t *pixels, uint32_t color, int *first, int *last)
+{
+    *first = -1;
+    *last = -1;
+    for (int y = 0; y < V2_MENU_HEIGHT; ++y) {
+        for (int x = 0; x < V2_MENU_WIDTH; ++x) {
+            if (pixels[(size_t)y * V2_MENU_WIDTH + (size_t)x] == color) {
+                if (*first < 0) {
+                    *first = y;
+                }
+                *last = y;
+                break;
+            }
+        }
+    }
+}
+
+static void test_menu_artwork(void)
+{
+    enum { PANEL_X = (V2_MENU_WIDTH - 44 * 8) / 2, FOOT = V2_MENU_HEIGHT - 20 };
+    v2_settings s;
+    v2_menu m;
+    v2_game game;
+    v2_menu_place place;
+    v2_menu_place start;
+    uint8_t *cgrom = calloc(1, V2_CGROM_IMAGE_SIZE);
+    uint32_t *pixels = calloc((size_t)V2_MENU_WIDTH * V2_MENU_HEIGHT, sizeof *pixels);
+    int first;
+    int last;
+
+    CHECK(cgrom != NULL && pixels != NULL);
+    if (cgrom == NULL || pixels == NULL) {
+        free(cgrom);
+        free(pixels);
+        return;
+    }
+    memset(cgrom + V2_CGROM_HALF16 + 'S' * 16, 0xFF, 16);
+    v2_settings_default(&s);
+    v2_menu_init(&m, &s, "1.0");
+    v2_game_default(&game);
+    v2_menu_open(&m, false, NULL);
+    CHECK(!v2_menu_artwork_place(&m, &place)); /* no picture */
+    v2_menu_set_artwork(&m, 907, 1068);
+
+    /* The start menu: the picture at the top, centred, as tall as the page lets it be. */
+    CHECK(v2_menu_artwork_place(&m, &start));
+    CHECK(start.y == 4 && start.height > 200);
+    CHECK(start.x == (V2_MENU_WIDTH - start.width) / 2);
+    CHECK(abs(start.width * 1068 - start.height * 907) <= 1068); /* its proportions */
+    v2_menu_draw(&m, cgrom, pixels);
+    CHECK(pixels[0] == 0xFF000000u);
+    /* No name in large letters: only the subtitle's S, in yellow just under the picture. */
+    CHECK(count_color(pixels, 0xFFFFD866u) == 8u * 16u);
+    color_rows(pixels, 0xFFFFD866u, &first, &last);
+    CHECK(first == start.y + start.height + 2 && last == first + 15);
+    /* The panel just under the subtitle, above the foot. */
+    column_rows(pixels, PANEL_X, 0xFF5A6A8Au, &first, &last);
+    CHECK(first == start.y + start.height + 2 + 16 + 4);
+    CHECK(pixels[(size_t)(first - 1) * V2_MENU_WIDTH + PANEL_X] == 0xFF000000u);
+    CHECK(last > first && last < FOOT - 4);
+
+    /* A new game: a smaller picture, for its longest form (its cheats shown). */
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(v2_menu_artwork_place(&m, &place));
+    CHECK(place.height < start.height && place.y == 4);
+    CHECK(place.x == (V2_MENU_WIDTH - place.width) / 2);
+    press(&m, V2_MENU_DOWN, 3);
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK(m.new_game.cheats && menu_shows(&m, "Full equipment"));
+    {
+        v2_menu_place with_cheats;
+
+        CHECK(v2_menu_artwork_place(&m, &with_cheats));
+        CHECK(with_cheats.height == place.height); /* it does not move as they show */
+    }
+    v2_menu_draw(&m, cgrom, pixels);
+    column_rows(pixels, PANEL_X, 0xFF5A6A8Au, &first, &last);
+    CHECK(first == place.y + place.height + 2 + 16 + 4);
+    CHECK(last < FOOT - 4); /* the longest form fits above the foot */
+
+    /* The settings: the start menu's own place again (fewer lines). */
+    v2_menu_open(&m, false, NULL);
+    press(&m, V2_MENU_DOWN, 2);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(menu_shows(&m, "SETTINGS"));
+    CHECK(v2_menu_artwork_place(&m, &place) && place.height >= start.height - 4 * 18);
+
+    /* No picture over a game, nor on the page of the games to continue. */
+    v2_menu_open(&m, true, &game);
+    CHECK(!v2_menu_artwork_place(&m, &place));
+    make_games(1);
+    v2_menu_set_games(&m, g_games, 1);
+    v2_menu_open(&m, false, NULL);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Continue"));
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(!v2_menu_artwork_place(&m, &place));
+    /* A picture wider than tall: no wider than the page. */
+    v2_menu_set_artwork(&m, 4000, 100);
+    v2_menu_open(&m, false, NULL);
+    CHECK(v2_menu_artwork_place(&m, &place));
+    CHECK(place.width == V2_MENU_WIDTH && place.x == 0 && place.height == 13);
+    free(cgrom);
+    free(pixels);
+}
+
+static uint32_t gray(uint32_t alpha, uint32_t level)
+{
+    return alpha << 24 | level << 16 | level << 8 | level;
+}
+
+static void test_artwork_scale(void)
+{
+    uint32_t src[6 * 4];
+    uint32_t dst[6 * 4];
+    bool same = true;
+
+    /* One colour stays that colour. */
+    for (size_t i = 0; i < 6 * 4; ++i) {
+        src[i] = 0xFF336699u;
+    }
+    CHECK(v2_artwork_scale(src, 6, 4, dst, 3, 2));
+    for (size_t i = 0; i < 3 * 2; ++i) {
+        same = same && dst[i] == 0xFF336699u;
+    }
+    CHECK(same);
+    /* Half see-through: half the opacity, the colour of what is seen (no dark fringe). */
+    src[0] = 0xFFFF0000u;
+    src[1] = 0x00000000u;
+    CHECK(v2_artwork_scale(src, 2, 1, dst, 1, 1));
+    CHECK(dst[0] == 0x80FF0000u);
+    src[0] = 0x00FFFFFFu;
+    src[1] = 0x00000000u;
+    CHECK(v2_artwork_scale(src, 2, 1, dst, 1, 1) && dst[0] == 0);
+    /* A third of the way: each dot covers a pixel and a half. */
+    src[0] = gray(0xFF, 0);
+    src[1] = gray(0xFF, 90);
+    src[2] = gray(0xFF, 180);
+    CHECK(v2_artwork_scale(src, 3, 1, dst, 2, 1));
+    CHECK(dst[0] == gray(0xFF, 30) && dst[1] == gray(0xFF, 150));
+    /* Same size: unchanged. */
+    CHECK(v2_artwork_scale(src, 3, 1, dst, 3, 1));
+    CHECK(dst[0] == src[0] && dst[1] == src[1] && dst[2] == src[2]);
+    /* Never larger, never empty. */
+    CHECK(!v2_artwork_scale(src, 3, 1, dst, 4, 1));
+    CHECK(!v2_artwork_scale(src, 3, 1, dst, 3, 2));
+    CHECK(!v2_artwork_scale(src, 3, 1, dst, 0, 1));
+    CHECK(!v2_artwork_scale(NULL, 3, 1, dst, 1, 1));
 }
 
 /* How many X68000 keys the inputs hold. */
@@ -761,6 +929,8 @@ void test_app(void)
     test_menu_continue();
     test_menu_over_game();
     test_menu_picture();
+    test_menu_artwork();
+    test_artwork_scale();
     test_blank();
     test_controls_by_phase();
     test_controls_held_back();

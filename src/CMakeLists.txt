@@ -161,6 +161,7 @@ add_library(v2_valis2 STATIC
     valis2/sound_glang.c
     valis2/status_bar.c
     valis2/text.c
+    valis2/title_music.c
     valis2/visual_act3.c
     valis2/visual_act4.c
     valis2/visual_act5.c
@@ -217,9 +218,11 @@ add_library(v2_input STATIC
     input/input.c)
 target_link_libraries(v2_input PUBLIC v2_base PRIVATE v2_options)
 
-# The program's menu, its settings, the host's controls given to the game by phase, and the
-# frames with nothing to see or hear: no SDL call (tested without a display).
+# The program's menu, its settings, the host's controls given to the game by phase, the
+# frames with nothing to see or hear, and the start menu's picture made smaller: no SDL call
+# (tested without a display).
 add_library(v2_app STATIC
+    frontend/artwork.c
     frontend/blank.c
     frontend/controls.c
     frontend/games.c

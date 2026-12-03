@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.29)
 
 project(valis2_recomp
-    VERSION 0.35.1
+    VERSION 0.36.0
     DESCRIPTION "Native recompilation of Valis II for the Sharp X68000"
     LANGUAGES C CXX)
 
@@ -63,6 +63,26 @@ endif()
 add_subdirectory(src)
 add_subdirectory(tools)
 
+# The picture at the top of the start menu (a PNG, with transparency), copied beside the
+# executables as artwork/title.png; without it the menu shows the game's name.
+set(V2_MENU_PICTURE "${PROJECT_SOURCE_DIR}/docs/valis2_front_black.png"
+    CACHE FILEPATH "Picture shown at the top of the start menu (PNG)")
+set(V2_ARTWORK_FILE "")
+if(EXISTS "${V2_MENU_PICTURE}")
+    set(V2_ARTWORK_FILE "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/artwork/title.png")
+    add_custom_command(
+        OUTPUT "${V2_ARTWORK_FILE}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/artwork"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${V2_MENU_PICTURE}" "${V2_ARTWORK_FILE}"
+        DEPENDS "${V2_MENU_PICTURE}"
+        COMMENT "Copying the start menu's picture"
+        VERBATIM)
+    add_custom_target(valis2_artwork ALL DEPENDS "${V2_ARTWORK_FILE}")
+    message(STATUS "Start menu picture: ${V2_MENU_PICTURE}")
+else()
+    message(STATUS "Start menu picture: none (${V2_MENU_PICTURE} not found), the game's name")
+endif()
+
 # The folder ready to play, made locally from one's own disk images (cmake --build --preset
 # release --target valis2_package): never distributed, it holds the game's data and the code
 # translated from it.
@@ -76,6 +96,7 @@ add_custom_target(valis2_package
             "-DV2_ROM_DIR=${V2_ROM_DIR}"
             "-DV2_FONT_DIR=${V2_FONT_DIR}"
             "-DV2_LANG_DIR=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/lang"
+            "-DV2_ARTWORK_FILE=${V2_ARTWORK_FILE}"
             "-DV2_SDL3_DIR=${V2_SDL3_DIR}"
             "-DV2_YMFM_DIR=${V2_YMFM_DIR}"
             "-DV2_TRANSLATION_PATCH=${V2_TRANSLATION_PATCH}"
@@ -87,6 +108,9 @@ add_custom_target(valis2_package
     VERBATIM)
 if(TARGET valis2_languages)
     add_dependencies(valis2_package valis2_languages)
+endif()
+if(TARGET valis2_artwork)
+    add_dependencies(valis2_package valis2_artwork)
 endif()
 
 if(V2_BUILD_TESTS)

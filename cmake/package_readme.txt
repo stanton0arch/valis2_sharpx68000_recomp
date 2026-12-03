@@ -12,9 +12,10 @@ on.
 Starting
 --------
 
-Run valis2.exe. It opens on its menu:
+Run valis2.exe. It opens on its menu, under the game's artwork, while the
+music of the game's title screen plays once (it stops when a game starts):
 
-  New game          a game of its own settings and cheats (below)
+  New game         a game of its own settings and cheats (below)
   Continue          one of the games made before (none yet: greyed)
   Music mode        the game's own music mode
   Settings          the volume and the display, for every game
@@ -130,6 +131,8 @@ Files
   rom/              the disk images the game runs from (never modified)
   fonts/            the bitmap fonts the game's texts are drawn with
   lang/             the languages (lang/README.txt tells how to make one)
+  artwork/          the picture of the start menu (title.png; without it,
+                    the menu shows the game's name)
   save/             the settings (settings.dat) and the games (games/, a
                     folder each: its settings, its saves, the state it was
                     left in, its picture)
