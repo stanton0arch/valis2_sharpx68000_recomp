@@ -384,6 +384,9 @@ static void enemy_draw(v2r_ctx *r)
     enum { TEST_YUKO, TEST_SHOTS, TEST_GROUND, CHECK, COLOUR } next = TEST_YUKO;
 
     block_size_and_frame(r, fields, animated && !enemy_held(r, fields));
+    if (gameplay_enemy_hidden(fields)) {
+        return; /* enhanced: kept out of sight past the screen */
+    }
     count = (uint16_t)v2r_d(r, 0);
     v2r_set_d16(r, 2, count);
     d0 = (uint32_t)count * (uint16_t)v2r_d(r, 1);
@@ -453,6 +456,7 @@ static void enemy_draw(v2r_ctx *r)
             enemy_hurt(r);
             o_wr32(r, V_PATTERN_LIST, ENEMY_PATTERNS);
             object_draw_block(r);
+            gameplay_enemy_drawn(r, fields); /* enhanced: as it fades in */
             return;
         }
     }
@@ -467,6 +471,7 @@ static void enemy_draw(v2r_ctx *r)
     }
     o_wr32(r, V_PATTERN_LIST, ENEMY_PATTERNS);
     object_draw_block(r);
+    gameplay_enemy_drawn(r, fields);
 }
 
 /* An enemy (kinds 2, 4 and more) for a frame. */
@@ -492,7 +497,7 @@ static void enemy_act(v2r_ctx *r)
         v2r_set_a(r, 0, fields);
         object_store_position(r, fields);
         object_test_off_screen(r);
-        ends = o_rd16(r, V_OFF_SCREEN) != 0;
+        ends = o_rd16(r, V_OFF_SCREEN) != 0 && !gameplay_enemy_kept(r, fields);
     }
     if (ends) {
         v2r_set_a(r, 0, fields);
@@ -509,6 +514,7 @@ static void enemy_act(v2r_ctx *r)
             o_wr16(r, V_SPRITE_PRIORITY, 0);
         }
     }
+    gameplay_enemy_placed(r, fields); /* enhanced: how it comes into sight */
     enemy_draw(r);
 }
 

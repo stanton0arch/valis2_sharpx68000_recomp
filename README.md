@@ -432,7 +432,7 @@ Rewritten so far:
 | `music_mode.c` | The music mode's main program (MMODE): its picture read, unpacked and shown, then song after song its title (given by the driver) written in sprites, played on a trigger, never left (run only, never compared) (1 routine); unlike the game, which goes to another song at every frame a direction is held, a press goes to one song and a direction held repeats after a pause (`v2_music_mode_way`, `game.h`) |
 | `delays.h` | The busy waits of the game, timed as the 68000 takes them |
 | `phase.c` | The phase of the game, noted by the routines that start each part of it or read its controls (the opening, a cutscene, the window of a new game, another of its menus, the action, a visual scene): a note kept beside the machine, which neither changes the machine nor takes time, from which the program gives the game the host's keys and buttons (see [Running](#running)) |
-| `jump.c`, `camera.c`, `flight.c`, `gameplay.c` | The enhanced gameplay (see [Running](#running)): the model of the jumps (speeds and gravity in 1/256 of a dot, the rise cut short, steering and turning in the air, a press waiting for the ground, a jump just off a ledge), the model of the camera (the margins of the scroll by the way the heroine goes and as she falls, those coming towards her slid), the model of the flying enemies (the flyers by scene and type; a hop spread over its period, a velocity eased towards the script's, diagonals as fast as the axes, the pursuers' top speed and turn), the program's choice of gameplay, the heroine's body in the air, the camera's state and the flyers', kept beside the machine; used by `yuko_commands.c` (the jump started at a press, not ended by the direction held), `yuko.c` (her move in the air, her move followed by the camera), `yuko_scenery.c` (that move against the map, the margins moved before she pushes the screen), `objects.c` (the jump's crouch left out, a new object's flight), `collisions.c` (the enemies as ground only from above), `object_actions.c` (a flyer's move of the frame) and `act_frame.c` (the frames in the air or following a slide made in no time), only while the rewrites run |
+| `jump.c`, `camera.c`, `flight.c`, `appear.c`, `gameplay.c` | The enhanced gameplay (see [Running](#running)): the model of the jumps (speeds and gravity in 1/256 of a dot, the rise cut short, steering and turning in the air, a press waiting for the ground, a jump just off a ledge), the model of the camera (the margins of the scroll by the way the heroine goes and as she falls, those coming towards her slid), the model of the flying enemies (the flyers by scene and type; a hop spread over its period, a velocity eased towards the script's, diagonals as fast as the axes, the pursuers' top speed and turn, their entry slowed as they come into sight, the darts' entry), the model of how the enemies come into sight (the view, the game's limits and the enhanced ones, an enemy that shows up instead of coming in from an edge, the opacity of a fade in), the program's choice of gameplay, the heroine's body in the air, the camera's state, the flyers' and how each enemy came into sight, kept beside the machine, with the opacity of the sprites fading in (given to the display); used by `yuko_commands.c` (the jump started at a press, not ended by the direction held), `yuko.c` (her move in the air, her move followed by the camera), `yuko_scenery.c` (that move against the map, the margins moved before she pushes the screen), `objects.c` (the jump's crouch left out, a new object's flight), `collisions.c` (the enemies as ground only from above), `map_objects.c` (the scanners looking beyond their blocks, the objects made from the map), `object_actions.c` (a flyer's move of the frame, an enemy kept, hidden, fading in) and `act_frame.c` (the frames in the air or following a slide made in no time), only while the rewrites run |
 | `ending.c` | The ending (ENDING): its body (the scenes, the cast over a scrolling picture, the contest screen and its ticker, never left), the interpreter of its scenes (E_PACHI.ADT: an instant and a command), their pictures, mouths and voices, the text of the cast and of the ticker, the frame interrupt that scrolls the BG; the copies of the visual scenes' decoder and fades (26 routines) |
 
 ## Languages
@@ -657,6 +657,29 @@ most a frame. Zigzags whose legs cancel out drift as they did, but the paths
 that go diagonally on the whole are slower, by up to 29 %. The bosses, and the
 enemies that walk, fall or barely move, keep their hops.
 
+And how the enemies come into sight (`src/valis2/appear.h`). The game makes an
+enemy where the map has it as soon as its block comes to an edge of the
+screen (`map_objects.c`: a column past each side, a row above and below, the
+corners): out of sight at the right and below, but an enemy 32 dots tall shows
+up to half of itself at once at the top. It removes an enemy as soon as it
+leaves the screen by a few dots and forgets it, so that the next look at its
+place makes it again, often in sight (some come and go in a loop at the top of
+the screen). With the enhanced gameplay, in the scenes without a boss: where
+the view follows the heroine (it shows less above her than the game's), the
+scanners look two rows further up and one column further left, for the
+enemies only, which are then made out of sight; an enemy made from the map is
+kept 64 dots past the game's limits (96 above), and as long as some of it is
+in sight, out of sight there taking no sprites and nothing tested against it;
+an enemy that comes into sight without coming in from an edge (made in sight,
+or put there by its script, as the swoopers of act 6) fades in over 12 frames
+of the act, its sprites blended by the program's display with what is behind
+them (`src/video/sprite_alpha.h`: the machine has no such thing); it is hit
+and hurts as the game has it. The flyers slow down as they come into sight (a
+third of their speed at first, theirs again over 20 frames), and the darts of
+act 6 (16 dots a frame, straight ahead) come in at 4 dots a frame up to 20
+frames after they show. The scenes that scroll on their own keep the game's
+scanners (looking further there would make enemies the game never makes).
+
 The rewritten routines make all of it, only while they run (compared with the
 translated code, and in the scenes where she floats, she plays as the game
 makes her); the choice applies at once, even during a game. `valis2_dev
@@ -788,6 +811,10 @@ The video output:
   16x16 dots (32 per line at most) and two BG planes of 8x8 or 16x16 tiles;
 - the layer priorities and enables of the video controller, colour 0 being
   transparent in every layer, graphic colour 0 showing where nothing is opaque;
+- beside the machine, which has no such thing, an opacity per sprite given by
+  the program (`src/video/sprite_alpha.h`, the enhanced gameplay's fade in of
+  the enemies), the sprite's dots blended with the first opaque layer behind
+  them while the sprite still holds the words it was given with;
 - every raster line drawn at the end of that line, so that changes made during
   the frame show where they are made.
 

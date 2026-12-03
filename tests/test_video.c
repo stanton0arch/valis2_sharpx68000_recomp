@@ -1,6 +1,7 @@
 /*
  * Tests of the video renderer: display geometry, colours, text, graphic,
- * sprite and BG layers, priorities, and line-by-line drawing.
+ * sprite and BG layers, priorities, the sprites' opacity given by the
+ * program, and line-by-line drawing.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -398,6 +399,72 @@ static void test_priorities(void)
     v2_bus_write16(m, 0xE82000, 0x0000);
 }
 
+/* OVER on UNDER with the opacity A (0-255), as the renderer blends a sprite's dot. */
+static uint32_t mix(uint32_t under, uint32_t over, unsigned a)
+{
+    uint32_t out = 0;
+
+    for (unsigned shift = 0; shift < 24; shift += 8) {
+        const unsigned u = (under >> shift) & 0xFFu;
+        const unsigned o = (over >> shift) & 0xFFu;
+
+        out |= (uint32_t)((u * (255u - a) + o * a + 127u) / 255u) << shift;
+    }
+    return out;
+}
+
+/*
+ * A sprite given an opacity (sprite_alpha.h): blended with the dot behind it,
+ * of its own layer or of the layers behind, while it holds the words it was
+ * given with.
+ */
+static void test_sprite_alpha(void)
+{
+    v2_machine *m = &g_machine;
+    v2_sprite_alpha alpha;
+
+    setup_512x256(m);
+    v2_bus_write16(m, 0xE82000, BLUE);      /* graphic colour 0: where nothing is opaque */
+    v2_bus_write16(m, 0xE82000 + 2, GREEN); /* graphic colour 1 */
+    v2_bus_write16(m, 0xE82242, RED);       /* sprite block 2 colour 1 */
+    v2_bus_write16(m, 0xE82262, WHITE);     /* sprite block 3 colour 1 */
+    m->gvram[0] = 0x0001;                   /* graphic dot (0, 0) */
+    set_pattern_pixel(m, 1, 0, 0, 1);
+    set_pattern_pixel(m, 1, 1, 0, 1);
+    set_sprite(m, 0, 16, 16, 0x0201, 3);
+    v2_bus_write16(m, 0xEB0808, 0x200);
+    v2_bus_write16(m, 0xE82600, 0x0041); /* sprites, graphic page 0; sprites in front */
+    memset(&alpha, 0, sizeof alpha);
+    memset(alpha.alpha, V2_SPRITE_OPAQUE, sizeof alpha.alpha);
+    v2_video_set_sprite_alpha(g_video, &alpha);
+    draw();
+    CHECK(pixel(0, 0) == rgb(RED) && pixel(1, 0) == rgb(RED));
+
+    /* Half opaque: over the graphic dot, over graphic colour 0 where there is none. */
+    alpha.alpha[0] = 128;
+    alpha.words[0][0] = 16;
+    alpha.words[0][1] = 16;
+    alpha.words[0][2] = 0x0201;
+    draw();
+    CHECK(pixel(0, 0) == mix(rgb(GREEN), rgb(RED), 128));
+    CHECK(pixel(1, 0) == mix(rgb(BLUE), rgb(RED), 128));
+    /* Over a sprite behind it: blended with that sprite. */
+    set_sprite(m, 1, 16, 16, 0x0301, 3);
+    draw();
+    CHECK(pixel(0, 0) == mix(rgb(WHITE), rgb(RED), 128));
+    /* Unseen. */
+    alpha.alpha[0] = 0;
+    draw();
+    CHECK(pixel(0, 0) == rgb(WHITE));
+    /* Its words changed (another use of the sprite): opaque again. */
+    set_sprite(m, 1, 16, 16, 0x0301, 0);
+    set_sprite(m, 0, 16, 16, 0x0202, 3);
+    set_pattern_pixel(m, 2, 0, 0, 1);
+    draw();
+    CHECK(pixel(0, 0) == rgb(RED));
+    v2_video_set_sprite_alpha(g_video, NULL);
+}
+
 /* Lines drawn one at a time through the line hook, with a register change mid-frame. */
 static void test_line_drawing(void)
 {
@@ -511,6 +578,7 @@ void test_video(void)
         test_sprites();
         test_bg();
         test_priorities();
+        test_sprite_alpha();
         test_line_drawing();
         test_page_planes();
         v2_video_destroy(g_video);

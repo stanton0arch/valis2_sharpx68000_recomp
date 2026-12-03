@@ -13,6 +13,7 @@
 
 #include "test.h"
 #include "valis2/act.h"
+#include "valis2/appear.h"
 #include "valis2/ending.h"
 #include "valis2/flight.h"
 #include "valis2/game.h"
@@ -301,15 +302,18 @@ typedef struct flight_path {
     int largest;
 } flight_path;
 
-/* FRAMES frames of a flyer whose script hops HX, HY every PERIOD frames, added to P. */
-static void flight_run(v2_flight *f, v2_flight_kind kind, int hx, int hy, unsigned period,
-                       int frames, flight_path *p)
+/*
+ * FRAMES frames of a flyer whose script hops HX, HY every PERIOD frames, in
+ * sight or not, added to P.
+ */
+static void flight_run_sight(v2_flight *f, v2_flight_kind kind, int hx, int hy, unsigned period,
+                             bool in_sight, int frames, flight_path *p)
 {
     for (int i = 0; i < frames; ++i) {
         int dx;
         int dy;
 
-        v2_flight_step(f, kind, hx, hy, period, &dx, &dy);
+        v2_flight_step(f, kind, hx, hy, period, in_sight, &dx, &dy);
         p->x += dx;
         p->y += dy;
         dx = dx < 0 ? -dx : dx;
@@ -321,6 +325,13 @@ static void flight_run(v2_flight *f, v2_flight_kind kind, int hx, int hy, unsign
             p->largest = dy;
         }
     }
+}
+
+/* FRAMES frames of a flyer out of sight (no entry). */
+static void flight_run(v2_flight *f, v2_flight_kind kind, int hx, int hy, unsigned period,
+                       int frames, flight_path *p)
+{
+    flight_run_sight(f, kind, hx, hy, period, false, frames, p);
 }
 
 /* A new flyer, and nothing done yet. */
@@ -402,7 +413,7 @@ static void test_flight(void)
             int dx;
             int dy;
 
-            v2_flight_step(&f, V2_FLIGHT_SMOOTH, -4, 0, 1, &dx, &dy);
+            v2_flight_step(&f, V2_FLIGHT_SMOOTH, -4, 0, 1, false, &dx, &dy);
             if (before - f.vx > 8 * V2_FLIGHT_ONE * V2_FLIGHT_EASE / 256 + 1 || f.vx > before) {
                 gentle = false;
             }
@@ -445,7 +456,7 @@ static void test_flight(void)
             int dx;
             int dy;
 
-            v2_flight_step(&f, V2_FLIGHT_PURSUE, -8, -8, 1, &dx, &dy);
+            v2_flight_step(&f, V2_FLIGHT_PURSUE, -8, -8, 1, false, &dx, &dy);
             if (!flight_turn_small(ax, ay, f.vx, f.vy)) {
                 small = false;
             }
@@ -458,9 +469,182 @@ static void test_flight(void)
     /* Reached (no direction): it slows down to a stop. */
     flight_run(&f, V2_FLIGHT_PURSUE, 0, 0, 1, 60, &p);
     CHECK(f.vx == 0 && f.vy == 0);
+
+    /* The darts of act 6. */
+    CHECK(v2_flight_kind_of(16, 0x33) == V2_FLIGHT_DART &&
+          v2_flight_kind_of(17, 0x33) == V2_FLIGHT_DART);
+    CHECK(v2_flight_kind_of(19, 0x33) == V2_FLIGHT_DART &&
+          v2_flight_kind_of(20, 0x38) == V2_FLIGHT_DART);
+    CHECK(v2_flight_kind_of(18, 0x33) == V2_FLIGHT_NONE &&
+          v2_flight_kind_of(2, 0x33) == V2_FLIGHT_PURSUE);
+
+    /* The entry: a third of the velocity at its first frame in sight, then all of it again. */
+    flight_start(&f, &p);
+    flight_run(&f, V2_FLIGHT_SMOOTH, 4, 0, 1, 20, &p);
+    CHECK(f.vx == 4 * V2_FLIGHT_ONE && !f.seen);
+    flight_start(&f, &p);
+    f.flying = true;
+    f.vx = 4 * V2_FLIGHT_ONE;
+    flight_run_sight(&f, V2_FLIGHT_SMOOTH, 4, 0, 1, true, 1, &p);
+    CHECK(f.seen && f.vx >= 4 * V2_FLIGHT_ONE / 3 - 2 && f.vx <= 4 * V2_FLIGHT_ONE / 3 + 2);
+    {
+        bool growing = true;
+
+        for (int i = 1; i < V2_FLIGHT_ENTRY_FRAMES; ++i) {
+            const int before = f.vx;
+
+            flight_run_sight(&f, V2_FLIGHT_SMOOTH, 4, 0, 1, true, 1, &p);
+            if (f.vx < before || f.vx > 4 * V2_FLIGHT_ONE) {
+                growing = false;
+            }
+        }
+        /* 80 dots at the script's velocity; less than two thirds of them over the entry. */
+        CHECK(growing && p.x >= 30 && p.x <= 53 && f.vx < 4 * V2_FLIGHT_ONE);
+    }
+    flight_run_sight(&f, V2_FLIGHT_SMOOTH, 4, 0, 1, true, 40, &p);
+    CHECK(f.vx == 4 * V2_FLIGHT_ONE);
+    /* Once only: out of sight and back, no new entry. */
+    flight_run(&f, V2_FLIGHT_SMOOTH, 4, 0, 1, 10, &p);
+    flight_run_sight(&f, V2_FLIGHT_SMOOTH, 4, 0, 1, true, 1, &p);
+    CHECK(f.vx == 4 * V2_FLIGHT_ONE);
+    /* In sight at its first frame (a swooper put in sight by its script): a third from the start. */
+    flight_start(&f, &p);
+    flight_run_sight(&f, V2_FLIGHT_SWOOP, 4, 4, 1, true, 1, &p);
+    CHECK(f.vx >= 4 * V2_FLIGHT_ONE / 3 - 2 && f.vx <= 4 * V2_FLIGHT_ONE / 3 + 2 && f.vy == f.vx);
+
+    /* A dart: 4 dots a frame from its start to the end of its entry, then its own 16. */
+    flight_start(&f, &p);
+    flight_run(&f, V2_FLIGHT_DART, -16, 0, 1, 5, &p);
+    CHECK(p.x == -20 && p.largest == 4 && !f.seen);
+    flight_run_sight(&f, V2_FLIGHT_DART, -16, 0, 1, true, V2_FLIGHT_ENTRY_FRAMES, &p);
+    CHECK(p.x == -20 - 4 * V2_FLIGHT_ENTRY_FRAMES && p.largest == 4);
+    frames = 0;
+    while (f.vx > -16 * V2_FLIGHT_ONE * 9 / 10 && frames < 60) {
+        flight_run_sight(&f, V2_FLIGHT_DART, -16, 0, 1, true, 1, &p);
+        ++frames;
+    }
+    CHECK(frames >= 8 && frames <= 12);
+    flight_run_sight(&f, V2_FLIGHT_DART, -16, 0, 1, true, 30, &p);
+    CHECK(f.vx == -16 * V2_FLIGHT_ONE && p.largest == 16);
+    {
+        /* From the right edge to Yuko 150 dots further: about 27 frames instead of 10. */
+        int x = 0;
+
+        flight_start(&f, &p);
+        frames = 0;
+        while (x > -150 && frames < 100) {
+            int dx;
+            int dy;
+
+            v2_flight_step(&f, V2_FLIGHT_DART, -16, 0, 1, true, &dx, &dy);
+            x += dx;
+            ++frames;
+        }
+        CHECK(frames >= 24 && frames <= 30);
+    }
+
     /* A new object in the slot: its own flight. */
     v2_flight_reset(&f);
-    CHECK(!f.flying && f.vx == 0 && f.vy == 0 && f.fx == 0 && f.fy == 0);
+    CHECK(!f.flying && f.vx == 0 && f.vy == 0 && f.fx == 0 && f.fy == 0 && !f.seen &&
+          f.entry == 0);
+}
+
+/* A block of W x H sprites at X, Y. */
+static v2_appear_box appear_box(int x, int y, int w, int h)
+{
+    const v2_appear_box b = {x, y, 16 * w, 16 * h};
+
+    return b;
+}
+
+/* How the enemies come into sight in the enhanced gameplay. */
+static void test_appear(void)
+{
+    v2_appear_box b;
+
+    /* The scenes of a boss keep the game's. */
+    CHECK(v2_appear_boss_scene(3) && v2_appear_boss_scene(12) && v2_appear_boss_scene(21));
+    CHECK(!v2_appear_boss_scene(1) && !v2_appear_boss_scene(11) && !v2_appear_boss_scene(20));
+
+    /* In sight: the playfield from 16 to 272 across, 16 to 208 down. */
+    b = appear_box(0, 100, 1, 1);
+    CHECK(!v2_appear_in_sight(&b));
+    b = appear_box(1, 100, 1, 1);
+    CHECK(v2_appear_in_sight(&b));
+    b = appear_box(272, 100, 1, 1);
+    CHECK(!v2_appear_in_sight(&b));
+    b = appear_box(271, 100, 1, 1);
+    CHECK(v2_appear_in_sight(&b));
+    b = appear_box(100, 208, 1, 1);
+    CHECK(!v2_appear_in_sight(&b));
+    b = appear_box(100, -15, 1, 2);
+    CHECK(v2_appear_in_sight(&b));
+    /* Made by the game's scanners: at the left up to 32 dots wide, above up to 16 tall, out of
+       sight; in the enhanced rows above, up to 48 dots tall. */
+    b = appear_box(-16, 100, 2, 1);
+    CHECK(!v2_appear_in_sight(&b));
+    b = appear_box(100, 0, 1, 2);
+    CHECK(v2_appear_in_sight(&b));
+    b = appear_box(100, -32, 1, 3);
+    CHECK(!v2_appear_in_sight(&b));
+    b = appear_box(-32, 100, 3, 1);
+    CHECK(!v2_appear_in_sight(&b));
+
+    /* The game's limits. */
+    b = appear_box(-32, 100, 1, 1);
+    CHECK(v2_appear_past_game(&b));
+    b = appear_box(-31, 100, 1, 1);
+    CHECK(!v2_appear_past_game(&b));
+    b = appear_box(289, 100, 1, 1);
+    CHECK(v2_appear_past_game(&b));
+    b = appear_box(288, -16, 1, 1);
+    CHECK(!v2_appear_past_game(&b));
+    b = appear_box(100, -17, 1, 1);
+    CHECK(v2_appear_past_game(&b));
+    b = appear_box(100, 289, 1, 1);
+    CHECK(v2_appear_past_game(&b));
+
+    /* Kept past them: 64 dots at the left and right, 96 above, none below; or while in sight. */
+    b = appear_box(-95, 100, 2, 2);
+    CHECK(v2_appear_kept(&b));
+    b = appear_box(-96, 100, 2, 2);
+    CHECK(!v2_appear_kept(&b));
+    b = appear_box(352, 100, 2, 2);
+    CHECK(v2_appear_kept(&b));
+    b = appear_box(353, 100, 2, 2);
+    CHECK(!v2_appear_kept(&b));
+    b = appear_box(100, -112, 2, 2);
+    CHECK(v2_appear_kept(&b));
+    b = appear_box(100, -113, 2, 2);
+    CHECK(!v2_appear_kept(&b));
+    b = appear_box(100, 289, 2, 2);
+    CHECK(!v2_appear_kept(&b));
+    b = appear_box(-120, 100, 9, 1); /* a platform 144 dots wide, still in sight */
+    CHECK(v2_appear_kept(&b));
+
+    /* Popping up: made in sight, or showing more than it moved in by. */
+    b = appear_box(100, 100, 2, 2);
+    CHECK(v2_appear_pops(&b, 0, 0));
+    b = appear_box(260, 100, 2, 2);
+    CHECK(!v2_appear_pops(&b, -12, 0) && v2_appear_pops(&b, -8, 0));
+    b = appear_box(100, -4, 2, 2);
+    CHECK(v2_appear_pops(&b, 0, 0) && !v2_appear_pops(&b, 4, 12));
+    b = appear_box(100, -14, 2, 2);
+    CHECK(!v2_appear_pops(&b, 0, 0)); /* a sliver */
+
+    /* The fade: growing from about a twelfth to opaque. */
+    CHECK(v2_appear_alpha(0) == 255 && v2_appear_alpha(V2_APPEAR_FADE_FRAMES) == 255);
+    CHECK(v2_appear_alpha(1) == 21 && v2_appear_alpha(6) == 128);
+    {
+        bool growing = true;
+
+        for (unsigned k = 2; k < V2_APPEAR_FADE_FRAMES; ++k) {
+            if (v2_appear_alpha(k) <= v2_appear_alpha(k - 1) || v2_appear_alpha(k) == 255) {
+                growing = false;
+            }
+        }
+        CHECK(growing);
+    }
 }
 
 /* The reads of a direction held (or of none) the music mode goes to another song at. */
@@ -743,6 +927,7 @@ void test_valis2(void)
     test_jump();
     test_camera();
     test_flight();
+    test_appear();
     test_music_mode();
     test_title_music();
 }

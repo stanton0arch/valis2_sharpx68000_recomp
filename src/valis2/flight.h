@@ -20,10 +20,19 @@
  *    held before, their diagonals as fast as the game makes them (5.7 dots a
  *    frame);
  *  - pursue: as smooth, never faster than V2_FLIGHT_PURSUE_MAX, and turning
- *    by one of the 32 directions at most a frame (about 11 degrees).
+ *    by one of the 32 directions at most a frame (about 11 degrees);
+ *  - dart (act 6): as smooth, the darts that cross the screen in a straight
+ *    line four times as fast as Yuko walks.
  * The bosses, and the enemies that walk, fall or barely move, keep their
  * hops. A flyer's first frame goes at the script's velocity (no start from a
  * standstill, as in the game).
+ *
+ * The entry: at its first frame in sight, a flyer slows down to
+ * V2_FLIGHT_ENTRY_SHARE of its velocity (a third), then aims at a velocity
+ * that grows back to the script's over V2_FLIGHT_ENTRY_FRAMES frames; a dart
+ * goes at V2_FLIGHT_DART_ENTRY at most from the start until the end of its
+ * entry, then speeds up with the inertia. The paths stay the scripts', only
+ * shorter as they come in.
  *
  * The velocities are in 1/256 of a dot; the dots of each frame are whole,
  * the fraction kept for the next one: over a script's action, a flyer covers
@@ -45,14 +54,18 @@ enum {
     V2_FLIGHT_PURSUE_MAX = 768, /* a pursuer's top velocity: 3 dots a frame */
     V2_FLIGHT_TURN_COS = 16069, /* a pursuer's largest turn a frame, 360/32 degrees: cos, sin */
     V2_FLIGHT_TURN_SIN = 3196,  /* (over 16384) */
-    V2_FLIGHT_TURN_ONE = 16384
+    V2_FLIGHT_TURN_ONE = 16384,
+    V2_FLIGHT_ENTRY_FRAMES = 20,  /* the frames of a flyer's entry, from its first in sight */
+    V2_FLIGHT_ENTRY_SHARE = 3,    /* it comes into sight at 1/3 of its velocity */
+    V2_FLIGHT_DART_ENTRY = 1024   /* a dart's top velocity until its entry is over: 4 dots */
 };
 
 typedef enum v2_flight_kind {
     V2_FLIGHT_NONE, /* hops as the game has them */
     V2_FLIGHT_SMOOTH,
     V2_FLIGHT_SWOOP,
-    V2_FLIGHT_PURSUE
+    V2_FLIGHT_PURSUE,
+    V2_FLIGHT_DART
 } v2_flight_kind;
 
 /* A flyer's state, one per slot of the objects. */
@@ -62,6 +75,8 @@ typedef struct v2_flight {
     int vy;
     int fx; /* the fraction of a dot not moved yet, 1/256 */
     int fy;
+    bool seen;      /* it has come into sight */
+    unsigned entry; /* the frames of its entry gone, from its first in sight */
 } v2_flight;
 
 /* The family of the enemy of TYPE in the scene STAGE (from 1). */
@@ -73,10 +88,11 @@ void v2_flight_reset(v2_flight *f);
 /*
  * A frame of a flyer of the family KIND whose script makes the hop HX, HY
  * dots every PERIOD frames (0 counts as 1; a hop of 0, 0 when it stays or its
- * direction is none): its velocity changed, the whole dots it moves this
- * frame in *DX, *DY.
+ * direction is none), IN_SIGHT when some of it is in sight as the frame
+ * starts: its velocity changed, the whole dots it moves this frame in *DX,
+ * *DY.
  */
-void v2_flight_step(v2_flight *f, v2_flight_kind kind, int hx, int hy, unsigned period, int *dx,
-                    int *dy);
+void v2_flight_step(v2_flight *f, v2_flight_kind kind, int hx, int hy, unsigned period,
+                    bool in_sight, int *dx, int *dy);
 
 #endif

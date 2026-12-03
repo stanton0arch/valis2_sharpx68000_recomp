@@ -119,6 +119,7 @@ target_link_libraries(v2_native PUBLIC v2_m68k v2_base PRIVATE v2_options)
 add_library(v2_valis2 STATIC
     valis2/act_frame.c
     valis2/act_loading.c
+    valis2/appear.c
     valis2/boot.c
     valis2/camera.c
     valis2/collisions.c

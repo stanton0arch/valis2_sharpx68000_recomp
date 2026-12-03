@@ -7,8 +7,15 @@
  * at, by the scanners each scene turns on, and the objects found listed:
  * type, place in the map, place on the screen. Those of type $1F or more
  * are then spawned (2000 added to their screen X marks their origin).
+ *
+ * In the enhanced gameplay (appear.h), in a scene whose view follows Yuko,
+ * the scanners of the top, of the left and of their corners also look at the
+ * blocks just beyond theirs, for the enemies only: listed after the scanner's
+ * own finds, in no time.
  */
 #include "valis2/act.h"
+#include "valis2/appear.h"
+#include "valis2/gameplay.h"
 
 enum {
     MAP_OBJECTS = 0xE15200,   /* text VRAM: the map of the objects */
@@ -28,7 +35,12 @@ enum {
     SCENE_SCANNERS = 0x097DFE, /* 9 words by scene */
     FIXED_OBJECTS = 0x097F80,  /* 4 words by scene: the object of scanner 9 */
     SPAWN_X_MARK = 0x7D0,
-    FIRST_SPAWNED = 0x1F
+    FIRST_SPAWNED = 0x1F,
+    SCAN_LEFT = 0x081D84, /* the scanners */
+    SCAN_ABOVE = 0x081E7E,
+    SCAN_ABOVE_LEFT = 0x081EF6,
+    SCAN_ABOVE_RIGHT = 0x081FCC,
+    SCAN_BELOW_LEFT = 0x0820AE
 };
 
 static uint16_t rd16(v2r_ctx *r, uint32_t address)
@@ -414,6 +426,89 @@ static void scanners_of_scene(v2r_ctx *r)
     v2r_set_d16(r, 1, 0xFFFF);
 }
 
+/*
+ * Enhanced (appear.h): the blocks a scanner looks at besides its own, from
+ * X0 to X1 across and Y0 to Y1 down, in blocks from the screen's block (the
+ * game's row of the top is -1, its column of the left -2).
+ */
+typedef struct beyond {
+    uint32_t scanner;
+    int8_t x0;
+    int8_t x1;
+    int8_t y0;
+    int8_t y1;
+} beyond;
+
+enum {
+    BEYOND_TOP = -1 - V2_APPEAR_ROWS_ABOVE,    /* the highest row looked at */
+    BEYOND_LEFT = -2 - V2_APPEAR_COLUMNS_LEFT, /* the column furthest left */
+    FOUND_LIMIT = V_FOUND_END                  /* the list of the objects found ends there */
+};
+
+static const beyond k_beyond[] = {
+    {SCAN_ABOVE, 0, 15, BEYOND_TOP, -2},
+    {SCAN_LEFT, BEYOND_LEFT, -3, 0, 15},
+    {SCAN_ABOVE_LEFT, BEYOND_LEFT, -1, BEYOND_TOP, -2},
+    {SCAN_ABOVE_LEFT, BEYOND_LEFT, -3, -1, -1},
+    {SCAN_ABOVE_RIGHT, 16, 17, BEYOND_TOP, -2},
+    {SCAN_BELOW_LEFT, BEYOND_LEFT, -3, 16, 16},
+};
+
+/* The enemy of the block (BX, BY) of the map listed, as look does, if there is one and room. */
+static void look_beyond_at(v2r_ctx *r, int bx, int by, int width, int height, int dx, int dy)
+{
+    uint16_t index;
+    uint8_t type;
+    uint32_t to;
+
+    if (bx < 0 || by < 0 || bx >= width || by >= height) {
+        return;
+    }
+    index = (uint16_t)(by * width + bx);
+    type = o_rd8(r, MAP_OBJECTS + (uint32_t)(int32_t)(int16_t)index);
+    if (type < V2_APPEAR_FIRST_ENEMY) {
+        return; /* none, or an item: the game's edges */
+    }
+    to = rd32(r, V_FOUND_END);
+    if (to + 8u > FOUND_LIMIT) {
+        return;
+    }
+    wr16(r, to, type);
+    wr16(r, to + 2u, index);
+    wr16(r, to + 4u, (uint16_t)(0x10 + 16 * dx + (int16_t)rd16(r, V_SHIFT_X)));
+    wr16(r, to + 6u, (uint16_t)(0x10 + 16 * dy + (int16_t)rd16(r, V_SHIFT_Y)));
+    wr32(r, V_FOUND_END, to + 8u);
+    wr16(r, V_FOUND_COUNT, (uint16_t)(rd16(r, V_FOUND_COUNT) + 1u));
+}
+
+/* Enhanced: the blocks beyond the scanner's own looked at, in no time. */
+static void look_beyond(v2r_ctx *r, uint32_t scanner)
+{
+    int block_x;
+    int block_y;
+    int width;
+    int height;
+
+    v2r_untimed_begin(r);
+    block_x = rd16(r, V_BLOCK_LEFT) >> 4;
+    block_y = rd16(r, V_BLOCK_TOP) >> 4;
+    width = rd16(r, V_MAP_WIDTH);
+    height = rd16(r, V_MAP_HEIGHT);
+    for (size_t i = 0; i < sizeof k_beyond / sizeof k_beyond[0]; ++i) {
+        const beyond *b = &k_beyond[i];
+
+        if (b->scanner != scanner) {
+            continue;
+        }
+        for (int dy = b->y0; dy <= b->y1; ++dy) {
+            for (int dx = b->x0; dx <= b->x1; ++dx) {
+                look_beyond_at(r, block_x + dx, block_y + dy, width, height, dx, dy);
+            }
+        }
+    }
+    v2r_untimed_end(r);
+}
+
 /* The scanners turned on run. */
 static void run_scanners(v2r_ctx *r)
 {
@@ -421,6 +516,7 @@ static void run_scanners(v2r_ctx *r)
         scan_right,       scan_left,       scan_below,       scan_above, scan_above_left,
         scan_above_right, scan_below_left, scan_below_right, scan_fixed,
     };
+    const bool appear = gameplay_looks_beyond(r); /* enhanced: they look beyond their blocks */
 
     for (uint16_t n = 0; n < 9; ++n) {
         const uint32_t d0 = (v2r_d(r, 0) & 0xFFFF0000u) | n;
@@ -464,6 +560,9 @@ static void run_scanners(v2r_ctx *r)
             default:
                 v2r_call(r, scanner);
                 break;
+            }
+            if (appear) {
+                look_beyond(r, scanner);
             }
         }
         v2r_set_d(r, 0, (d0 & 0xFFFF0000u) | (uint16_t)(n + 1u));
@@ -512,7 +611,9 @@ static void map_objects(v2r_ctx *r)
             entry += 8u;
             v2r_set_d(r, 0, d0);
             v2r_set_a(r, 0, entry);
+            gameplay_map_spawn(true);
             object_spawn(r);
+            gameplay_map_spawn(false);
             v2r_set_d(r, 0, d0);
         }
         v2r_set_a(r, 0, entry);

@@ -34,9 +34,12 @@ static const flyer k_flyers[] = {
     /* act 5, scenes 13 and 14 */
     {13, 14, 0x32, 0x35, V2_FLIGHT_SMOOTH}, /* small zigzags */
     /* act 6, scenes 16 to 20 */
+    {16, 17, 0x33, 0x33, V2_FLIGHT_DART}, /* straight left, 16 dots a frame */
     {16, 17, 0x34, 0x35, V2_FLIGHT_SWOOP},
+    {19, 19, 0x33, 0x33, V2_FLIGHT_DART},
     {19, 19, 0x34, 0x35, V2_FLIGHT_SWOOP},
     {19, 19, 0x38, 0x38, V2_FLIGHT_PURSUE}, /* after Yuko, a shot at each aim */
+    {20, 20, 0x38, 0x38, V2_FLIGHT_DART},
     {20, 20, 0x39, 0x39, V2_FLIGHT_SWOOP},
 };
 
@@ -60,6 +63,8 @@ void v2_flight_reset(v2_flight *f)
     f->vy = 0;
     f->fx = 0;
     f->fy = 0;
+    f->seen = false;
+    f->entry = 0;
 }
 
 /* The square root of N (at least 0), rounded down. */
@@ -158,8 +163,50 @@ static void pursue(v2_flight *f, int64_t tx, int64_t ty)
     f->vy = (int)y;
 }
 
-void v2_flight_step(v2_flight *f, v2_flight_kind kind, int hx, int hy, unsigned period, int *dx,
-                    int *dy)
+/* The vector X, Y no longer than LIMIT. */
+static void limit_to(int64_t *x, int64_t *y, int64_t limit)
+{
+    if (*x * *x + *y * *y > limit * limit) {
+        scale_to(x, y, limit);
+    }
+}
+
+/*
+ * The entry: the velocity aimed at (TX, TY) made smaller while the flyer
+ * comes in (from its first frame in sight, IN_SIGHT, and from its start for a
+ * dart); at its first frame in sight, its own velocity too.
+ */
+static void enter(v2_flight *f, v2_flight_kind kind, bool in_sight, int64_t *tx, int64_t *ty)
+{
+    const unsigned frames = V2_FLIGHT_ENTRY_FRAMES;
+
+    if (in_sight && !f->seen) {
+        f->seen = true;
+        f->entry = 0;
+        if (f->flying && kind != V2_FLIGHT_DART) {
+            f->vx = (int)divide(f->vx, V2_FLIGHT_ENTRY_SHARE);
+            f->vy = (int)divide(f->vy, V2_FLIGHT_ENTRY_SHARE);
+        }
+    }
+    if (kind == V2_FLIGHT_DART) {
+        if (!f->seen || f->entry < frames) {
+            limit_to(tx, ty, V2_FLIGHT_DART_ENTRY);
+        }
+    } else if (f->seen && f->entry < frames) {
+        /* From a third of the script's velocity to all of it, along the entry. */
+        const int64_t share = frames + (int64_t)(V2_FLIGHT_ENTRY_SHARE - 1) * f->entry;
+        const int64_t whole = (int64_t)V2_FLIGHT_ENTRY_SHARE * frames;
+
+        *tx = divide(*tx * share, whole);
+        *ty = divide(*ty * share, whole);
+    }
+    if (f->seen && f->entry < frames) {
+        ++f->entry;
+    }
+}
+
+void v2_flight_step(v2_flight *f, v2_flight_kind kind, int hx, int hy, unsigned period,
+                    bool in_sight, int *dx, int *dy)
 {
     const int64_t frames = period != 0 ? period : 1;
     int64_t tx = divide((int64_t)hx * V2_FLIGHT_ONE, frames);
@@ -169,10 +216,10 @@ void v2_flight_step(v2_flight *f, v2_flight_kind kind, int hx, int hy, unsigned 
         /* A diagonal as fast as an axis: the length of the larger component. */
         scale_to(&tx, &ty, tx * tx > ty * ty ? (tx < 0 ? -tx : tx) : (ty < 0 ? -ty : ty));
     }
-    if (kind == V2_FLIGHT_PURSUE &&
-        tx * tx + ty * ty > (int64_t)V2_FLIGHT_PURSUE_MAX * V2_FLIGHT_PURSUE_MAX) {
-        scale_to(&tx, &ty, V2_FLIGHT_PURSUE_MAX);
+    if (kind == V2_FLIGHT_PURSUE) {
+        limit_to(&tx, &ty, V2_FLIGHT_PURSUE_MAX);
     }
+    enter(f, kind, in_sight, &tx, &ty);
     if (!f->flying) {
         f->flying = true;
         f->vx = (int)tx;

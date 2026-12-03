@@ -17,9 +17,10 @@
  * valis2_dev --original-loading keeps the machine's times (the references).
  *
  * Yuko plays as the enhanced gameplay has her (her jumps, the enemies, the
- * camera: valis2/gameplay.h), unless the settings choose the classic one, the
- * game's own (valis2_dev --gameplay classic: the references); the choice
- * applies at once, even over a game.
+ * camera: valis2/gameplay.h; the enemies fading in are drawn through the
+ * sprites' opacity, video/sprite_alpha.h), unless the settings choose the
+ * classic one, the game's own (valis2_dev --gameplay classic: the
+ * references); the choice applies at once, even over a game.
  *
  * Built twice:
  *  - valis2, the game: no command line; it opens on its menu (a new game,
@@ -251,8 +252,10 @@ static void print_usage(void)
         "                     air and cut short by letting up go; the enemies carry her\n"
         "                     only from above; the screen shows more ahead of her and,\n"
         "                     as she falls, below her; the flying enemies glide and\n"
-        "                     turn round (the rewritten routines running); classic:\n"
-        "                     the game's own play\n"
+        "                     turn round, and slow down as they come into sight; the\n"
+        "                     enemies are made out of sight, kept a little past the\n"
+        "                     screen and faded in when they show up in it (the\n"
+        "                     rewritten routines running); classic: the game's own play\n"
         "  --stage N          the main program starts at stage N, 1 to 9 or 13 to 16 (its\n"
         "                     own development feature; acts 1 to 6 begin at stages 1, 4,\n"
         "                     7, 9, 13 and 16)\n"
@@ -2030,7 +2033,9 @@ static void set_gameplay(session *s, bool enhanced, const char *how)
     V2_LOGI(LOG_TAG, "gameplay%s: %s", how,
             s->enhanced ? "enhanced (Yuko's jumps under a gravity, steered in the air, cut short "
                           "by letting up go; enemies carry her only from above; the camera looks "
-                          "ahead and down; flying enemies glide and turn round)"
+                          "ahead and down; flying enemies glide and turn round, slowing down as "
+                          "they come into sight; enemies made out of sight, kept a little past "
+                          "the screen, faded in when they show up in it)"
             : enhanced  ? "classic (the enhanced gameplay needs the rewritten routines running)"
                         : "classic (the game's own play)");
 }
@@ -2070,6 +2075,7 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
         return false;
     }
     v2_video_attach(s->video, &s->machine);
+    v2_video_set_sprite_alpha(s->video, v2_gameplay_sprite_alpha()); /* enemies fading in */
     v2_video_set_layers(s->video, opt->layers);
     if (opt->layers != V2_VIDEO_LAYER_ALL) {
         V2_LOGI(LOG_TAG, "only some layers are shown (mask $%X)", opt->layers);

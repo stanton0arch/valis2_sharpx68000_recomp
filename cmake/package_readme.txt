@@ -114,13 +114,22 @@ slower than she walks and turn by degrees, and the swoopers of act 6 all fly
 at one speed. They follow the same paths and shoot as in the game; the
 bosses are left as they are.
 
+How the enemies come into sight, with the Enhanced gameplay: they are made
+out of sight, then come in from the edge of the screen instead of showing up
+half seen at its top; the flyers slow down as they come in (a third of their
+speed at first, theirs again in about twenty frames) and the darts of act 6
+come in at 4 dots a frame for about twenty frames before their 16; one that
+leaves the screen by a little comes back as it went instead of being made
+again at its place; one that shows up in the middle of the screen fades in
+over twelve frames of the action. The bosses are left as they are.
+
 The view, with the Enhanced gameplay: the screen shows more than twice as
 much of the way ahead of her (135 dots instead of 64), and more below her
 feet (64 dots, 96 as she falls), sliding there as she goes; the scenes that
 scroll on their own keep the game's view.
 
 The Classic gameplay keeps the game's own play: its jumps (a crouch first,
-then a fixed path), its enemies, their flight and its view.
+then a fixed path), its enemies, their flight, how they come and its view.
 
 In the equipment screen and the game's other windows: up and down choose,
 Space, X, A or RT take, Z, Enter, B or Start go back (and leave).

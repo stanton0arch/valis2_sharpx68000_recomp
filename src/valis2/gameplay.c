@@ -1,12 +1,13 @@
 /*
  * The program's choice of gameplay, Yuko's body in the air, the camera's
- * state and the flyers' (gameplay.h).
+ * state, the flyers' and how the enemies come into sight (gameplay.h).
  */
 #include "valis2/gameplay.h"
 
 #include <string.h>
 
 #include "base/log.h"
+#include "valis2/appear.h"
 #include "valis2/flight.h"
 #include "valis2/yuko.h"
 
@@ -20,18 +21,56 @@ static v2_jump_body g_body;
 static bool g_on_enemy;        /* an enemy carried Yuko in this frame of the act */
 static bool g_on_enemy_before; /* in the frame before */
 
-/* The flyers, one a slot of the objects. */
-static struct {
+/* The objects, one a slot: a flyer's flight, how an enemy came into sight (appear.h). */
+typedef struct slot_state {
     v2_flight flight;
     uint16_t type; /* the type of the object it is the flight of */
-} g_flyers[OBJECT_SLOT_COUNT];
+    bool from_map; /* spawned from the map of the scene */
+    bool acted;    /* it had a frame: its place at the last one known */
+    bool shown;    /* it has come into sight */
+    bool hidden;   /* kept out of sight past the game's limits: neither drawn nor tested */
+    int16_t x;     /* its place on the screen at its last frame */
+    int16_t y;
+    uint8_t fade; /* the frame of its fade in, 0 without one */
+} slot_state;
 
-static void flyers_forget(void)
+static slot_state g_slots[OBJECT_SLOT_COUNT];
+static bool g_map_spawning;     /* the objects spawned now come from the map */
+static v2_sprite_alpha g_alpha; /* the opacity of the sprites of the enemies fading in */
+
+static void slot_forget(slot_state *s)
+{
+    v2_flight_reset(&s->flight);
+    s->type = 0;
+    s->from_map = false;
+    s->acted = false;
+    s->shown = false;
+    s->hidden = false;
+    s->x = 0;
+    s->y = 0;
+    s->fade = 0;
+}
+
+static void slots_forget(void)
 {
     for (size_t i = 0; i < OBJECT_SLOT_COUNT; ++i) {
-        v2_flight_reset(&g_flyers[i].flight);
-        g_flyers[i].type = 0;
+        slot_forget(&g_slots[i]);
     }
+    memset(&g_alpha, 0, sizeof g_alpha);
+    memset(g_alpha.alpha, V2_SPRITE_OPAQUE, sizeof g_alpha.alpha);
+}
+
+/* The slot (0 to 62) of the object whose fields are at FIELDS, OBJECT_SLOT_COUNT if none. */
+static uint32_t slot_of(uint32_t fields)
+{
+    const uint32_t slot = fields - SLOT_FIELDS;
+
+    if (fields < SLOT_FIELDS || slot < OBJECT_SLOTS) {
+        return OBJECT_SLOT_COUNT;
+    }
+    return (slot - OBJECT_SLOTS) / OBJECT_SLOT_SIZE < OBJECT_SLOT_COUNT
+               ? (slot - OBJECT_SLOTS) / OBJECT_SLOT_SIZE
+               : OBJECT_SLOT_COUNT;
 }
 
 /* The camera, beside the machine (the margins themselves are the game's variables). */
@@ -61,7 +100,7 @@ void v2_gameplay_set_enhanced(bool on)
     g_on_enemy_before = false;
     g_view.camera.look = 0; /* (margins changed are put back by the act's next frame) */
     g_view.moving = false;
-    flyers_forget();
+    slots_forget();
 }
 
 bool v2_gameplay_enhanced(void)
@@ -69,9 +108,15 @@ bool v2_gameplay_enhanced(void)
     return g_enhanced;
 }
 
+const v2_sprite_alpha *v2_gameplay_sprite_alpha(void)
+{
+    return &g_alpha;
+}
+
 enum {
-    STATE_VERSION = 2,  /* the flyers' added */
-    STATE_NO_FLYERS = 1 /* still read: the flyers start again */
+    STATE_VERSION = 3,   /* how the enemies came into sight, the flyers' entries added */
+    STATE_NO_ENTRY = 2,  /* still read: the flyers are taken as in sight, the enemies as come */
+    STATE_NO_FLYERS = 1  /* still read: the flyers start again */
 };
 
 static void put_int(v2_blob *b, int value)
@@ -113,14 +158,24 @@ void v2_gameplay_save_state(v2_blob *b)
     v2_blob_u16(b, g_view.y);
     put_int(b, g_view.below);
     for (size_t i = 0; i < OBJECT_SLOT_COUNT; ++i) {
-        const v2_flight *f = &g_flyers[i].flight;
+        const slot_state *s = &g_slots[i];
+        const v2_flight *f = &s->flight;
 
         v2_blob_bool(b, f->flying);
-        v2_blob_u16(b, g_flyers[i].type);
+        v2_blob_u16(b, s->type);
         put_int(b, f->vx);
         put_int(b, f->vy);
         put_int(b, f->fx);
         put_int(b, f->fy);
+        v2_blob_bool(b, f->seen);
+        v2_blob_u16(b, (uint16_t)f->entry);
+        v2_blob_bool(b, s->from_map);
+        v2_blob_bool(b, s->acted);
+        v2_blob_bool(b, s->shown);
+        v2_blob_bool(b, s->hidden);
+        v2_blob_u16(b, (uint16_t)s->x);
+        v2_blob_u16(b, (uint16_t)s->y);
+        v2_blob_u16(b, s->fade);
     }
 }
 
@@ -128,7 +183,7 @@ bool v2_gameplay_load_state(v2_blob_reader *r)
 {
     const unsigned version = v2_blob_get_u16(r);
 
-    if (version != STATE_VERSION && version != STATE_NO_FLYERS) {
+    if (version != STATE_VERSION && version != STATE_NO_ENTRY && version != STATE_NO_FLYERS) {
         return false;
     }
     g_body.airborne = v2_blob_get_bool(r);
@@ -156,18 +211,36 @@ bool v2_gameplay_load_state(v2_blob_reader *r)
     g_view.x = v2_blob_get_u16(r);
     g_view.y = v2_blob_get_u16(r);
     g_view.below = get_int(r);
-    flyers_forget();
-    if (version == STATE_VERSION) {
-        for (size_t i = 0; i < OBJECT_SLOT_COUNT; ++i) {
-            v2_flight *f = &g_flyers[i].flight;
+    slots_forget();
+    if (version == STATE_NO_FLYERS) {
+        return !r->failed;
+    }
+    for (size_t i = 0; i < OBJECT_SLOT_COUNT; ++i) {
+        slot_state *s = &g_slots[i];
+        v2_flight *f = &s->flight;
 
-            f->flying = v2_blob_get_bool(r);
-            g_flyers[i].type = v2_blob_get_u16(r);
-            f->vx = get_int(r);
-            f->vy = get_int(r);
-            f->fx = get_int(r);
-            f->fy = get_int(r);
+        f->flying = v2_blob_get_bool(r);
+        s->type = v2_blob_get_u16(r);
+        f->vx = get_int(r);
+        f->vy = get_int(r);
+        f->fx = get_int(r);
+        f->fy = get_int(r);
+        if (version == STATE_NO_ENTRY) {
+            /* Taken as come into sight already: no entry, no fade, the game's limits. */
+            f->seen = f->flying;
+            f->entry = V2_FLIGHT_ENTRY_FRAMES;
+            s->shown = true;
+            continue;
         }
+        f->seen = v2_blob_get_bool(r);
+        f->entry = v2_blob_get_u16(r);
+        s->from_map = v2_blob_get_bool(r);
+        s->acted = v2_blob_get_bool(r);
+        s->shown = v2_blob_get_bool(r);
+        s->hidden = v2_blob_get_bool(r);
+        s->x = (int16_t)v2_blob_get_u16(r);
+        s->y = (int16_t)v2_blob_get_u16(r);
+        s->fade = (uint8_t)v2_blob_get_u16(r);
     }
     return !r->failed;
 }
@@ -212,7 +285,7 @@ void gameplay_reset(void)
     g_on_enemy = false;
     g_on_enemy_before = false;
     camera_forget();
-    flyers_forget();
+    slots_forget();
 }
 
 bool gameplay_skips_step(v2r_ctx *r)
@@ -246,7 +319,7 @@ bool gameplay_skips_step(v2r_ctx *r)
  * they are the program's, not the game's.
  */
 
-static const char *const k_flight_names[] = {"none", "smooth", "swoop", "pursue"};
+static const char *const k_flight_names[] = {"none", "smooth", "swoop", "pursue", "dart"};
 
 /* The dots of a hop along the component C of a direction, at SPEED: as the game's move makes it. */
 static int hop(int16_t c, unsigned speed)
@@ -256,10 +329,28 @@ static int hop(int16_t c, unsigned speed)
     return c < 0 ? -dots : dots;
 }
 
+/* The block of the enemy (fields at FIELDS) at X, Y on the screen. */
+static v2_appear_box enemy_box(v2r_ctx *r, uint32_t fields, int x, int y)
+{
+    v2_appear_box b;
+
+    b.x = x;
+    b.y = y;
+    b.width = o_rd8(r, fields + F_WIDTH) * 16;
+    b.height = o_rd8(r, fields + F_HEIGHT) * 16;
+    return b;
+}
+
+/* The block of the enemy at its place of the frame (V_SCREEN_X, V_SCREEN_Y). */
+static v2_appear_box enemy_box_now(v2r_ctx *r, uint32_t fields)
+{
+    return enemy_box(r, fields, (int16_t)o_rd16(r, V_SCREEN_X), (int16_t)o_rd16(r, V_SCREEN_Y));
+}
+
 void gameplay_enemy_moved(v2r_ctx *r, uint32_t fields)
 {
+    const uint32_t index = slot_of(fields);
     const uint32_t slot = fields - SLOT_FIELDS;
-    const uint32_t index = (slot - OBJECT_SLOTS) / OBJECT_SLOT_SIZE;
     uint16_t type;
     unsigned stage;
     v2_flight_kind kind;
@@ -272,23 +363,24 @@ void gameplay_enemy_moved(v2r_ctx *r, uint32_t fields)
     int moved_y = 0;
     int dx;
     int dy;
+    v2_appear_box before;
 
-    if (!g_enhanced || !v2r_running(r) || slot < OBJECT_SLOTS || index >= OBJECT_SLOT_COUNT) {
+    if (!g_enhanced || !v2r_running(r) || index >= OBJECT_SLOT_COUNT) {
         return;
     }
     v2r_untimed_begin(r);
     type = o_rd16(r, slot + SLOT_TYPE);
     stage = o_rd16(r, V_STAGE);
     kind = v2_flight_kind_of(stage, type);
-    f = &g_flyers[index].flight;
+    f = &g_slots[index].flight;
     if (kind == V2_FLIGHT_NONE) {
         v2_flight_reset(f);
         v2r_untimed_end(r);
         return;
     }
-    if (g_flyers[index].type != type) {
+    if (g_slots[index].type != type) {
         v2_flight_reset(f);
-        g_flyers[index].type = type;
+        g_slots[index].type = type;
     }
     if (!f->flying) {
         V2_LOGD("flight", "slot %u: type $%02X of scene %u flies (%s)", (unsigned)index, type,
@@ -306,7 +398,15 @@ void gameplay_enemy_moved(v2r_ctx *r, uint32_t fields)
         hx = hop((int16_t)o_rd16(r, step), speed);
         hy = hop((int16_t)o_rd16(r, step + 2), speed);
     }
-    v2_flight_step(f, kind, hx, hy, o_rd8(r, fields + F_MOVE_PERIOD), &dx, &dy);
+    /* In sight as the frame starts: its place with the scroll, before its own move. */
+    before = enemy_box(r, fields, (int16_t)o_rd16(r, V_SCREEN_X) - moved_x,
+                       (int16_t)o_rd16(r, V_SCREEN_Y) - moved_y);
+    if (v2_appear_in_sight(&before) && !f->seen) {
+        V2_LOGD("flight", "slot %u: type $%02X comes into sight at %d, %d: its entry", (unsigned)index,
+                type, before.x, before.y);
+    }
+    v2_flight_step(f, kind, hx, hy, o_rd8(r, fields + F_MOVE_PERIOD),
+                   v2_appear_in_sight(&before), &dx, &dy);
     o_wr16(r, V_SCREEN_X, (uint16_t)(o_rd16(r, V_SCREEN_X) + dx - moved_x));
     o_wr16(r, V_SCREEN_Y, (uint16_t)(o_rd16(r, V_SCREEN_Y) + dy - moved_y));
     v2r_untimed_end(r);
@@ -314,11 +414,164 @@ void gameplay_enemy_moved(v2r_ctx *r, uint32_t fields)
 
 void gameplay_object_spawned(uint32_t slot)
 {
-    const uint32_t index = (slot - OBJECT_SLOTS) / OBJECT_SLOT_SIZE;
+    const uint32_t index = slot_of(slot + SLOT_FIELDS);
 
-    if (slot >= OBJECT_SLOTS && index < OBJECT_SLOT_COUNT) {
-        v2_flight_reset(&g_flyers[index].flight);
-        g_flyers[index].type = 0;
+    if (index < OBJECT_SLOT_COUNT) {
+        slot_forget(&g_slots[index]);
+        g_slots[index].from_map = g_map_spawning;
+    }
+}
+
+void gameplay_map_spawn(bool on)
+{
+    g_map_spawning = on;
+}
+
+/*
+ * How the enemies come into sight (appear.h). Their reads and writes of the
+ * game's variables take no time.
+ */
+
+bool gameplay_appear(v2r_ctx *r)
+{
+    unsigned stage;
+
+    if (!g_enhanced || !v2r_running(r)) {
+        return false;
+    }
+    v2r_untimed_begin(r);
+    stage = o_rd16(r, V_STAGE);
+    v2r_untimed_end(r);
+    return !v2_appear_boss_scene(stage);
+}
+
+static bool scrolls_on_its_own(v2r_ctx *r);
+
+bool gameplay_looks_beyond(v2r_ctx *r)
+{
+    bool own;
+
+    if (!gameplay_appear(r)) {
+        return false;
+    }
+    v2r_untimed_begin(r);
+    own = scrolls_on_its_own(r);
+    v2r_untimed_end(r);
+    return !own;
+}
+
+bool gameplay_enemy_kept(v2r_ctx *r, uint32_t fields)
+{
+    const uint32_t index = slot_of(fields);
+    v2_appear_box b;
+    bool kept;
+
+    if (index >= OBJECT_SLOT_COUNT || !g_slots[index].from_map || !gameplay_appear(r)) {
+        return false;
+    }
+    v2r_untimed_begin(r);
+    b = enemy_box_now(r, fields);
+    kept = v2_appear_kept(&b);
+    if (kept) {
+        o_wr16(r, V_OFF_SCREEN, 0);
+    }
+    v2r_untimed_end(r);
+    return kept;
+}
+
+void gameplay_enemy_placed(v2r_ctx *r, uint32_t fields)
+{
+    const uint32_t index = slot_of(fields);
+    slot_state *s;
+    v2_appear_box b;
+    bool stays;
+    bool in_sight;
+    uint16_t type;
+
+    if (index >= OBJECT_SLOT_COUNT) {
+        return;
+    }
+    s = &g_slots[index];
+    if (!gameplay_appear(r)) {
+        s->acted = false;
+        s->hidden = false;
+        s->fade = 0;
+        return;
+    }
+    v2r_untimed_begin(r);
+    b = enemy_box_now(r, fields);
+    stays = o_rd8(r, fields + F_STAYS) != 0;
+    type = o_rd16(r, fields - SLOT_FIELDS + SLOT_TYPE);
+    v2r_untimed_end(r);
+    in_sight = v2_appear_in_sight(&b);
+    s->hidden = s->from_map && !stays && !in_sight && v2_appear_past_game(&b);
+    if (in_sight && !s->shown) {
+        s->shown = true;
+        if (s->from_map && !stays &&
+            v2_appear_pops(&b, s->acted ? b.x - s->x : 0, s->acted ? b.y - s->y : 0)) {
+            s->fade = 1;
+            V2_LOGD("appear", "slot %u: type $%02X shows at %d, %d (%dx%d) as it comes: it fades in",
+                    (unsigned)index, type, b.x, b.y, b.width, b.height);
+        }
+    }
+    s->x = (int16_t)b.x;
+    s->y = (int16_t)b.y;
+    s->acted = true;
+}
+
+bool gameplay_enemy_hidden(uint32_t fields)
+{
+    const uint32_t index = slot_of(fields);
+
+    return index < OBJECT_SLOT_COUNT && g_slots[index].hidden;
+}
+
+void gameplay_enemy_drawn(v2r_ctx *r, uint32_t fields)
+{
+    const uint32_t index = slot_of(fields);
+    slot_state *s;
+    uint8_t alpha;
+    unsigned width;
+    unsigned height;
+    unsigned end;
+    unsigned first;
+    uint16_t x;
+    uint16_t y;
+    uint16_t colour;
+    uint32_t list;
+
+    if (index >= OBJECT_SLOT_COUNT || !gameplay_appear(r)) {
+        return; /* (no fade: the sprites' opacity was all put back as the scene started) */
+    }
+    s = &g_slots[index];
+    alpha = v2_appear_alpha(s->fade);
+    v2r_untimed_begin(r);
+    width = o_rd16(r, V_BLOCK_WIDTH);
+    height = o_rd16(r, V_BLOCK_HEIGHT);
+    end = o_rd16(r, V_SPRITE_FIRST);
+    if (width == 0 || height == 0 || width * height > end) {
+        v2r_untimed_end(r);
+        return;
+    }
+    first = end - width * height;
+    /* The sprites' words as the block was drawn (object_draw_block). */
+    x = o_rd16(r, V_SCREEN_X);
+    y = o_rd16(r, V_SCREEN_Y);
+    colour = (uint16_t)(o_rd16(r, V_SPRITE_COLOUR) | o_rd16(r, V_SPRITE_PALETTE));
+    list = o_rd32(r, V_PATTERN_LIST);
+    for (unsigned n = 0; n < width * height && first + n < V2_SPRITE_ALPHA_COUNT; ++n) {
+        const unsigned sprite = first + n;
+
+        g_alpha.alpha[sprite] = alpha;
+        if (alpha != V2_SPRITE_OPAQUE) {
+            g_alpha.words[sprite][0] = (uint16_t)(x + 16u * (n % width));
+            g_alpha.words[sprite][1] = (uint16_t)(y + 16u * (n / width));
+            g_alpha.words[sprite][2] = (uint16_t)(colour | o_rd8(r, list + n));
+        }
+    }
+    v2r_untimed_end(r);
+    if (s->fade != 0 && ++s->fade >= V2_APPEAR_FADE_FRAMES) {
+        s->fade = 0;
     }
 }
 

@@ -30,6 +30,7 @@
 #include <stdint.h>
 
 #include "machine/machine.h"
+#include "video/sprite_alpha.h"
 
 enum { V2_VIDEO_MAX_WIDTH = 1024, V2_VIDEO_MAX_HEIGHT = 1024 };
 
@@ -59,6 +60,11 @@ void v2_video_line(void *context, const v2_machine *m, uint32_t line);
  */
 void v2_video_set_drawing(v2_video *v, bool draw);
 void v2_video_set_layers(v2_video *v, unsigned mask);
+/*
+ * The opacity of the sprites, read as they are drawn (sprite_alpha.h); NULL,
+ * the default: every sprite opaque, as on the machine.
+ */
+void v2_video_set_sprite_alpha(v2_video *v, const v2_sprite_alpha *alpha);
 
 /* Last complete picture: 0x00RRGGBB pixels, pitch pixels per row. */
 const uint32_t *v2_video_picture(const v2_video *v, int *width, int *height, int *pitch);

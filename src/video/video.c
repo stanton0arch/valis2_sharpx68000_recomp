@@ -11,8 +11,12 @@
 
 #define LOG_TAG "video"
 
-/* A layer pixel: 0 is transparent, anything else is OPAQUE | 0x00RRGGBB. */
-#define OPAQUE 0x01000000u
+/*
+ * A layer pixel: 0 is transparent, anything else is OPAQUE | 0x00RRGGBB, but
+ * for a dot of a sprite drawn with an opacity (sprite_alpha.h) over nothing
+ * of its own layer: its opacity, 1 to 254, in place of OPAQUE's byte.
+ */
+#define OPAQUE 0xFF000000u
 
 enum {
     LINE_CAPACITY = V2_VIDEO_MAX_WIDTH + 32, /* room for a sprite past the right edge */
@@ -85,6 +89,8 @@ struct v2_video {
     uint32_t text_line[LINE_CAPACITY];
     uint32_t graphic_line[LINE_CAPACITY];
     uint32_t sprite_line[LINE_CAPACITY];
+
+    const v2_sprite_alpha *alpha; /* the sprites' opacity, or NULL */
 
     bool warned[WARN_COUNT];
 
@@ -417,10 +423,24 @@ typedef struct sprite_ref {
     unsigned row; /* row of the pattern on this line, flip applied */
     uint16_t attributes;
     unsigned priority;
+    unsigned alpha; /* V2_SPRITE_OPAQUE but for a sprite given an opacity */
 } sprite_ref;
 
+/* The opacity of sprite I (its words at S): the one given while it still holds the same words. */
+static unsigned sprite_alpha(const v2_video *v, const uint8_t *s, unsigned i)
+{
+    const v2_sprite_alpha *a = v->alpha;
+
+    if (a == NULL || a->alpha[i] == V2_SPRITE_OPAQUE || a->words[i][0] != v2_read_be16(s) ||
+        a->words[i][1] != v2_read_be16(s + 2) || a->words[i][2] != v2_read_be16(s + 4)) {
+        return V2_SPRITE_OPAQUE;
+    }
+    return a->alpha[i];
+}
+
 /* Sprites on logical line y, by number (sprite 0 first), at most SPRITES_PER_LINE. */
-static unsigned select_sprites(const v2_machine *m, const geometry *g, int y, sprite_ref *list)
+static unsigned select_sprites(const v2_video *v, const v2_machine *m, const geometry *g, int y,
+                               sprite_ref *list)
 {
     unsigned count = 0;
 
@@ -442,9 +462,44 @@ static unsigned select_sprites(const v2_machine *m, const geometry *g, int y, sp
         list[count].x = (int)(v2_read_be16(s) & 0x3FFu) - 16 + g->sprite_dx;
         list[count].row = (list[count].attributes & 0x8000u) ? 15u - (unsigned)row : (unsigned)row;
         list[count].priority = priority;
+        list[count].alpha = sprite_alpha(v, s, i);
         ++count;
     }
     return count;
+}
+
+/* The colour OVER drawn with the opacity ALPHA (0-255) on UNDER: 0x00RRGGBB. */
+static uint32_t blend(uint32_t under, uint32_t over, unsigned alpha)
+{
+    const unsigned rest = 255u - alpha;
+    uint32_t out = 0;
+
+    for (unsigned shift = 0; shift < 24; shift += 8) {
+        const unsigned u = (under >> shift) & 0xFFu;
+        const unsigned o = (over >> shift) & 0xFFu;
+
+        out |= (uint32_t)((u * rest + o * alpha + 127u) / 255u) << shift;
+    }
+    return out;
+}
+
+/*
+ * A dot of colour C of a sprite of opacity ALPHA on the dot UNDER of its own
+ * layer: blended with it, or, over nothing, kept with its opacity for the
+ * layers behind (draw_line).
+ */
+static uint32_t sprite_over(uint32_t under, uint32_t c, unsigned alpha)
+{
+    const unsigned under_alpha = under >> 24;
+
+    if (under == 0) {
+        return (uint32_t)alpha << 24 | (c & 0x00FFFFFFu);
+    }
+    if (under_alpha == 0xFFu) {
+        return OPAQUE | blend(under, c, alpha);
+    }
+    /* Over another sprite of its own opacity: the more opaque of the two (seldom seen). */
+    return (uint32_t)(alpha > under_alpha ? alpha : under_alpha) << 24 | blend(under, c, alpha);
 }
 
 /* Paints the sprites of one priority, highest number first so that sprite 0 ends on top. */
@@ -459,7 +514,7 @@ static void paint_sprites(v2_video *v, const v2_machine *m, const sprite_ref *li
         const unsigned palette = (s->attributes >> 4) & 0xF0u;
         const bool flip_x = (s->attributes & 0x4000u) != 0;
 
-        if (s->priority != priority || s->x >= width || s->x <= -16) {
+        if (s->priority != priority || s->x >= width || s->x <= -16 || s->alpha == 0) {
             continue;
         }
         for (unsigned c = 0; c < 16; ++c) {
@@ -471,7 +526,11 @@ static void paint_sprites(v2_video *v, const v2_machine *m, const sprite_ref *li
             }
             pixel = pcg16_pixel(pcg, pattern, flip_x ? 15u - c : c, s->row);
             if (pixel != 0) {
-                v->sprite_line[x] = v->sprite_palette[palette | pixel];
+                const uint32_t colour = v->sprite_palette[palette | pixel];
+
+                v->sprite_line[x] = s->alpha == V2_SPRITE_OPAQUE
+                                        ? colour
+                                        : sprite_over(v->sprite_line[x], colour, s->alpha);
             }
         }
     }
@@ -534,7 +593,8 @@ static void paint_bg(v2_video *v, const v2_machine *m, const geometry *g, unsign
 static void draw_sprites(v2_video *v, const v2_machine *m, const geometry *g, int y, int width)
 {
     sprite_ref list[SPRITES_PER_LINE];
-    const unsigned count = (v->layers & V2_VIDEO_LAYER_SPRITES) ? select_sprites(m, g, y, list) : 0;
+    const unsigned count =
+        (v->layers & V2_VIDEO_LAYER_SPRITES) ? select_sprites(v, m, g, y, list) : 0;
     const bool bg = (v->layers & V2_VIDEO_LAYER_BG) != 0;
 
     memset(v->sprite_line, 0, sizeof(uint32_t) * (size_t)width);
@@ -615,16 +675,28 @@ static void draw_line(v2_video *v, const v2_machine *m, int y, uint32_t *out)
         layer[count++] = k_transparent_line;
     }
     for (int x = 0; x < width; ++x) {
+        unsigned front = 0;
         uint32_t c = layer[0][x];
 
         if (c == 0) {
+            front = 1;
             c = layer[1][x];
             if (c == 0) {
+                front = 2;
                 c = layer[2][x];
                 if (c == 0) {
                     c = v->graphic_palette[0]; /* nothing opaque: graphic colour 0 */
                 }
             }
+        }
+        if (c < OPAQUE) {
+            /* A dot of a sprite with an opacity: over the first dot of the layers behind. */
+            uint32_t under = 0;
+
+            for (unsigned i = front + 1; i < 3 && under == 0; ++i) {
+                under = layer[i][x];
+            }
+            c = blend(under != 0 ? under : v->graphic_palette[0], c, c >> 24);
         }
         out[x] = c & 0x00FFFFFFu;
     }
@@ -812,6 +884,11 @@ void v2_video_set_drawing(v2_video *v, bool draw)
 void v2_video_set_layers(v2_video *v, unsigned mask)
 {
     v->layers = mask & V2_VIDEO_LAYER_ALL;
+}
+
+void v2_video_set_sprite_alpha(v2_video *v, const v2_sprite_alpha *alpha)
+{
+    v->alpha = alpha;
 }
 
 const uint32_t *v2_video_picture(const v2_video *v, int *width, int *height, int *pitch)

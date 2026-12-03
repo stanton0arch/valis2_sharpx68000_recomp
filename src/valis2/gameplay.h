@@ -17,19 +17,24 @@
  *    below her; in the scenes that scroll on their own, the game's;
  *  - the flying enemies (flight.h): they glide and turn round instead of
  *    leaping by hops and turning square, the swoopers of act 6 at one speed,
- *    the pursuers slower and turning by degrees; their scripts run as the
- *    game has them. The bosses stay as they are.
+ *    the pursuers slower and turning by degrees; they slow down as they come
+ *    into sight, the darts of act 6 most of all; their scripts run as the game
+ *    has them. The bosses stay as they are;
+ *  - how the enemies come into sight (appear.h): made out of sight above and
+ *    at the left too, kept a little past the edges of the screen, faded in
+ *    when they show up in the middle of it; not in the scenes of a boss.
  *
  * It is made by the rewritten routines of Yuko and the objects (her commands,
  * her move, her script's steps, the solid objects, the act's frame: no
  * slowdown while she is in the air, nor while the camera slides; an enemy's
- * frame), only while they run in place of the translated code and, for Yuko
- * and the camera, only in the scenes with a gravity: compared with the
- * translated code, and in the scenes where Yuko floats, she plays as the game
- * makes her.
+ * frame, the objects found on the map), only while they run in place of the
+ * translated code and, for Yuko and the camera, only in the scenes with a
+ * gravity: compared with the translated code, and in the scenes where Yuko
+ * floats, she plays as the game makes her.
  *
- * The setting, Yuko's body, the camera's state and the flyers' are kept by
- * the program beside the machine, as the phase (phase.h).
+ * The setting, Yuko's body, the camera's state, the flyers' and the enemies'
+ * are kept by the program beside the machine, as the phase (phase.h), and so
+ * is the opacity of the sprites of the enemies fading in, for the display.
  */
 #ifndef V2_VALIS2_GAMEPLAY_H
 #define V2_VALIS2_GAMEPLAY_H
@@ -40,6 +45,7 @@
 #include "native/rewrite.h"
 #include "valis2/camera.h"
 #include "valis2/jump.h"
+#include "video/sprite_alpha.h"
 
 enum {
     GAMEPLAY_ENEMY_TOP = 8 /* the dots her feet may be into an enemy's top as she comes onto it */
@@ -49,11 +55,14 @@ enum {
 void v2_gameplay_set_enhanced(bool on);
 bool v2_gameplay_enhanced(void);
 /*
- * Yuko's body, the camera's and the flyers' state (not the choice of
- * gameplay), for a state of the game.
+ * Yuko's body, the camera's, the flyers' and the enemies' state (not the
+ * choice of gameplay), for a state of the game.
  */
 void v2_gameplay_save_state(v2_blob *b);
 bool v2_gameplay_load_state(v2_blob_reader *r);
+
+/* The opacity of the sprites, for the display (video.h): those of the enemies fading in. */
+const v2_sprite_alpha *v2_gameplay_sprite_alpha(void);
 
 /* For the rewrites: true when the enhanced jumps move Yuko now (running, chosen, a gravity). */
 bool gameplay_enhanced(v2r_ctx *r);
@@ -84,8 +93,44 @@ void gameplay_reset(void);
  */
 void gameplay_enemy_moved(v2r_ctx *r, uint32_t fields);
 
-/* An object put in the slot at SLOT: a flight of its own. */
+/* An object put in the slot at SLOT: a flight of its own, come from the map or not. */
 void gameplay_object_spawned(uint32_t slot);
+
+/* The objects spawned from gameplay_map_spawn(true) to (false) come from the map of the scene. */
+void gameplay_map_spawn(bool on);
+
+/*
+ * True when the enemies come into sight as the enhanced gameplay has them
+ * (appear.h): chosen, the rewrites running, a scene without a boss.
+ */
+bool gameplay_appear(v2r_ctx *r);
+
+/*
+ * True when the scanners of the map look beyond their blocks (appear.h): as
+ * gameplay_appear, in a scene whose view follows Yuko. The enhanced view
+ * shows less above her than the game's, the rows beyond make up for it; a
+ * scene that scrolls on its own keeps the game's view and its blocks.
+ */
+bool gameplay_looks_beyond(v2r_ctx *r);
+
+/*
+ * An enemy made from the map that the game removes as it leaves the screen
+ * (fields at FIELDS, its place in V_SCREEN_X, V_SCREEN_Y): true when it is
+ * kept (V_OFF_SCREEN cleared).
+ */
+bool gameplay_enemy_kept(v2r_ctx *r, uint32_t fields);
+
+/*
+ * An enemy's place of the frame is made (V_SCREEN_X, V_SCREEN_Y), just
+ * before it is drawn: whether it comes into sight, and how.
+ */
+void gameplay_enemy_placed(v2r_ctx *r, uint32_t fields);
+
+/* True when the enemy is kept out of sight past the game's limits: neither drawn nor tested. */
+bool gameplay_enemy_hidden(uint32_t fields);
+
+/* The enemy's block drawn (its sprites end at V_SPRITE_FIRST): their opacity as it fades in. */
+void gameplay_enemy_drawn(v2r_ctx *r, uint32_t fields);
 
 /*
  * A frame of the act starts. The camera: the game's margins put back when the
