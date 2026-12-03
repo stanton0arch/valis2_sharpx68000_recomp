@@ -65,7 +65,7 @@ add_subdirectory(tools)
 
 # The picture at the top of the start menu (a PNG, with transparency), copied beside the
 # executables as artwork/title.png; without it the menu shows the game's name.
-set(V2_MENU_PICTURE "${PROJECT_SOURCE_DIR}/docs/valis2_front_black.png"
+set(V2_MENU_PICTURE "${PROJECT_SOURCE_DIR}/artwork/title.png"
     CACHE FILEPATH "Picture shown at the top of the start menu (PNG)")
 set(V2_ARTWORK_FILE "")
 if(EXISTS "${V2_MENU_PICTURE}")

@@ -69,7 +69,7 @@ The build takes these locations from CMake cache variables (`-DNAME=VALUE`):
 |---|---|---|
 | `V2_ROM_DIR` | `rom` | the disk images (`*.dim`) the native code and the languages are made from |
 | `V2_TRANSLATION_PATCH` | `docs/traduction/Mugen Senshi Valis II Jap-Eng Translation.ips` | the English translation patch the English language is written from (without it, Japanese only) |
-| `V2_MENU_PICTURE` | `docs/valis2_front_black.png` | the picture at the top of the start menu (PNG, with transparency), copied beside the executables as `artwork/title.png` (without it, the menu shows the game's name) |
+| `V2_MENU_PICTURE` | `artwork/title.png` (the game's box art) | the picture at the top of the start menu (PNG, with transparency), copied beside the executables as `artwork/title.png` (without it, the menu shows the game's name) |
 | `V2_FONT_DIR` | `third_party/bdf` | the BDF fonts copied into the folder ready to play |
 | `V2_SDL3_DIR` | `third_party/SDL3-3.4.20` | the SDL3 development package |
 | `V2_YMFM_DIR` | `third_party/ymfm` | the ymfm sources |

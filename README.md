@@ -55,8 +55,6 @@ Windows 10 or 11, 64-bit. Linux and macOS are not supported yet.
 - **The English translation** (optional; without it the game is in Japanese
   only): the IPS patch of the fan translation by M.I.J.E.T., named
   `Mugen Senshi Valis II Jap-Eng Translation.ips`, in `docs/traduction/`.
-- **The start menu's picture** (optional; without it the menu shows the
-  game's name): a PNG, with transparency, at `docs/valis2_front_black.png`.
 - **Third-party packages**, in `third_party/` (details in
   [third_party/README.md](third_party/README.md)):
 
@@ -66,9 +64,10 @@ Windows 10 or 11, 64-bit. Linux and macOS are not supported yet.
 | `third_party/ymfm/` | a clone of [ymfm](https://github.com/aaronsgiles/ymfm) |
 | `third_party/bdf/` | the Shinonome bitmap fonts (BDF files; `shnmk16.bdf`, `shnm8x16r.bdf` and `shnm8x16a.bdf` are the ones used) |
 
+The start menu's picture comes with the repository (`artwork/title.png`).
 The disk images, the patch and the picture can be taken from elsewhere with
 `-DV2_ROM_DIR=...`, `-DV2_TRANSLATION_PATCH=...` and `-DV2_MENU_PICTURE=...`
-on the first command below.
+(a PNG, with transparency) on the first command below.
 
 ### Commands
 
@@ -93,8 +92,9 @@ options of the developer executable `valis2_dev`, the unit tests): see
 
 ## Credits
 
-- *Mugen Senshi Valis II* (Telenet, 1989) belongs to its rights holders. This
-  project is unofficial and contains none of the game's data.
+- *Mugen Senshi Valis II* (Telenet, 1989) and its box art, shown on the start
+  menu (`artwork/title.png`), belong to their rights holders. This project is
+  unofficial and contains none of the game's code or data.
 - The English translation patch by M.I.J.E.T. (2009): the source of the English
   texts, scripts and subtitles.
 - [SDL3](https://libsdl.org) (zlib licence): window, rendering, input and audio
