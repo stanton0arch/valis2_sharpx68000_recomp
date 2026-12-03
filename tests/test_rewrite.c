@@ -569,6 +569,20 @@ static void rw_store(v2r_ctx *r)
     v2r_set_flags(r, V2R_Z);
 }
 
+/* Words stored in a stretch made in no time, inside another: free until the outer one ends. */
+static void rw_untimed(v2r_ctx *r)
+{
+    v2r_wr16(r, 0x4000, 1);
+    v2r_untimed_begin(r);
+    v2r_wr16(r, 0x4002, 2);
+    v2r_untimed_begin(r);
+    v2r_wr16(r, 0x4004, 3);
+    v2r_untimed_end(r);
+    v2r_wr16(r, 0x4006, 4);
+    v2r_untimed_end(r);
+    v2r_wr16(r, 0x4008, 5);
+}
+
 static void rw_store_wrong_register(v2r_ctx *r)
 {
     rw_store(r);
@@ -1663,6 +1677,21 @@ static void test_run_only(void)
     CHECK(out.done && out.o.differed == 1);
 }
 
+/* Stretches made in no time, one inside another: their accesses free, the others timed. */
+static void test_untimed(void)
+{
+    const v2r_routine untimed = ROUTINE(0x2000, rw_untimed, 0, false);
+    run_outcome out;
+
+    run_call(0x2000, &untimed, 1, false, V2_SR_S | 0x0700, 100000, false, &out);
+    CHECK(out.done);
+    for (uint16_t i = 0; i < 5; ++i) {
+        CHECK(v2_read_be16(out.o.memory.ram + 0x4000 + 2u * i) == i + 1u);
+    }
+    /* The first word away from the last access, the last one next to it, the RTS. */
+    CHECK(out.o.cpu.cycles == 1000u + 31u + 12u + 16u);
+}
+
 void test_rewrite(void)
 {
     make_toy_entries();
@@ -1670,6 +1699,7 @@ void test_rewrite(void)
     test_running_time();
     test_running_dos();
     test_run_only();
+    test_untimed();
     test_store();
     test_video_memory();
     test_skipped();

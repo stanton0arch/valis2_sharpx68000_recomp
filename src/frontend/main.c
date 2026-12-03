@@ -254,8 +254,10 @@ static void print_usage(void)
         "                     as she falls, below her; the flying enemies glide and\n"
         "                     turn round, and slow down as they come into sight; the\n"
         "                     enemies are made out of sight, kept a little past the\n"
-        "                     screen and faded in when they show up in it (the\n"
-        "                     rewritten routines running); classic: the game's own play\n"
+        "                     screen and faded in when they show up in it; the bosses\n"
+        "                     are fought at full pace, and a hit no longer stops the\n"
+        "                     action to draw the health gauge again (the rewritten\n"
+        "                     routines running); classic: the game's own play\n"
         "  --stage N          the main program starts at stage N, 1 to 9 or 13 to 16 (its\n"
         "                     own development feature; acts 1 to 6 begin at stages 1, 4,\n"
         "                     7, 9, 13 and 16)\n"
@@ -267,7 +269,8 @@ static void print_usage(void)
         "                     own development feature)\n"
         "  --skip-opening     skip the opening (as RETURN held when the game starts)\n"
         "  --music-mode       the game's music mode instead of the game (as F5 held when\n"
-        "                     the game starts)\n"
+        "                     the game starts)\n");
+    printf(
         "  --title-music      with --no-window: the music of the title screen alone, once,\n"
         "                     as valis2's start menu plays it (--wav to keep it); the run\n"
         "                     ends once it has been heard to its end (or at --frames N)\n"
@@ -2035,7 +2038,8 @@ static void set_gameplay(session *s, bool enhanced, const char *how)
                           "by letting up go; enemies carry her only from above; the camera looks "
                           "ahead and down; flying enemies glide and turn round, slowing down as "
                           "they come into sight; enemies made out of sight, kept a little past "
-                          "the screen, faded in when they show up in it)"
+                          "the screen, faded in when they show up in it; the bosses fought at "
+                          "full pace; no stop as a hit draws the health gauge again)"
             : enhanced  ? "classic (the enhanced gameplay needs the rewritten routines running)"
                         : "classic (the game's own play)");
 }

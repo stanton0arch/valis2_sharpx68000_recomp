@@ -1173,11 +1173,16 @@ static void starting_frame(v2r_ctx *r)
  * its scroll and its objects in no time (v2r_untimed_begin): on the machine,
  * a frame that scrolls the screen both ways (or sideways alone) redraws its
  * edges and runs late, the action then at half its pace; her jumps and the
- * camera keep theirs. Otherwise the frames keep the game's pace.
+ * camera keep theirs. In the scenes of a boss, the whole frame is made in no
+ * time, from her timers to the objects, and so is the frame of a push: the
+ * boss, its parts and its shots make the frames run late on the machine, the
+ * fight then down to half its pace or less. Otherwise the frames keep the
+ * game's pace.
  */
 static void act_frame(v2r_ctx *r)
 {
     const bool slid = gameplay_act_frame(r);
+    bool full;
     bool untimed;
 
     v2_phase_note(V2_PHASE_ACT);
@@ -1200,6 +1205,10 @@ static void act_frame(v2r_ctx *r)
             }
         }
     }
+    full = gameplay_full_pace(r);
+    if (full) {
+        v2r_untimed_begin(r);
+    }
     v2r_call(r, YUKO_TIMERS);
     v2r_call(r, YUKO_COUNTER_SPENT);
     stage_flags(r);
@@ -1221,11 +1230,20 @@ static void act_frame(v2r_ctx *r)
     if (untimed) {
         v2r_untimed_end(r);
     }
+    if (full) {
+        v2r_untimed_end(r);
+    }
     if (rd16(r, V_SIDES) != 0 || rd16(r, V_SIDES + 2u) != 0) {
         frame_end(r);
+        if (full) {
+            v2r_untimed_begin(r);
+        }
         v2r_call(r, YUKO_PUSHED);
         v2r_call(r, SCROLL_FRAME);
         objects_frame(r);
+        if (full) {
+            v2r_untimed_end(r);
+        }
     }
     frame_end(r);
 }

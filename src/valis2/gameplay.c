@@ -1,6 +1,7 @@
 /*
  * The program's choice of gameplay, Yuko's body in the air, the camera's
- * state, the flyers' and how the enemies come into sight (gameplay.h).
+ * state, the flyers', how the enemies come into sight and the pace
+ * (gameplay.h).
  */
 #include "valis2/gameplay.h"
 
@@ -37,6 +38,7 @@ typedef struct slot_state {
 static slot_state g_slots[OBJECT_SLOT_COUNT];
 static bool g_map_spawning;     /* the objects spawned now come from the map */
 static v2_sprite_alpha g_alpha; /* the opacity of the sprites of the enemies fading in */
+static unsigned g_full_pace;    /* the boss's scene last told to be made at full pace, 0 none */
 
 static void slot_forget(slot_state *s)
 {
@@ -100,6 +102,7 @@ void v2_gameplay_set_enhanced(bool on)
     g_on_enemy_before = false;
     g_view.camera.look = 0; /* (margins changed are put back by the act's next frame) */
     g_view.moving = false;
+    g_full_pace = 0;
     slots_forget();
 }
 
@@ -284,6 +287,7 @@ void gameplay_reset(void)
     v2_jump_reset(&g_body);
     g_on_enemy = false;
     g_on_enemy_before = false;
+    g_full_pace = 0;
     camera_forget();
     slots_forget();
 }
@@ -443,6 +447,33 @@ bool gameplay_appear(v2r_ctx *r)
     stage = o_rd16(r, V_STAGE);
     v2r_untimed_end(r);
     return !v2_appear_boss_scene(stage);
+}
+
+/* The pace. The reads of the game's variables take no time. */
+
+bool gameplay_full_pace(v2r_ctx *r)
+{
+    unsigned stage;
+
+    if (!g_enhanced || !v2r_running(r)) {
+        return false;
+    }
+    v2r_untimed_begin(r);
+    stage = o_rd16(r, V_STAGE);
+    v2r_untimed_end(r);
+    if (!v2_appear_boss_scene(stage)) {
+        return false;
+    }
+    if (stage != g_full_pace) {
+        g_full_pace = stage;
+        V2_LOGI("gameplay", "scene %u, a boss's: its frames made at full pace", stage);
+    }
+    return true;
+}
+
+bool gameplay_quick_gauge(v2r_ctx *r)
+{
+    return g_enhanced && v2r_running(r);
 }
 
 static bool scrolls_on_its_own(v2r_ctx *r);

@@ -26,8 +26,8 @@ A new game has no save yet: "Load Game", in the game's own window, finds only
 the saves this game made after its acts (the save a dumped disk may carry is
 left out).
 
-  Gameplay          Enhanced (Yuko's jumps, the enemies, the view: see
-                    below) or Classic (the game's own play); it may change
+  Gameplay          Enhanced (Yuko's jumps, the enemies, the view, the pace:
+                    see below) or Classic (the game's own play); it may change
                     during the game
   Language          the language of the texts and of the subtitles of the
                     opening and the ending (English; Japanese: the original
@@ -123,13 +123,20 @@ leaves the screen by a little comes back as it went instead of being made
 again at its place; one that shows up in the middle of the screen fades in
 over twelve frames of the action. The bosses are left as they are.
 
+The pace, with the Enhanced gameplay: the bosses are fought at full pace (on
+the machine the game slows down as a boss, its parts and its shots fill the
+screen, down to half its pace or less), so faster than on the machine; and a
+hit no longer stops the action while the health gauge is drawn again (up to
+seven frames in act 6).
+
 The view, with the Enhanced gameplay: the screen shows more than twice as
 much of the way ahead of her (135 dots instead of 64), and more below her
 feet (64 dots, 96 as she falls), sliding there as she goes; the scenes that
 scroll on their own keep the game's view.
 
 The Classic gameplay keeps the game's own play: its jumps (a crouch first,
-then a fixed path), its enemies, their flight, how they come and its view.
+then a fixed path), its enemies, their flight, how they come, its view and
+its slowdowns.
 
 In the equipment screen and the game's other windows: up and down choose,
 Space, X, A or RT take, Z, Enter, B or Start go back (and leave).

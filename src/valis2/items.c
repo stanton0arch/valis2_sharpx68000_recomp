@@ -14,6 +14,8 @@
  */
 #include "valis2/scenery.h"
 
+#include "valis2/gameplay.h"
+
 enum {
     ITEM_EFFECTS = 0x084784, /* 18 handlers, from type $1F */
     FIRST_TYPE = 0x1F,
@@ -262,12 +264,23 @@ static void item_flag_e6(v2r_ctx *r)
     wr16(r, V_FLAG_E6, 0xFF);
 }
 
-/* The health refilled. */
+/*
+ * The health refilled: the gauge drawn again, the scene's music back. With
+ * the enhanced gameplay (gameplay.h), both in no time.
+ */
 static void item_health(v2r_ctx *r)
 {
+    const bool quick = gameplay_quick_gauge(r);
+
     wr16(r, V_HEALTH, rd16(r, V_HEALTH_MAX));
+    if (quick) {
+        v2r_untimed_begin(r);
+    }
     v2r_call(r, STATUS_HEALTH);
     v2r_call(r, HEALTH_SOUND);
+    if (quick) {
+        v2r_untimed_end(r);
+    }
 }
 
 /* The scripts of the act's objects loaded again (file 12, "MOV "). */

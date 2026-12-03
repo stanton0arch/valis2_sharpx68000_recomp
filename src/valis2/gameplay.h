@@ -22,11 +22,18 @@
  *    has them. The bosses stay as they are;
  *  - how the enemies come into sight (appear.h): made out of sight above and
  *    at the left too, kept a little past the edges of the screen, faded in
- *    when they show up in the middle of it; not in the scenes of a boss.
+ *    when they show up in the middle of it; not in the scenes of a boss;
+ *  - the pace: in the scenes of a boss, the act's frames are made in no time
+ *    (the fight at the pace of the display, where the machine slows down as
+ *    the boss, its parts and its shots fill the frame); everywhere, Yuko's
+ *    health gauge drawn again in no time as a hit or an item changes it (the
+ *    machine stops the action for up to 7 frames to draw it again, twice).
+ *    What the game does in each frame is unchanged.
  *
  * It is made by the rewritten routines of Yuko and the objects (her commands,
  * her move, her script's steps, the solid objects, the act's frame: no
- * slowdown while she is in the air, nor while the camera slides; an enemy's
+ * slowdown while she is in the air, nor while the camera slides, nor in a
+ * boss's scene; her hurt and the items, for the gauge; an enemy's
  * frame, the objects found on the map), only while they run in place of the
  * translated code and, for Yuko and the camera, only in the scenes with a
  * gravity: compared with the translated code, and in the scenes where Yuko
@@ -112,6 +119,20 @@ bool gameplay_appear(v2r_ctx *r);
  * scene that scrolls on its own keeps the game's view and its blocks.
  */
 bool gameplay_looks_beyond(v2r_ctx *r);
+
+/*
+ * True when the frames of the act are to be made in no time (from Yuko's
+ * timers to the objects, the frame of a push too): the enhanced gameplay
+ * chosen, the rewrites running, a scene of a boss (appear.h).
+ */
+bool gameplay_full_pace(v2r_ctx *r);
+
+/*
+ * True when Yuko's health gauge is to be drawn again in no time, as a hit or
+ * an item changes her health (with the music that follows): the enhanced
+ * gameplay chosen, the rewrites running.
+ */
+bool gameplay_quick_gauge(v2r_ctx *r);
 
 /*
  * An enemy made from the map that the game removes as it leaves the screen

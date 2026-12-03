@@ -157,25 +157,14 @@ static void yuko_patterns(v2r_ctx *r, uint32_t fields)
     object_yuko_patterns(r);
 }
 
-/* The hurt she took, if she is not invincible. */
-static void yuko_hurt(v2r_ctx *r)
+/*
+ * Her health lowered: shown (the gauge drawn again, twice), her death, or
+ * the sound of the hit and, under the low health, its music.
+ */
+static void yuko_hurt_shown(v2r_ctx *r)
 {
-    uint16_t loss;
     int16_t health;
 
-    if (rd16(r, V_YUKO_HURT) == 0 || rd16(r, V_INVINCIBLE) != 0) {
-        return;
-    }
-    wr16(r, V_SPRITE_PALETTE, HURT_PALETTE);
-    if (rd16(r, V_DEAD) != 0 || rd16(r, V_MUTEKI) != 0) {
-        return;
-    }
-    wr16(r, V_KNOCKED, 0xFF);
-    wr16(r, V_KNOCKED_FRAMES, KNOCKED_FRAMES);
-    wr16(r, V_INVINCIBLE, INVINCIBLE_FRAMES);
-    loss = rd16(r, V_ARMOUR) != 0 ? 1 : 2;
-    v2r_set_d16(r, 0, loss);
-    wr16(r, V_HEALTH, (uint16_t)(rd16(r, V_HEALTH) - loss));
     v2r_call(r, STATUS_HEALTH);
     health = (int16_t)rd16(r, V_HEALTH);
     if (health <= 0) {
@@ -195,6 +184,40 @@ static void yuko_hurt(v2r_ctx *r)
     wr16(r, V_DAMAGE, 0);
     wr16(r, V_STUCK_FRAMES, 0);
     wr16(r, V_STUCK, 0);
+}
+
+/*
+ * The hurt she took, if she is not invincible. With the enhanced gameplay
+ * (gameplay.h), her health is shown in no time: the gauge drawn again segment
+ * by segment, twice, stops the action on the machine (up to 7 frames when
+ * the gauge is long).
+ */
+static void yuko_hurt(v2r_ctx *r)
+{
+    uint16_t loss;
+    bool quick;
+
+    if (rd16(r, V_YUKO_HURT) == 0 || rd16(r, V_INVINCIBLE) != 0) {
+        return;
+    }
+    wr16(r, V_SPRITE_PALETTE, HURT_PALETTE);
+    if (rd16(r, V_DEAD) != 0 || rd16(r, V_MUTEKI) != 0) {
+        return;
+    }
+    wr16(r, V_KNOCKED, 0xFF);
+    wr16(r, V_KNOCKED_FRAMES, KNOCKED_FRAMES);
+    wr16(r, V_INVINCIBLE, INVINCIBLE_FRAMES);
+    loss = rd16(r, V_ARMOUR) != 0 ? 1 : 2;
+    v2r_set_d16(r, 0, loss);
+    wr16(r, V_HEALTH, (uint16_t)(rd16(r, V_HEALTH) - loss));
+    quick = gameplay_quick_gauge(r);
+    if (quick) {
+        v2r_untimed_begin(r);
+    }
+    yuko_hurt_shown(r);
+    if (quick) {
+        v2r_untimed_end(r);
+    }
 }
 
 /* Her sprites: the block of 2x3 at her place, her colour, hurt or flashing. */
