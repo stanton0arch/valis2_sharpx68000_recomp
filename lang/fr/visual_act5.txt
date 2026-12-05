@@ -1,0 +1,421 @@
+# Valis II, French: the visual scene after act 5, played by the overlay ACT5.
+# One command per line (a letter, then its numbers), the dialogue between quotes.
+# Consecutive quoted lines make one string of dialogue: \n starts a new line of
+# the window. In half-width dialogue (ASCII), = is a pause drawn as nothing, & puts
+# the next character in a new sprite, % clears the window, _ is a voiced space,
+# {,} a comma without its pause, {x N} goes on at column N, {hh} is the byte hh;
+# \" \\ \{ are a double quote, a backslash, a brace. See ../README.txt.
+
+@ 0
+M 13
+m 5
+A
+"Me"
+B
+"gas !=="
+a
+@ 1
+A
+"Bien joué, Guerrière de Valis.\n"
+B
+"En_récompense, je vais te montrer\n"
+"quelque chose d'amusant."
+C
+"=="
+a
+@ 2
+B
+"====\n"
+@ 3
+@ 4
+m 4
+A
+B
+"Dame Valia !="
+a
+@ 5
+m 5
+A
+"Elle n'avait qu'à se soumettre docilement ;\n"
+"voilà le prix de son refus.=&%"
+"Mais elle n'est pas encore morte.\n"
+"Si tu veux la sauver,\n"
+"tu dois te rendre immédiatement.="
+a
+@ 6
+m 4
+A
+B
+"Dame Valia...="
+a
+@ 7
+m 5
+A
+"...Ne cède pas{,} Yuuko ! De toute façon, je suis\n"
+"perdue. Tu as une mission importante :\n"
+"avant tout, tu dois ramener la paix dans le\n"
+"monde. Ne t'inquiète pas pour moi.\n"
+"Va, et affronte Megas !="
+a
+@ 6
+m 4
+A
+B
+"Mais, Dame Valia... !="
+a
+@ 10
+m 5
+A
+"Toi, la vierge sans tache,\n"
+"ton âme en souffre ?\n"
+"Les paroles de Valia te font\n"
+"monter les larmes aux yeux ?&%"
+"Quel sentiment stu"
+B
+"pide que l'amour.\n"
+"Elle veut se sacrifier, mais en réalité,\n"
+"elle ne fait que pousser son amie\n"
+"vers le danger."
+B
+"=&%"
+"Alors, Yuuko, Guerrière de Valis, ton choix ?="
+a
+@ 6
+m 4
+A
+B
+"Dame Valia... !\n"
+"Je, je suis la Guerrière de Valis...\n"
+"Je dois protéger Vanity et Reality...=\n"
+"Mais, Dame Valia, vous..."
+a
+@ 8
+m 5
+A
+B
+"Allons{,} Yuuko ! Combats !!"
+a
+@ 9
+m 4
+A
+B
+"Dame Valia !="
+a
+@ 10
+m 5
+A
+"Valia, tu viens de commettre une grave erreur !\n"
+"Tes paroles ont décidé Yuuko\n"
+"à se rendre !="
+a
+@ 0
+A
+B
+"Très bien{,} Mega"
+a
+C
+"s !=\n"
+A
+B
+"Je me rends.=\n"
+"Et maintenant, libère Dame"
+a
+C
+" Valia !!&"
+@ 8
+A
+C
+"Non{,} Yuuko ! N'abandonne pas le combat !!="
+a
+@ 10
+A
+"Hé hé hé...%"
+"Alors, pour commencer, tu vas\n"
+"jeter ton épée de Valis.="
+a
+@ 11
+A
+"Yuukooo ! Arrête !!"
+a
+@ 12
+S 36
+"...="
+A
+"C'es"
+a
+C
+"t fa"
+A
+"it."
+a
+"==\n"
+@ 10
+A
+"C'est bien, ma fille.=\n"
+" \n"
+"Maintenant, retire ta tenue."
+a
+@ 13
+A
+"Hein... ?"
+a
+"==\n"
+@ 10
+A
+"Eh bien ? ...Tu as honte ?\n"
+"Une guerrière n'a que faire de la pudeur.\n"
+"Enlève ça.="
+a
+@ 14
+A
+B
+"Très bien."
+a
+@ 15
+A
+"Yuuko... !="
+a
+@ 16
+"..."
+* 0
+A
+"Voilà."
+a
+"==%"
+* 1
+@ 10
+A
+B
+"Quel joli tableau...=&%"
+"Te voilà redevenue\n"
+"une simple petite fille.="
+a
+@ 17
+A
+"Je vais maintenant m'occuper d'elle, comme promis !"
+a
+@ 18
+m 4
+A
+B
+"Megas ! Comment "
+F
+"ça ?!"
+a
+@ 19
+S 37
+* 2
+m 3
+n 3
+"Wahahahahahaha !\n"
+"=%"
+"Voilà !!====&"
+* 3
+"%"
+" "
+@ 20
+@ 21
+S 39
+"AAAAAAAAAAH !!!====%"
+@ 22
+m 3
+A
+"VALIA !!"
+a
+"====%"
+@ 23
+m 24
+n 21
+B
+"===\n"
+@ 24
+m 5
+A
+B
+C
+"Hé hé hé.\n"
+"À ton tour{,} Yuuko.=="
+a
+@ 18
+B
+C
+"... !\n"
+@ 25
+m 3
+n 0
+* 4
+S 40
+"Gahahahahahaha !!=======================%"
+* 5
+@ 26
+m 2
+y 6
+* 6
+S 41
+A
+"Dame "
+y 8
+"Valia"
+a
+B
+"aaaaaa"
+y 16
+" !!\n"
+* 7
+@ 27
+m 4
+* 8
+S 42
+"Gwaaah !!\n"
+* 9
+@ 28
+@ 29
+S 45
+* 10
+@ 30
+* 11
+"=Argh...\n"
+* 12
+@ 31
+M 23
+* 13
+@ 32
+@ 33
+@ 34
+* 14
+@ 35
+M 24
+m 5
+n 21
+A
+"...Dame Valia..."
+a
+@ 36
+* 15
+A
+"Yuuko, reprends tes esprits !\n"
+"Dame Valia t'a choisie pour être\n"
+"la Guerrière de Valis. C'est ton devoir\n"
+"de vaincre Megas{,} Yuuko !="
+a
+@ 37
+* 16
+A
+"Dame Valia... elle est morte... Dame Valia..."
+a
+@ 38
+@ 39
+A
+"Allons{,} "
+B
+"Yuuko !"
+a
+@ 40
+* 17
+A
+"Regarde. Tu sais ce que c'est ?\n"
+"C'est le Fantasm Jewelry que Dame Valia\n"
+"a repris pour toi au péril de sa vie !="
+a
+* 18
+@ 51
+A
+"Écoute{,} Yuuko. Autrefois, je t'ai affrontée\n"
+B
+"comme sbire de Rogles, et j'ai perdu.=&%"
+B
+"Mais tu es devenue mon amie la plus chère.=\n"
+"Alors je me suis dit que, "
+B
+"si je pouvais renaître,\n"
+"je ferais tout"
+B
+" pour t'être utile.=&%"
+"Et Dame Valia"
+B
+" a exaucé ce souhait.="
+a
+@ 41
+A
+"Da-me... Va-li-a..."
+a
+@ 51
+A
+"Oui, Dame Valia !"
+a
+@ 42
+"===\n"
+@ 43
+A
+"Dame Valia..."
+a
+@ 44
+"===\n"
+@ 52
+B
+"..."
+F
+@ 45
+M 26
+"===\n"
+@ 46
+A
+B
+"Megas !=="
+a
+@ 51
+A
+"Enfin, je retrouve\n"
+"la Yuuko que je connais.="
+a
+@ 46
+A
+"Reiko... merci.=&%"
+"Tu as veillé sur moi depuis le début{,} \n"
+"pas vrai..."
+a
+@ 47
+A
+B
+"Oui.="
+a
+@ 46
+A
+"C'était donc bien toi qui me parlais\n"
+"dans mes rêves.="
+a
+@ 48
+A
+"Yuuko"
+B
+"...="
+a
+@ 46
+A
+"Ne t'inquiète pas ; je vais bien, maintenant.\n"
+"En tant que Guerrière de Valis{,} je\n"
+"vaincrai Megas, quoi qu'il arrive.="
+a
+@ 49
+A
+"Courage{,} Yuuko !\n"
+"Je serai toujours à tes côtés."
+a
+@ 50
+@ 53
+@ 54
+@ 55
+@ 56
+@ 57
+@ 58
+@ 59
+m 5
+n 21
+@ 60
+A
+" Megas !"
+B
+" Je= vais= en finir !=="
+a
+F
+!

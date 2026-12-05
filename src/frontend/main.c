@@ -1859,9 +1859,12 @@ static void start_glyphs(session *s)
 /*
  * The scripts of the scenes (lang/scripts.h): those of the language of the
  * texts (dir, NULL for none) and the subtitled ones of the language of the
- * subtitles, those that differ from the original put in memory.
+ * subtitles, those that differ from the original put in memory; then the
+ * pictures, from the directory `pictures` (the language's own, or that of the
+ * language it takes them from; NULL for none).
  */
-static void start_scripts(session *s, const char *root, const char *dir, const char *code)
+static void start_scripts(session *s, const char *root, const char *dir, const char *pictures,
+                          const char *code)
 {
     const options *opt = s->opt;
     const char *subtitles = opt->subtitles != NULL ? opt->subtitles : code;
@@ -1920,7 +1923,7 @@ static void start_scripts(session *s, const char *root, const char *dir, const c
     {
         v2_images_report images;
 
-        if (v2_images_install(dir, &s->disks, s->machine.ram, s->machine.ram_size,
+        if (v2_images_install(pictures, &s->disks, s->machine.ram, s->machine.ram_size,
                               language_script_report, NULL, &images) &&
             images.replaced != 0) {
             V2_LOGI(LOG_TAG, "pictures: %u replaced, %zu bytes from $%06X", images.replaced,
@@ -1974,8 +1977,12 @@ static void start_language(session *s)
         } else {
             V2_LOGI(LOG_TAG, "texts: the game's own (no language %s in %s)", code, root);
         }
-        start_scripts(s, root, NULL, code);
+        start_scripts(s, root, NULL, NULL, code);
         return;
+    }
+    if (strcmp(language.pictures_code, code) != 0) {
+        V2_LOGI(LOG_TAG, "language: %s (%s) takes its pictures from the language %s",
+                language.name, code, language.pictures_code);
     }
     if (!language.has_val1) {
         V2_LOGI(LOG_TAG, "language: %s (%s): no texts of the main program (val1.txt)",
@@ -2002,7 +2009,7 @@ static void start_language(session *s)
             }
         }
     }
-    start_scripts(s, root, language.dir, code);
+    start_scripts(s, root, language.dir, language.pictures, code);
     v2_language_close(&language);
 }
 

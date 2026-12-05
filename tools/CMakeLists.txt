@@ -89,8 +89,8 @@ if(V2_LANG_IMAGES)
 endif()
 
 # Languages made by hand from those (a directory per language, its language.txt in it), copied
-# next to the executable; never versioned either, for the same reason. The two written above
-# are not taken from there.
+# next to the executable; the repository holds French (lang/fr), without pictures. The two
+# written above are not taken from there.
 set(V2_EXTRA_LANG_DIR "${PROJECT_SOURCE_DIR}/lang"
     CACHE PATH "Directory of further languages (one directory each) copied next to the game")
 file(GLOB extra_langs LIST_DIRECTORIES true CONFIGURE_DEPENDS "${V2_EXTRA_LANG_DIR}/*")

@@ -1,0 +1,286 @@
+# Valis II, French: the visual scene after act 3, played by the overlay ACT3.
+# One command per line (a letter, then its numbers), the dialogue between quotes.
+# Consecutive quoted lines make one string of dialogue: \n starts a new line of
+# the window. In half-width dialogue (ASCII), = is a pause drawn as nothing, & puts
+# the next character in a new sprite, % clears the window, _ is a voiced space,
+# {,} a comma without its pause, {x N} goes on at column N, {hh} is the byte hh;
+# \" \\ \{ are a double quote, a backslash, a brace. See ../README.txt.
+
+M 9
+@ 0
+A
+"Je n'en attendais pas moins... de celle qui a\n"
+"terrassé le seigneur Rogles... Mais Megas ?=\n"
+"Ce n'est pas un homme... c'est une machine à tuer.==&%"
+"Il n'existe que pour semer le chaos,\n"
+"la destruction et la mort= sur tous=\n"
+"et sur toute chose."
+a
+"==&%"
+* 0
+A
+"Il n'a rien à voir avec le seigneur Rogles...\n"
+"Rogles= était un bon souverain.==="
+a
+* 1
+@ 1
+A
+"C'est absurde ! "
+B
+"Ils se valent bien.\n"
+"Tous deux voulaient détruire Vanity\n"
+"et "
+B
+"Reality ! Et tu me dis"
+B
+" que\n"
+"Rogles était un bon souverain"
+B
+" ?! Tu plaisantes,\n"
+"j'espère ?!=="
+a
+@ 0
+A
+"...Au moins,= il était bon envers les siens.=\n"
+"Megas ne se soucie de personne ; il n'agit\n"
+"que selon ses propres désirs. Même ses\n"
+"flatteurs finissent assassinés...=&%"
+"Yuuko, Guerrière de Valis, puisque j'ai échoué\n"
+"à venger Rogles, c'est sur toi que je compte.==="
+a
+@ 1
+A
+C
+"...Sur moi ? Pour quoi faire ?==="
+a
+@ 0
+A
+"Toi seule peux arrêter Megas.\n"
+"Je t'en prie, il faut le tuer. Peu m'importe\n"
+"ce qu'il adviendra de Vecanty, mais quant à\n"
+"notre ennemi{,} Megas... tu ne dois surtout\n"
+"pas le laisser vivre !==="
+a
+@ 2
+* 2
+"Tiens, je te rends ceci...====%"
+* 3
+@ 3
+A
+B
+"Le Fantasm Jewelry !=="
+a
+@ 4
+* 4
+"Je compte... sur toi...\n"
+* 5
+"%"
+" "
+* 6
+A
+"Ah...="
+a
+* 7
+@ 5
+B
+C
+"==="
+F
+* 8
+@ 6
+* 9
+M 0
+@ 7
+"Hein ?!= Toi !==\n"
+@ 8
+* 10
+* 11
+A
+"Je suis Heizen, commandant de la Troisième Armée\n"
+"du Roi cruel Megas. "
+X 5
+S 57
+"Je "
+X 4
+"ne peux te laisser le\n"
+"Fantasm Jewelry "
+X 5
+S 57
+"car "
+X 4
+"il doublerait ta\n"
+"puissance.==&%"
+X 5
+S 57
+"Nous "
+X 4
+"finirons sans doute par nous\n"
+"affronter, mais je n'ai pas le temps de\n"
+"m'occuper de toi pour l'instant. En revanche,\n"
+"mon seigneur Megas a daigné t'affronter\n"
+"en personne"
+a
+X 5
+S 57
+" !"
+X 4
+* 12
+@ 9
+* 13
+X 7
+S 57
+W 5
+X 6
+@ 10
+A
+Z
+"Je suis Megas, le Roi cruel.=&%"
+"Yuuko... rien ne m'excite "
+Z
+"autant que\n"
+"la résistance d'une petite fille sans défense !==&%"
+"Mais il est temps de mettre fin à ce jeu{,} "
+Z
+" \n"
+"maintenant que le dernier partisan de Rogles\n"
+"a été exterminé."
+Z
+"=&%"
+"Tu vas goûter au baptême de mon armée de la mort."
+Z
+" \n"
+"Hé hé hé...=&"
+R
+"%"
+"Mais avant que le combat ne commence, je vais\n"
+"te dire "
+Z
+"une chose intéressante : Valia ne\n"
+"t'aidera plus. "
+Z
+"Elle t'a déjà abandonnée !==="
+a
+@ 11
+A
+B
+"Quoi ?! "
+X 7
+S 57
+W 8
+X 6
+"Dame Valia m'aurait abandonnée ??=\n"
+"Mensonge ! Je connais les gens de ton espèce.\n"
+"Vous semez le doute par la ruse, "
+X 7
+S 57
+W 8
+X 6
+"mais tu ne\n"
+"parviendras pas à me troubler !==="
+a
+@ 12
+A
+"Oh oh ! "
+Z
+"=\n"
+"Tu es une fille intelligente, alors réfléchis :=\n"
+"Pourquoi Valia reste sourde à tes appels ?"
+Z
+"=\n"
+"Et elle ne vient pas à ton secours, "
+Z
+"alors\n"
+"même que tu te fais tant de souci. "
+Z
+"Voilà qui\n"
+"prouve bien que Valia t'a abandonnée !==="
+a
+@ 13
+A
+B
+"Je... c'est...=="
+a
+Q
+"%"
+"(Dame Valia... "
+X 7
+S 57
+W 8
+X 6
+"pourquoi ?\n"
+" Pourquoi ne pas me répondre ?! "
+X 7
+S 57
+W 8
+X 6
+"=\n"
+"%"
+"Ce n'est pas possible...= Et si Megas disait vrai ?=\n"
+"Oh, "
+F
+"quelle pensée affreuse... !)&"
+@ 14
+M 9
+"{x 5}"
+A
+"Ah, ma pauvre Yuuko !\n"
+"Megas se joue d'elle avec cruauté !==\n"
+"%"
+"{x 7}"
+B
+"Les préparatifs ne sont pas encore terminés ?!="
+a
+@ 16
+P
+"{x 7}"
+A
+"Encore un peu de patience{,} Majesté.="
+a
+@ 15
+P
+"{x 9}"
+A
+"Non ! Je ne peux plus attendre !\n"
+"Je vais lui répondre !="
+a
+@ 17
+P
+"{x 5}"
+A
+"Surtout pas ! C'est justement ce que veut Megas !="
+a
+@ 15
+P
+"{x 8}"
+A
+"Peu m'importe ! Même si je dois en mourir,\n"
+"je ne laisserai pas Yuuko se battre seule\n"
+"plus longtemps !=&%"
+"{x 2}Allons, ce qui est prêt suffira bien{,} non ?!="
+a
+@ 16
+P
+"{x 2}"
+A
+"Dame Valia, même sur votre ordre, nous n'obéirons pas.\n"
+"S'il le faut, nous vous retiendrons de force.="
+a
+@ 15
+P
+"{x 7}"
+A
+"Vous voulez que je l'abandonne ?\n"
+"Que je ferme les yeux alors qu'elle\n"
+"essaie de me sauver ?=&%"
+"{x 14}Ah,= je... !="
+a
+@ 17
+P
+"{x 8}"
+A
+"Dame Valia, je vous en prie, tenez bon.\n"
+"Je comprends parfaitement vos sentiments,\n"
+"mais il faut que vous patientiez.==="
+a
+F
+!

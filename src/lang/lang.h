@@ -1,6 +1,8 @@
 /*
  * The languages of the game: a directory each, lang/<code>/, with
- *   language.txt  its name and who made it (name = "...", credits = "...");
+ *   language.txt  its name and who made it (name = "...", credits = "..."),
+ *                 and the language it takes its pictures from when it has
+ *                 none of its own (pictures = "en");
  *   val1.txt      the texts of the main program (see texts.h);
  *   opening.txt, cutscene_act1.txt...   the scripts of the scenes (scripts.h);
  *   ending.txt    the texts of the ending (ending.h);
@@ -28,7 +30,14 @@ typedef struct v2_language {
     char dir[V2_LANGUAGE_PATH];
     char name[V2_LANGUAGE_NAME];        /* from language.txt, else the code */
     char credits[V2_LANGUAGE_NAME * 2]; /* from language.txt, else empty */
-    v2_lang_file val1;                  /* val1.txt, empty when absent */
+    /*
+     * The directory its pictures are taken from: its own, or that of the
+     * language named by `pictures` when it has no images directory and that
+     * language is in the same root; pictures_code names that language.
+     */
+    char pictures[V2_LANGUAGE_PATH];
+    char pictures_code[V2_LANGUAGE_CODE];
+    v2_lang_file val1; /* val1.txt, empty when absent */
     bool has_val1;
 } v2_language;
 

@@ -1,0 +1,8 @@
+# Valis II: the language of this directory (see ../README.txt).
+
+name = "French"
+credits = "French translation made from the English translation patch by M.I.J.E.T. (2009-10-11)"
+
+# The pictures with text (the status bar) are the English ones, written by the build from the
+# translation patch: this directory has none of its own.
+pictures = "en"

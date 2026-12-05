@@ -78,6 +78,7 @@ bool v2_language_open(v2_language *l, const char *root, const char *code, v2_lan
                       void *context)
 {
     char path[V2_LANGUAGE_PATH];
+    char from[V2_LANGUAGE_CODE] = "";
     v2_lang_file meta;
 
     memset(l, 0, sizeof *l);
@@ -93,7 +94,16 @@ bool v2_language_open(v2_language *l, const char *root, const char *code, v2_lan
             snprintf(l->name, sizeof l->name, "%s", code);
         }
         meta_text(&meta, "credits", l->credits, sizeof l->credits);
+        meta_text(&meta, "pictures", from, sizeof from);
         v2_lang_file_free(&meta);
+    }
+    snprintf(l->pictures, sizeof l->pictures, "%s", l->dir);
+    snprintf(l->pictures_code, sizeof l->pictures_code, "%s", code);
+    if (from[0] != '\0' && strcmp(from, code) != 0 &&
+        !(v2_path_join(path, sizeof path, l->dir, "images") && v2_fs_is_dir(path)) &&
+        v2_language_exists(root, from) && v2_path_join(path, sizeof path, root, from)) {
+        snprintf(l->pictures, sizeof l->pictures, "%s", path);
+        snprintf(l->pictures_code, sizeof l->pictures_code, "%s", from);
     }
     if (v2_path_join(path, sizeof path, l->dir, "val1.txt")) {
         l->has_val1 = v2_lang_file_load(&l->val1, path, report, context);

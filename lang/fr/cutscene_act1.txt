@@ -1,0 +1,1278 @@
+*
+*  ACT1.TXT
+*
+MODE(2)
+CUROFF
+X1=96
+Y1=32
+X2=36
+Y2=0
+X1H=320
+Y1H=160
+GLOAD(X1,Y1,0,1ZARU,4,0)
+GLOAD(X1,Y1,0,1ZARU_K1,4,1)
+GLOAD(X1,Y1,0,1ZARU_K2,4,2)
+GLOAD(X1,Y1,0,1ZARU_M1,4,3)
+GLOAD(X1,Y1,0,1ZARU_M2,4,4)
+GLOAD(X1,Y1,0,1ZARU_M3,4,5)
+GLOAD(X1,Y1,0,1ZARU_M4,4,6)
+GLOAD(X1,Y1,0,1ZARU_M5,4,7)
+GLOAD(X1,Y1,0,YUKO_M,4,8)
+GLOAD(X1,Y1,0,YUKO_A1,4,9)
+GLOAD(X1,Y1,0,YUKO_A2,4,10)
+GLOAD(X1,Y1,0,YUKO_A3,4,11)
+GLOAD(X1,Y1,0,YUKO_B1,4,12)
+GLOAD(X1,Y1,0,YUKO_B2,4,13)
+GLOAD(X1,Y1,0,YUKO_B3,4,14)
+GLOAD(X1,Y1,0,YUKO_C1,4,15)
+GLOAD(X1,Y1,0,YUKO_C2,4,16)
+GLOAD(X1,Y1,0,YUKO_C3,4,17)
+GLOAD(X1,Y1,0,YUKO_N1,4,18)
+GLOAD(X1,Y1,0,YUKO_N2,4,19)
+GLOAD(X1,Y1,0,YUKO_N21,4,20)
+GLOAD(X1,Y1,0,YUKO_N22,4,21)
+GLOAD(X1,Y1,0,YUKO_N23,4,22)
+GLOAD(X1,Y1,0,YUKO_N24,4,23)
+GLOAD(X1,Y1,0,YUKO_K1,4,24)
+GLOAD(X1,Y1,0,YUKO_K2,4,25)
+GLOAD(X1,Y1,0,YUKO_K3,4,26)
+GLOAD(X1,Y1,0,FUUIN,4,27)
+GLOAD(X1,Y1,0,FUUIN2,4,28)
+GLOAD(X1,Y1,0,HME_1,4,29)
+GLOAD(X1,Y1,0,HME_2,4,30)
+GLOAD(X1,Y1,0,HME_3,4,31)
+GLOAD(X1,Y1,0,HME_4,4,32)
+GLOAD(X1,Y1,0,HME_5,4,33)
+GLOAD(X1,Y1,0,MME_A,4,34)
+GLOAD(X1,Y1,0,MME_B,4,35)
+GLOAD(X1,Y1,0,MME_C,4,36)
+GLOAD(X1,Y1,0,MME_D,4,37)
+GLOAD(X1,Y1,0,MME_E,4,38)
+GLOAD(X1,Y1,0,MME_F,4,39)
+GLOAD(X1,Y1,0,MME_G,4,40)
+GLOAD(X1,Y1,0,MME_H,4,41)
+GLOAD(X1,Y1,0,MME_I,4,42)
+GLOAD(X1,Y1,0,MME_J,4,43)
+GLOAD(X1,Y1,0,MME_K,4,44)
+GLOAD(X1,Y1,0,MME_L,4,45)
+GLOAD(X1,Y1,0,MME_M,4,46)
+GLOAD(X1,Y1,0,MME_N,4,47)
+GLOAD(X1,Y1,0,VA_TOU_S,4,48)
+GLOAD(X1,Y1,0,VA_TOU_B,4,49)
+GLOAD(X1,Y1,0,VALIA_M,4,50)
+GLOAD(X1,Y1,0,VALIA_K1,4,51)
+GLOAD(X1,Y1,0,VALIA_K2,4,52)
+GLOAD(X1,Y1,0,VALIA_K3,4,53)
+GPAREG(1ZARU,0)
+GPAREG(YUKO_M,1)
+GPAREG(FUUIN,2)
+GPAREG(FUUIN2,3)
+GPAREG(FUU01,4)
+GPAREG(FUU02,5)
+GPAREG(FUU03,6)
+GPAREG(FUU04,7)
+GPAREG(FUU05,8)
+GPAREG(FUU06,9)
+GPAREG(HME_1,10)
+GPAREG(VALIA_M,11)
+GPAREG(HEN_3,12)
+APAGE(0,0)
+APAGE(1,0)
+GOSUB * MASK1
+GLOAD(X1,Y1,0,1ZARU,5,0)
+ZAXH=64
+ZAYH=50
+GLOAD(0,0,0,1ZARU_K1,5,1)
+GLOAD(0,60,0,1ZARU_K2,5,2)
+GET(0,0,63,49,0,ZK1)
+GET(0,60,63,60+50,0,ZK2)
+GLOAD(420,0,0,1ZARU_M1,5,3)
+GLOAD(420,40,0,1ZARU_M2,5,4)
+GLOAD(420,80,0,1ZARU_M3,5,5)
+GLOAD(420,120,0,1ZARU_M4,5,6)
+GLOAD(420,160,0,1ZARU_M5,5,7)
+GET(420,0,420+79,30,0,ZM1)
+GET(420,40,420+79,40+31,0,ZM2)
+GET(420,80,420+79,80+31,0,ZM3)
+GET(420,120,420+79,120+31,0,ZM4)
+GET(420,160,420+79,160+31,0,ZM5)
+GJALL
+APAGE(0,0)
+GLOAD(X1,Y1,1,YUKO_M,5,8)
+GLOAD(0,300,1,YUKO_A1,5,9)
+GLOAD(0,360,1,YUKO_A2,5,10)
+GLOAD(0,420,1,YUKO_A3,5,11)
+GET(0,300,124,300+50,1,YMA1)
+GET(0,360,124,360+50,1,YMA2)
+GET(0,420,124,420+50,1,YMA3)
+GLOAD(125,300,1,YUKO_B1,5,12)
+GLOAD(125,360,1,YUKO_B2,5,13)
+GLOAD(125,420,1,YUKO_B3,5,14)
+GET(125,300,125+124,300+50,1,YMB1)
+GET(125,360,125+124,360+50,1,YMB2)
+GET(125,420,125+124,420+50,1,YMB3)
+GLOAD(251,300,1,YUKO_C1,5,15)
+GLOAD(251,360,1,YUKO_C2,5,16)
+GLOAD(251,420,1,YUKO_C3,5,17)
+GET(251,300,251+124,300+50,1,YMC1)
+GET(251,360,251+124,360+50,1,YMC2)
+GET(251,420,251+124,420+50,1,YMC3)
+GLOAD(377,260,1,YUKO_N1,5,18)
+GLOAD(377,280,1,YUKO_N2,5,19)
+GET(377,260,377+123,260+9,1,YN1)
+GET(377,280,377+123,280+9,1,YN2)
+GLOAD(378,300,1,YUKO_N21,5,20)
+GLOAD(378,350,1,YUKO_N22,5,21)
+GLOAD(378,400,1,YUKO_N23,5,22)
+GLOAD(378,450,1,YUKO_N24,5,23)
+GET(378,300,378+129,300+45,1,YN21)
+GET(378,350,378+129,350+45,1,YN22)
+GET(378,400,378+129,400+45,1,YN23)
+GET(378,450,378+129,450+45,1,YN24)
+GLOAD(0,260,1,YUKO_K1,5,24)
+GLOAD(40,260,1,YUKO_K2,5,25)
+GLOAD(80,260,1,YUKO_K3,5,26)
+GET(0,260,34,260+25,1,YK1)
+GET(40,260,40+35,260+25,1,YK2)
+GET(80,260,80+35,260+25,1,YK3)
+GJALL
+GLOAD(56,Y1+256,0,FUUIN,5,27)
+APAGE(0,0)
+WINDOW(5,12,26,14,1)
+C=0
+X=0
+MSTART(10,1)
+DELAY=0
+Q=15000
+WMOJI(0,0,1,1,1)
+WMOJI(0,0,1,2,4)
+WMOJI(0,0,1,3,1)
+WMOJI(0,0,1,4,1)
+APAGE(0,0)
+APAGE(1,0)
+GOSUB * MASK1
+WMOJI(0,0,1,5,4)
+WMOJI(0,0,1,6,1)
+WMOJI(0,0,1,7,4)
+WMOJI(0,0,1,8,1)
+WMOJI(0,0,1,9,4)
+WMOJI(0,0,1,10,1)
+APAGE(0,0)
+APAGE(1,0)
+BGMASK(0,0,31,31,0)
+GOSUB * MASK1
+GFILL(200,190,300,225,1,0)
+WMOJI(0,0,1,11,4)
+WMOJI(0,0,1,12,1)
+WMOJI(0,0,1,15,4)
+WMOJI(0,0,1,16,15)
+GHENCLS
+GJIWA(32,1)
+APAGE(0,0)
+APAGE(1,0)
+WINDOW(5,12,26,14,1)
+MOJIC(7)
+HOME(0)
+HOME(1)
+GCLS(0)
+GLOAD(0,0,0,28SIRO1,4,59)
+GLOAD(0,0,0,28SIRO2,4,60)
+GLOAD(0,0,0,1020,4,61)
+GLOAD(0,0,0,MEGAS,4,62)
+GLOAD(0,0,0,MEGA_K1,4,63)
+GLOAD(0,0,0,MEGA_K2,4,64)
+GLOAD(0,0,0,MEGA_K3,4,65)
+GLOAD(0,0,0,DARISU,4,66)
+GLOAD(0,0,0,DARI_M1,4,67)
+GLOAD(0,0,0,DARI_M2,4,68)
+GLOAD(0,0,0,DARI_M3,4,69)
+GLOAD(0,0,0,DARI_H1,4,70)
+GLOAD(0,0,0,DARI_H2,4,71)
+GLOAD(0,0,0,DARI_H3,4,72)
+GLOAD(0,0,0,DARI_K1,4,73)
+GLOAD(0,0,0,DARI_K2,4,74)
+GLOAD(0,0,0,DARI_K3,4,75)
+GLOAD(0,0,0,DARI_K4,4,76)
+GPAREG(1020,0)
+GPAREG(28SIRO1,1)
+GPAREG(DARISU,2)
+GPAREG(MEGAS,3)
+GFILL(0,0,511,256,0,0)
+GLOAD(X1,0,1,28SIRO1,5,59)
+GLOAD(X1,96,0,28SIRO2,5,60)
+GLOAD(X2,Y2+256,0,1020,5,61)
+GLOAD(0,256,1,DARI_M1,5,67)
+GLOAD(120,256,1,DARI_M2,5,68)
+GLOAD(240,256,1,DARI_M3,5,69)
+MXH=100
+MYH=57
+GET(0,256,MXH,256+MYH,1,DMM1)
+GET(120,256,120+MXH,256+MYH,1,DMM2)
+GET(240,256,240+MXH,256+MYH,1,DMM3)
+GLOAD(0,330,1,DARI_H1,5,70)
+GLOAD(50,330,1,DARI_H2,5,71)
+GLOAD(100,330,1,DARI_H3,5,72)
+MXH=40
+MYH=45
+GET(0,330,MXH,330+MYH,1,DHM1)
+GET(50,330,MXH+50,330+MYH,1,DHM2)
+GET(100,330,MXH+100,330+MYH,1,DHM3)
+GLOAD(150,330,1,DARI_K1,5,73)
+GLOAD(0,410,1,DARI_K2,5,74)
+GLOAD(140,410,1,DARI_K3,5,75)
+GLOAD(280,410,1,DARI_K4,5,76)
+KXH=130
+KYH=71
+GET(150,330,150+KXH,330+KYH,1,DK1)
+GET(0,410,KXH,410+KYH,1,DK2)
+GET(140,410,140+KXH,410+KYH,1,DK3)
+GET(280,410,280+KXH,410+KYH,1,DK4)
+DMMX1=X1+150
+DMMY1=Y1+30
+DHMX1=X1+60
+DHMY1=Y1+60
+DKX1=X1+100
+DKY1=Y1+88
+MKX1=100+X1
+MKY1=70+256
+GOSUB * MASK1
+SYH=256-Y1H
+SYH=SYH-Y1
+SCROLL(0,SYH,1,0)
+SCROLL(0,SYH,0,0)
+GHSETM(1)
+GJALL
+APAGE(0,1)
+APAGE(1,1)
+MSTART(11,1)
+A=0
+WHILE A<SYH
+SCROLL(0,-2,0,0)
+SCROLL(0,-1,1,0)
+WAIT(10)
+A=A+1
+ENDWHILE
+APAGE(0,0)
+APAGE(1,0)
+GOSUB * MASKCLS
+HOME(0)
+SCROLL(0,256,0,0)
+GHSETM(0)
+GJALL
+APAGE(0,1)
+WINDOW(5,13,26,15,1)
+D=0
+C=0
+WMOJI(0,0,1,100,100)
+MFOUT
+GHENCLS
+GJIWA(32,1)
+END
+BUNS 1
+* "Ｚｗ"
+* "Tu te crois à l'abri...ZM mais notre haine"
+* "ne s'éteindra pasZM avant que nous t'ayons"
+* "tuée,ZM même s'il nous faut l'éternité.ZM##&"
+* "ｗ"
+* "Le seigneur Rogles est mort par ta faute !ZM#"
+* "As-tu seulement idée des souffrances"
+* "que nous avons endurées jusqu'ici ?!ZM##&"
+* "Ｗ"
+BUNE
+BUNS 2
+* "ｗＵ"
+* "C'est vous qui faites souffrir les gens !YM#"
+* "Comment osez-vous dire que vous souffrez ?!YM##&"
+* "Ｗ"
+BUNE
+BUNS 3
+* "Ｚｗ"
+* "Je vais te l'expliquer !ZM#"
+* "ｗ"
+* "Vecanty est devenu l'image même de l'enfer"
+* "depuis la mort de notre maître.ZM##ｗ"
+* "Après sa mort,ZM ceux qui s'opposaient déjà"
+* "à lui ont lancé une attaque concertée"
+* "contre nos forces.ZM###&"
+* "Ｗ"
+* "Mais Vecanty était sous notre emprise depuis"
+* "fort longtemps.ZM# Même sans notre chef,ZM ils"
+* "ne représentaient aucune menace.ZM# Alors, quand"
+* "ils ont compris que tout était perdu...ZM##&"
+* "Ｗ"
+BUNE
+BUNS 4
+* "GFMCＦＷ"
+* "...ils ont ouvert la Porte interdite, scellée"
+* "depuis des siècles. #Ils ont de nouveau lâché"
+* "le Roi cruel Megas sur le monde !###&"
+* "Ｗ"
+BUNE
+BUNS 5
+* "Ｕｗ"
+* "Le Roi cruel Megas ?!YM# Qui est-ce ?!YM##&"
+* "Ｗ"
+BUNE
+BUNS 6
+* "ＺＷｗ"
+* "Bien qu'il soit né prince de Vecanty,ZM "
+* "il était si cruel que même les siens"
+* "tremblaient pour leur vie.ZM#"
+* "Son père a donc exilé Megas dans une faille"
+* "dimensionnelle.ZM##&"
+* "Ｗ"
+BUNE
+BUNS 7
+* "ｗU2"
+* "Mais il s'est extirpé de la failleYM "
+* "et a massacré toute sa famille,YM "
+* "jusqu'aux femmes et aux enfants.YM##ｗ"
+* "Il a démembré toute sa fratrie,YM#"
+* "puis s'est repu de la chair de sa mèreYMYM "
+* "et a bu son sang jusqu'à la dernière goutte.YM###&"
+* "ｗ"
+* "À la fin du combat,YM son père, le roi,"
+* "s'était déjà résignéYM à mourir.YM## Il est tombé"
+* "dans la déchirure dimensionnelle,YM entraînant"
+* "Megas avec lui.###&"
+* "Ｗ"
+BUNE
+BUNS 8
+* "Ｚｗ"
+* "La faille a alors été scellée,ZM "
+* "et comme ce sceau devait être éternel,ZM "
+* "le trône resterait donc à Megas"
+* "pour l'éternité.ZM##&"
+* "ｗ"
+* "Pourtant, certains fidèles du roi avaient"
+* "déjà été tentés de briser le sceau,ZM "
+* "car le retour de Megas assurerait à Vecanty"
+* "la conquête de Vanity et de Reality.ZM##&"
+* "ｗ"
+* "Malgré tout,ZM ils n'étaient jamais passés"
+* "à l'acte jusqu'à présent.ZM#&"
+* "Ｗ"
+BUNE
+BUNS 9
+* "ｗU2"
+* "Sais-tu pourquoi ?##YM Je ne crois pas, non.YM##"
+* "Impossible de le comprendre sans avoir connu"
+* "toute la...YM# saveur##YM "
+* "de la cruauté de MegasYMYM en personne.###ｗ"
+* "Ils# avaient# des doutes !YM###&"
+* "ｗ"
+* "Sa folie ne frapperait-elle que Vanity"
+* "et RealityYM#, ou Vecanty également ?YM###&"
+* "ｗ"
+* "Le retour de Megas signerait-il la mort"
+* "de Vecanty ?YM###&"
+* "ｗ"
+* "Vecanty cesserait-il d'exister après la"
+* "résurrection de Megas ?YM###&"
+* "ｗ"
+* "Ils n'ont jamais pu écarter ces craintes"
+* "avec certitude.YM###&"
+* "Ｗ"
+BUNE
+BUNS 10
+* "GFMCF2MLＷ"
+* "Pourtant, malgré tout,# leur rébellion ayant"
+* "échoué,#J1 et leur mort étant certaine,# certains"
+* "d'entre eux ont cédé à cette folie.##&"
+* "ｗ"
+* "Ils ont brisé le sceauJ2 et ouvert"
+* "la Porte interdite !&"
+* "J3ｗGFM2"
+* "Megas est revenu à la vie..."
+* "MA#ｗ"
+* "La légende est devenue réalité !##"
+* "ULＷ"
+BUNE
+BUNS 11
+* "U2ｗ"
+* "Alors a commencé le bain de sang.YM#"
+* "Vecanty est devenu un véritable enfer !YM###&"
+* "ｗ"
+* "Megas a pris le pouvoir en une nuit.YM##"
+* "Malgré tout,YM nous avons résisté jusqu'au bout.YM###&"
+* "ｗ"
+* "Megas a ordonné le massacre de tous les"
+* "anciens partisans de Rogles.YM## Un à un,YM nos"
+* "camarades ont été traqués et exécutés de la"
+* "manière la plus brutale qui soitYM, pour"
+* "servir d'exemple.YM###&"
+* "Ｗ"
+BUNE
+BUNS 12
+* "Ｚｗ"
+* "Rien de tout cela ne serait arrivé si notre"
+* "maître n'avait pas été tué...ZM par toi !ZM##ｗ"
+* "La vengeance est tout ce qu'il nous reste ;ZM##"
+* "si nous ne frappons pas au moins l'ennemi"
+* "du seigneur Rogles, nos morts n'auront servi"
+* "à rien !ZM##&"
+* "ｗ"
+* "À ton tour,ZM Guerrière de Valis !ZM##"
+* "...de contempler...ZM# l'enfer.ZM##"
+* "HCGW...à Vanity !ZM##"
+* "GWGW...à Reality !!ZM##&"
+* "ＷGWGWGWGWGW"
+BUNE
+BUNS 15
+* "Ｕｗ"
+* ""-------------------------------------------"
+* "Que disait-il... ?YM##"
+* "En battant Rogles, j'aurais ramené au pouvoir"
+* "un roi plus cruel encore ?!YM##"
+* "Que dois-je faire ?!YM###&"
+* "ｗ"
+* "Dois-je affronter Megas ?YM##"
+* "Pourrai-je le vaincre ?YM##"
+* "J'ai bien peur que ce soit la seule solution.YM##&"
+* "ｗ"
+* "Ah... j'ai tellement peur...YM###&"
+* "GGｗ"
+* "Yuuko...# Yuuko...# calme-toi.##"
+* "Ferme les yeux et concentre-toi sur ma voix.##&"
+* "ｗI1"
+* "Ah !YM##"
+* "Cette voix...YM Dame Valia !###&"
+* "Ｗ"
+BUNE
+BUNS 16
+* "Ｖｗ"
+* "Yuuko, tu as été choisie pour être"
+* "la Guerrière de Valis. Crois en ta force.#&"
+* "ｗ"
+* "Nul ne peut te vaincre, Yuuko ; tu possèdes"
+* "un pouvoir unique, caché au fond de toi.#&"
+* "Ｗ"
+* "Vecanty craint ce pouvoir plus que tout.##&"
+* "ｗ"
+* "Ce qu'on t'a dit est vrai.##&"
+* "ｗ"
+* "À cause de Megas, Vanity et Reality"
+* "sont de nouveau en péril.#&"
+* "ｗ"
+* "...Un péril tel qu'on n'en a jamais"
+* "connu jusqu'ici.##&"
+* "Ｗ"
+* "Les derniers fidèles de Rogles te traquent,"
+* "et l'armée de Megas va bientôt attaquer.##&"
+* "ｗ"
+* "Je te confère ma puissance.&"
+* "Ｈｗ"
+* "Courage, Yuuko !"
+* "Le combat a déjà commencé !##&"
+* "ＷFT"
+BUNE
+BUNS 100
+* "Seigneur Megas !!!!!##"
+* "DLGFMKＷD1"
+* "Nous avons intercepté une transmission qui"
+* "semble venir de Valia. En réglant le canon"
+* "Vecanta sur la même phase, nous avons pu"
+* "localiser les coordonnées du Crux Shield.##&"
+* "ｗSi le canon Vecanta frappe ces coordonnées"
+* "la prochaine fois qu'elle se matérialisera,#"
+* "nous pourrons la capturer et l'amener ici.#"
+* "Le monde sera alors à vous !&"
+* "MLＭｗ"
+* "Cette garce s'est enfin montrée.#"
+* "Je savourerai sa beauté une dernière fois"
+* "avant de la tuer.#&"
+* "ｗ"
+* "Au fait, Dalis, qui est cette autre fille ?#&"
+* "ＷD1"
+* "C'est Yuuko, la Guerrière de Valis, celle qui"
+* "a enterré Rogles. Nous la soupçonnons de"
+* "détenir le Fantasm Jewelry, qui incarne le"
+* "pouvoir de Valis.##&"
+* "ＷＭ"
+* "Tiens ? Rogles a été battu par une gamine..."
+* "Je doute qu'un simple humain en soit capable.##ｗ"
+* "Bah, au mieux, elle m'amusera un peu.##&"
+* "ＷD1"
+* "Votre Altesse, je doutais de votre stratégie"
+* "quand vous avez ordonné de ne plus traquer"
+* "la faction de Rogles, mais je comprends...#"
+* "Vous les avez dressés contre la Guerrière de"
+* "Valis, ce qui nous évite de les vaincre"
+* "séparément. Vous faites d'une pierre deux"
+* "coups ! Il ne nous reste qu'à regarder en"
+* "attendant que Valia se montre. Hé hé !##&"
+* "Ｍｗ"
+* "Valia... Ta vie m'appartient déjà !##"
+* "Ｗ"
+BUNE
+SEIGYO 4
+C=C+1
+SF=1
+IF DELAY>0
+IF U==1
+IF C==5
+PUT(X1+140,Y1+95,1,YK2,0,0)
+WAIT(2000)
+ENDIF
+IF C==6
+PUT(X1+140,Y1+95,1,YK2,0,0)
+WAIT(2000)
+ENDIF
+PUT(X1+140,Y1+95,1,YK1,0,0)
+ENDIF
+WAIT(DELAY)
+DELAY=0
+C=0
+ENDIF
+GOSUB * MACROS2
+IF DELAY>0
+C=C-1
+ENDIF
+SEIMOJI("GG",1)
+MFOUT
+WINDOW(5,12,27,14,1)
+MSTART(8,1)
+MOJIC(3)
+F=1
+Z=2
+U=0
+C=0
+ENDSM
+SEIMOJI("I1",1)
+MOJIC(7)
+U=1
+C=0
+ENDSM
+SEIMOJI("YM",1)
+GOSUB * YMAMEPA
+C=C-1
+DELAY=10
+SF=0
+ENDSM
+SEIMOJI("Ｗ",1)
+WINDOW(5,12,29,14,1)
+C=0
+ENDSM
+SEIMOJI("ｗ",1)
+WINDOW(6,12,29,14,1)
+C=0
+ENDSM
+SEIMOJI("Ｕ",1)
+APAGE(0,0)
+APAGE(1,0)
+GHSETM(1)
+GJALL
+HOME(1)
+APAGE(1,1)
+APAGE(0,0)
+Z=2
+U=1
+F=0
+C=0
+ENDSM
+SEIMOJI("U2",1)
+GHSETM(1)
+GJALL
+HOME(1)
+APAGE(1,1)
+APAGE(0,0)
+Z=2
+U=2
+F=0
+C=0
+ENDSM
+IF U==1
+IF C>0
+IF SF==1
+FMKOUKA(13)
+ENDIF
+ENDIF
+IF C==2
+PUT(X1+140,Y1+95,1,YK2,0,0)
+ENDIF
+IF C==4
+PUT(X1+140,Y1+95,1,YK3,0,0)
+ENDIF
+IF C==6
+PUT(X1+140,Y1+95,1,YK2,0,0)
+ENDIF
+IF C==8
+PUT(X1+140,Y1+95,1,YK1,0,0)
+C=0
+ENDIF
+ENDIF
+ENDSEI
+SEIGYO 1
+C=C+1
+SF=1
+IF DELAY>0
+IF Z==1
+PUT(X1+114,Y1+110,0,ZK1,0,0)
+ENDIF
+WAIT(DELAY)
+DELAY=0
+C=0
+ENDIF
+GOSUB * MACROS2
+IF DELAY>0
+C=0
+ENDIF
+SEIMOJI("ZM",1)
+GOSUB * ZMEPATI
+C=0
+ENDSM
+SEIMOJI("Ｗ",1)
+WINDOW(5,12,28,14,1)
+C=0
+ENDSM
+SEIMOJI("ｗ",1)
+WINDOW(6,12,28,14,1)
+C=0
+ENDSM
+SEIMOJI("Ｚ",1)
+GHSETM(0)
+GJALL
+HOME(0)
+APAGE(0,1)
+APAGE(1,0)
+Z=1
+U=0
+F=0
+C=0
+ENDSM
+SEIMOJI("Ｆ",1)
+APAGE(0,0)
+APAGE(1,0)
+GHSETM(2)
+GJALL
+HOME(0)
+SCROLL(0,256,0,0)
+APAGE(0,1)
+APAGE(1,0)
+F=1
+Z=2
+U=0
+C=0
+ENDSM
+SEIMOJI("F2",1)
+GLOAD(56,Y1+256,0,FUUIN2,5,28)
+APAGE(0,0)
+APAGE(1,0)
+GHSETM(3)
+GJALL
+HOME(0)
+SCROLL(0,256,0,0)
+APAGE(0,1)
+APAGE(1,0)
+F=1
+Z=2
+U=0
+C=0
+ENDSM
+SEIMOJI("ML",1)
+GOSUB * MMLOAD
+ENDSM
+SEIMOJI("UL",1)
+APAGE(1,0)
+GLOAD(X1,Y1,1,YUKO_M,5,8)
+ENDSM
+SEIMOJI("MA",1)
+FMKOUKA(29)
+GOSUB * MMANIME
+ENDSM
+SEIMOJI("M1",1)
+GOSUB * MASK1
+ENDSM
+SEIMOJI("M2",1)
+GOSUB * MASK3
+ENDSM
+SEIMOJI("MC",1)
+BGMASK(0,0,31,31,0)
+ENDSM
+SEIMOJI("J1",1)
+GHSETM(4)
+GJALL
+ENDSM
+SEIMOJI("HC",1)
+GHENCLS
+C=0
+ENDSM
+SEIMOJI("GW",1)
+MFOUT
+GJIWA(4,1)
+C=0
+ENDSM
+SEIMOJI("GF",1)
+APAGE(0,0)
+APAGE(1,0)
+Z=0
+ENDSM
+SEIMOJI("J2",1)
+FMKOUKA(28)
+GHSETM(5)
+GJIWA(32,1)
+ENDSM
+SEIMOJI("J3",1)
+GHSETM(6)
+GJIWA(32,1)
+GHSETM(7)
+GJIWA(32,1)
+GHSETM(8)
+GJIWA(32,1)
+GHSETM(9)
+GJIWA(32,1)
+ENDSM
+IF Z==1
+IF C>0
+IF SF==1
+FMKOUKA(16)
+ENDIF
+ENDIF
+IF C==3
+PUT(X1+114,Y1+110,0,ZK1,0,0)
+ENDIF
+IF C==6
+PUT(X1+114,Y1+110,0,ZK2,0,0)
+C=0
+ENDIF
+ENDIF
+ENDSEI
+SEIGYO 15
+C=C+1
+IF DELAY>0
+IF V==1
+IF C==3
+PUT(X1+175,Y1+62,0,VK2,0,0)
+WAIT(3000)
+ENDIF
+PUT(X1+175,Y1+62,0,VK1,0,0)
+ENDIF
+WAIT(DELAY)
+DELAY=0
+C=0
+ENDIF
+GOSUB * MACROS
+IF DELAY>0
+C=C-1
+ENDIF
+SEIMOJI("Ｗ",1)
+WINDOW(5,12,27,14,1)
+C=0
+ENDSM
+SEIMOJI("ｗ",1)
+WINDOW(6,12,28,14,1)
+C=0
+ENDSM
+SEIMOJI("FT",1)
+MFOUT
+C=0
+ENDSM
+SEIMOJI("Ｖ",1)
+GOSUB * VALIA_ANIM
+MOJIC(3)
+Z=2
+U=0
+F=0
+C=0
+V=1
+ENDSM
+SEIMOJI("Ｈ",1)
+GOSUB * HENSHIN
+C=0
+V=0
+ENDSM
+IF V==1
+IF C==1
+PUT(X1+175,Y1+62,0,VK2,0,0)
+ENDIF
+IF C==2
+PUT(X1+175,Y1+62,0,VK3,0,0)
+ENDIF
+IF C==3
+PUT(X1+175,Y1+62,0,VK2,0,0)
+ENDIF
+IF C==4
+PUT(X1+175,Y1+62,0,VK1,0,0)
+C=0
+ENDIF
+ENDIF
+ENDSEI
+SEIGYO 100
+C=C+1
+SF=1
+IF DELAY>0
+IF D==1
+PUT(DKX1,DKY1,1,DK1,0,0)
+ENDIF
+IF M==1
+IF C>1
+PUT(MKX1,MKY1,0,MK3,0,0)
+WAIT(3000)
+ENDIF
+PUT(MKX1,MKY1,0,MK1,0,0)
+ENDIF
+WAIT(DELAY)
+DELAY=0
+C=0
+ENDIF
+GOSUB * MACROS
+IF DELAY>0
+C=0
+ENDIF
+SEIMOJI("Ｗ",1)
+WINDOW(5,12,27,14,0)
+TFILL(0,192,511,255,8)
+C=0
+ENDSM
+SEIMOJI("ｗ",1)
+WINDOW(6,12,27,14,0)
+TFILL(0,192,511,255,8)
+C=0
+ENDSM
+SEIMOJI("GF",1)
+APAGE(0,0)
+APAGE(1,0)
+ENDSM
+SEIMOJI("MK",1)
+GOSUB * MASK1
+C=0
+ENDSM
+SEIMOJI("DL",1)
+GLOAD(X1,Y1,1,DARISU,5,66)
+WINDOW(5,13,26,15,1)
+ENDSM
+SEIMOJI("ML",1)
+GLOAD(X1,256,0,MEGAS,5,62)
+GLOAD(0,436,0,MEGA_K1,5,63)
+GLOAD(170,436,0,MEGA_K2,5,64)
+GLOAD(340,436,0,MEGA_K3,5,65)
+MXH=160
+MYH=70
+GET(0,436,MXH,436+MYH,0,MK1)
+GET(170,436,170+MXH,436+MYH,0,MK2)
+GET(340,436,340+MXH,436+MYH,0,MK3)
+ENDSM
+SEIMOJI("D1",1)
+APAGE(0,0)
+APAGE(1,0)
+HOME(1)
+GHSETM(2)
+GJALL
+APAGE(1,1)
+C=0
+D=1
+M=0
+ENDSM
+SEIMOJI("Ｍ",1)
+APAGE(1,0)
+APAGE(0,0)
+HOME(0)
+SCROLL(0,256-Y1,0,0)
+GHSETM(3)
+GJALL
+APAGE(0,1)
+C=0
+D=0
+M=1
+ENDSM
+IF D==1
+IF C>0
+IF SF==1
+FMKOUKA(14)
+ENDIF
+ENDIF
+IF C==1
+PUT(DMMX1,DMMY1,1,DMM2,0,0)
+PUT(DHMX1,DHMY1,1,DHM1,0,0)
+PUT(DKX1,DKY1,1,DK1,0,0)
+ENDIF
+IF C==2
+PUT(DHMX1,DHMY1,1,DHM2,0,0)
+PUT(DKX1,DKY1,1,DK4,0,0)
+ENDIF
+IF C==3
+PUT(DMMX1,DMMY1,1,DMM3,0,0)
+PUT(DHMX1,DHMY1,1,DHM3,0,0)
+PUT(DKX1,DKY1,1,DK1,0,0)
+ENDIF
+IF C==4
+PUT(DMMX1,DMMY1,1,DMM1,0,0)
+PUT(DHMX1,DHMY1,1,DHM2,0,0)
+PUT(DKX1,DKY1,1,DK4,0,0)
+ENDIF
+IF C==5
+PUT(DHMX1,DHMY1,1,DHM1,0,0)
+PUT(DKX1,DKY1,1,DK3,0,0)
+ENDIF
+IF C==6
+PUT(DHMX1,DHMY1,1,DHM1,0,0)
+PUT(DMMX1,DMMY1,1,DMM2,0,0)
+PUT(DKX1,DKY1,1,DK2,0,0)
+ENDIF
+IF C==7
+PUT(DMMX1,DMMY1,1,DMM3,0,0)
+PUT(DKX1,DKY1,1,DK1,0,0)
+ENDIF
+IF C==8
+PUT(DMMX1,DMMY1,1,DMM1,0,0)
+PUT(DKX1,DKY1,1,DK4,0,0)
+ENDIF
+IF C==9
+PUT(DMMX1,DMMY1,1,DMM3,0,0)
+PUT(DHMX1,DHMY1,1,DHM3,0,0)
+PUT(DKX1,DKY1,1,DK1,0,0)
+ENDIF
+IF C==10
+PUT(DMMX1,DMMY1,1,DMM1,0,0)
+PUT(DHMX1,DHMY1,1,DHM1,0,0)
+PUT(DKX1,DKY1,1,DK4,0,0)
+ENDIF
+IF C==11
+PUT(DMMX1,DMMY1,1,DMM3,0,0)
+PUT(DHMX1,DHMY1,1,DHM3,0,0)
+PUT(DKX1,DKY1,1,DK1,0,0)
+C=0
+ENDIF
+ENDIF
+IF M==1
+IF C>0
+IF SF==1
+FMKOUKA(15)
+ENDIF
+ENDIF
+IF C==1
+PUT(MKX1,MKY1,0,MK2,0,0)
+ENDIF
+IF C==2
+PUT(MKX1,MKY1,0,MK3,0,0)
+ENDIF
+IF C==3
+PUT(MKX1,MKY1,0,MK2,0,0)
+ENDIF
+IF C==4
+PUT(MKX1,MKY1,0,MK1,0,0)
+C=0
+ENDIF
+ENDIF
+ENDSEI
+* MACROS
+SEIMOJI(".",0)
+DELAY=5000
+ENDSM
+SEIMOJI("!",0)
+DELAY=Q
+ENDSM
+SEIMOJI("?",0)
+DELAY=Q
+ENDSM
+SEIMOJI("@",0)
+DELAY=5000
+ENDSM
+SEIMOJI("#",0)
+DELAY=Q
+ENDSM
+SEIMOJI("&",0)
+DELAY=10
+ENDSM
+SEIMOJI(". ",0)
+DELAY=Q
+ENDSM
+SEIMOJI("!?",0)
+DELAY=10
+ENDSM
+SEIMOJI("?!",0)
+DELAY=10
+ENDSM
+SEIMOJI("!!",0)
+DELAY=10
+ENDSM
+SEIMOJI("- ",0)
+DELAY=Q
+ENDSM
+SEIMOJI("; ",0)
+DELAY=Q
+ENDSM
+SEIMOJI(" ",0)
+SF=0
+ENDSM
+RETURN
+* MACROS2
+SEIMOJI(" ",0)
+SF=0
+ENDSM
+SEIMOJI(".",0)
+DELAY=5000
+ENDSM
+SEIMOJI("@",0)
+DELAY=5000
+ENDSM
+SEIMOJI("#",0)
+DELAY=Q
+ENDSM
+SEIMOJI("&",0)
+DELAY=10
+ENDSM
+RETURN
+* ZMEPATI
+WC1=500
+PUT(X1+136,Y1+76,0,ZM1,0,0)
+WAIT(WC1)
+PUT(X1+136,Y1+76,0,ZM2,0,0)
+WAIT(WC1)
+PUT(X1+136,Y1+76,0,ZM3,0,0)
+WAIT(WC1)
+PUT(X1+136,Y1+76,0,ZM4,0,0)
+WAIT(WC1)
+PUT(X1+136,Y1+76,0,ZM5,0,0)
+WAIT(WC1)
+PUT(X1+136,Y1+76,0,ZM4,0,0)
+WAIT(WC1)
+PUT(X1+136,Y1+76,0,ZM3,0,0)
+WAIT(WC1)
+PUT(X1+136,Y1+76,0,ZM2,0,0)
+WAIT(WC1)
+PUT(X1+136,Y1+76,0,ZM1,0,0)
+WAIT(WC1)
+RETURN
+* YMAMEPA
+PUT(X1+85,Y1+40,1,YMA2,0,0)
+PUT(X1+190,Y1+100,1,YN21,0,0)
+PUT(X1+196,Y1+86,1,YN1,0,0)
+PUT(X1+85,Y1+40,1,YMA3,0,0)
+PUT(X1+190,Y1+100,1,YN22,0,0)
+PUT(X1+190,Y1+100,1,YN23,0,0)
+PUT(X1+85,Y1+40,1,YMA2,0,0)
+PUT(X1+196,Y1+86,1,YN2,0,0)
+PUT(X1+85,Y1+40,1,YMA1,0,0)
+PUT(X1+190,Y1+100,1,YN24,0,0)
+RETURN
+* MMLOAD
+APAGE(1,0)
+GFILL(0,0,511,255,1,0)
+HXH=89
+HYH=29
+GLOAD(0,0,1,HME_1,5,29)
+GLOAD(100,0,1,HME_2,5,30)
+GLOAD(200,0,1,HME_3,5,31)
+GLOAD(300,0,1,HME_4,5,32)
+GLOAD(400,0,1,HME_5,5,33)
+GET(0,0,HX1,HYH,1,HME1)
+GET(100,0,100+HXH,HYH,1,HME2)
+GET(200,0,200+HXH,HYH,1,HME3)
+GET(300,0,300+HXH,HYH,1,HME4)
+GET(400,0,400+HXH,HYH,1,HME5)
+GLOAD(0,40,1,MME_A,5,34)
+GLOAD(85,40,1,MME_B,5,35)
+GLOAD(170,40,1,MME_C,5,36)
+GLOAD(255,40,1,MME_D,5,37)
+GLOAD(340,40,1,MME_E,5,38)
+GLOAD(425,40,1,MME_F,5,39)
+MXH=79
+MYH=59
+GET(0,40,MXH,40+MYH,1,MMEA)
+GET(85,40,85+MXH,40+MYH,1,MMEB)
+GET(170,40,170+MXH,40+MYH,1,MMEC)
+GET(255,40,255+MXH,40+MYH,1,MMED)
+GET(340,40,340+MXH,40+MYH,1,MMEE)
+GET(425,40,425+MXH,40+MYH,1,MMEF)
+GLOAD(0,110,1,MME_G,5,40)
+GLOAD(85,110,1,MME_H,5,41)
+GLOAD(170,110,1,MME_I,5,42)
+GLOAD(255,110,1,MME_J,5,43)
+GLOAD(340,110,1,MME_K,5,44)
+GLOAD(425,110,1,MME_L,5,45)
+GET(0,110,MXH,110+MYH,1,MMEG)
+GET(85,110,85+MXH,110+MYH,1,MMEH)
+GET(170,110,170+MXH,110+MYH,1,MMEI)
+GET(255,110,255+MXH,110+MYH,1,MMEJ)
+GET(340,110,340+MXH,110+MYH,1,MMEK)
+GET(425,110,425+MXH,110+MYH,1,MMEL)
+GLOAD(0,180,1,MME_M,5,46)
+GLOAD(85,180,1,MME_N,5,47)
+GET(0,180,MXH,180+MYH,1,MMEM)
+GET(85,180,85+MXH,180+MYH,1,MMEN)
+GET(425,180,425+MXH,180+MYH,1,MMEO)
+RETURN
+* MMANIME
+MX1=200
+MY1=180
+MSXH=MX1-60
+MSYH=MY1-40
+APAGE(0,0)
+APAGE(1,0)
+SCROLL(49,120,1,0)
+GHSETM(10)
+GJALL
+APAGE(1,1)
+HMX1=MX1
+HMY1=MY1+10
+MMX1=MX1+120
+MMY1=MY1
+WC=10
+PUT(HMX1,HMY1,1,HME1,0,0)
+WAIT(WC)
+PUT(HMX1,HMY1,1,HME2,0,0)
+WAIT(WC)
+PUT(HMX1,HMY1,1,HME3,0,0)
+WAIT(WC)
+PUT(HMX1,HMY1,1,HME4,0,0)
+WAIT(WC)
+PUT(HMX1,HMY1,1,HME5,0,0)
+WAIT(WC)
+WC=5
+PUT(MMX1,MMY1,1,MMEA,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEB,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEC,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMED,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEE,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEF,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEG,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEH,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEI,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEJ,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEK,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEL,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEM,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEN,0,0)
+WAIT(WC)
+PUT(MMX1,MMY1,1,MMEO,0,0)
+WAIT(WC)
+RETURN
+* MASK1
+BGMASK(0,0,5,31,1)
+BGMASK(0,0,31,3,1)
+BGMASK(26,0,31,31,1)
+BGMASK(0,24,31,31,1)
+RETURN
+* MASK2
+BGMASK(0,0,31,1,1)
+BGMASK(0,27,31,31,1)
+RETURN
+* MASK3
+BGMASK(0,0,8,31,1)
+BGMASK(0,0,31,5,1)
+BGMASK(22,0,31,31,1)
+BGMASK(0,16,31,31,1)
+RETURN
+* MASKCLS
+BGMASK(0,0,31,31,0)
+RETURN
+* VALIA_ANIM
+APAGE(0,0)
+APAGE(1,0)
+HOME(0)
+HOME(1)
+GLOAD(X1,Y1,0,1ZARU,5,0)
+GLOAD(X1,Y1,0,VALIA_M,5,50)
+GLOAD(0,0,0,VALIA_K1,5,51)
+GLOAD(0,50,0,VALIA_K1,5,52)
+GLOAD(0,100,0,VALIA_K1,5,53)
+GET(0,0,40,38,0,VK1)
+GET(0,50,40,50+38,0,VK2)
+GET(0,100,40,100+38,0,VK3)
+GLOAD(X1,256,0,VA_TOU_S,5,48)
+GLOAD(X1,256,1,VA_TOU_B,5,49)
+GJALL
+SCROLL(0,353-Y1,0,0)
+SCROLL(0,353-Y1,1,0)
+APAGE(0,1)
+APAGE(1,1)
+A=0
+WHILE A<16
+SCROLL(0,-1,0,0)
+SCROLL(0,-1,1,0)
+SCROLL(0,-1,0,0)
+SCROLL(0,-1,1,0)
+SCROLL(0,-1,0,0)
+SCROLL(0,-1,1,0)
+SCROLL(0,-1,0,0)
+SCROLL(0,-1,1,0)
+SCROLL(0,-1,0,0)
+SCROLL(0,-1,1,0)
+SCROLL(0,-1,0,0)
+SCROLL(0,-1,1,0)
+SCROLL(0,-1,0,0)
+A=A+1
+ENDWHILE
+APAGE(0,0)
+APAGE(1,0)
+HOME(0)
+GHSETM(11)
+GJALL
+APAGE(0,1)
+RETURN
+* HENSHIN
+GFILL(0,256,511,511,0,0)
+GCLS(1)
+GLOAD(0,256,0,HEN_1,4,54)
+GLOAD(256,256,1,HEN_2,4,55)
+GLOAD(X1,0,1,HEN_3,4,56)
+GLOAD(0,0,1,HEN_3_K1,4,57)
+GLOAD(0,20,1,HEN_3_K2,4,58)
+GLOAD(0,256,0,HEN_1,5,54)
+GLOAD(256,256,1,HEN_2,5,55)
+GLOAD(X1,0,1,HEN_3,5,56)
+GLOAD(0,0,1,HEN_3_K1,5,57)
+GLOAD(0,20,1,HEN_3_K2,5,58)
+GET(0,0,20,10,1,HK1)
+GET(0,20,20,20+10,1,HK2)
+WINDOW(5,12,26,14,1)
+APAGE(0,0)
+APAGE(1,0)
+HOME(0)
+HOME(1)
+SCROLL(0,256,0,0)
+SCROLL(0,256,1,0)
+BGMASK(0,0,31,31,0)
+GJALL
+GHSETM(9)
+APAGE(0,1)
+APAGE(1,1)
+KX1=256
+FMKOUKA(30)
+A=0
+WHILE A<48
+SCROLL(-2,0,0,0)
+SCROLL(2,0,1,0)
+GFILL(KX1,256,KX1-2,511,0,0)
+KX1=KX1-2
+A=A+1
+ENDWHILE
+A=0
+WHILE A<8
+GJIWA(4,1)
+WAIT(30)
+A=A+1
+ENDWHILE
+APAGE(0,0)
+APAGE(1,0)
+HOME(1)
+BGMASK(0,0,5,31,1)
+BGMASK(0,0,31,3,1)
+BGMASK(26,0,31,31,1)
+BGMASK(0,24,31,31,1)
+APAGE(1,1)
+GHSETM(12)
+SCROLL(0,96-Y1,1,0)
+GJIWA(32,1)
+A=0
+WHILE A<96
+SCROLL(0,-1,1,0)
+WAIT(5)
+A=A+1
+ENDWHILE
+RETURN
+*

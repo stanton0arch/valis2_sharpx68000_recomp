@@ -9,7 +9,9 @@
 #include "lang/ending.h"
 #include "lang/glyphs.h"
 #include "lang/hlzd.h"
+#include "base/fs.h"
 #include "lang/images.h"
+#include "lang/lang.h"
 #include "lang/lang_file.h"
 #include "lang/scripts.h"
 #include "lang/sjis.h"
@@ -557,6 +559,36 @@ static void test_glyphs(void)
     v2_glyphs_reset();
 }
 
+/* The language a language takes its pictures from (pictures = "..." in its language.txt). */
+static void test_language_pictures(void)
+{
+    static const char meta[] = "name = \"Test\"\npictures = \"en\"\n";
+    v2_language l;
+
+    CHECK(v2_fs_make_dirs("lang_test/xx"));
+    CHECK(v2_fs_make_dirs("lang_test/en"));
+    CHECK(v2_fs_write_file("lang_test/xx/language.txt", meta, sizeof meta - 1));
+    CHECK(v2_language_open(&l, "lang_test", "xx", NULL, NULL));
+    CHECK(strcmp(l.name, "Test") == 0);
+    CHECK(strcmp(l.pictures_code, "en") == 0);
+    CHECK(strstr(l.pictures, "en") != NULL && strcmp(l.pictures, l.dir) != 0);
+    v2_language_close(&l);
+    /* Its own pictures first. */
+    CHECK(v2_fs_make_dirs("lang_test/xx/images"));
+    CHECK(v2_language_open(&l, "lang_test", "xx", NULL, NULL));
+    CHECK(strcmp(l.pictures_code, "xx") == 0 && strcmp(l.pictures, l.dir) == 0);
+    v2_language_close(&l);
+    v2_fs_remove_dir("lang_test/xx/images");
+    /* A language that is not there: its own directory. */
+    v2_fs_remove_dir("lang_test/en");
+    CHECK(v2_language_open(&l, "lang_test", "xx", NULL, NULL));
+    CHECK(strcmp(l.pictures_code, "xx") == 0 && strcmp(l.pictures, l.dir) == 0);
+    v2_language_close(&l);
+    v2_fs_remove_file("lang_test/xx/language.txt");
+    v2_fs_remove_dir("lang_test/xx");
+    v2_fs_remove_dir("lang_test");
+}
+
 void test_lang(void)
 {
     test_sjis();
@@ -570,4 +602,5 @@ void test_lang(void)
     test_ending();
     test_images();
     test_glyphs();
+    test_language_pictures();
 }

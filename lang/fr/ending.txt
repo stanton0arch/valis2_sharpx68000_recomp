@@ -1,0 +1,394 @@
+# Valis II, French: the texts of the ending (ENDING); see ../README.txt.
+
+# The subtitles, from the language of the subtitles (--subtitles): ASCII, drawn
+# half-width in sprites, shown in turn as the ending plays. Each quoted line is a
+# line of the window; {at X Y} goes on at column X (1-9) of row Y; {{ is a brace.
+subtitle.00 =
+    "{at 6 12} "
+subtitle.01 =
+    ""
+    "...Pourquoi ?!"
+subtitle.02 =
+    "Moi, que l'on appelle le Roi cruel,"
+    "moi, que redoutent tous les soldats de Vecanty..."
+    "moi, Megas ! Pourquoi dois-je mourir ?!"
+subtitle.03 =
+    " "
+    "Pourquoi faut-il qu'une gamine m'enterre ?!"
+subtitle.04 =
+    "Ma force a conquis Vecanty en une nuit,"
+    "et je serais plus faible que cette frêle femme ?!"
+subtitle.05 =
+    "{at 6 12}Non, c'est impossible !"
+    " "
+subtitle.06 =
+    ""
+    "Je refuse de croire à ce qui m'arrive !"
+subtitle.07 =
+    "Megas, "
+subtitle.08 =
+    "tu ne sais pas ce qu'est l'amour."
+    " "
+subtitle.09 =
+    ""
+    "Tu n'y comprends absolument rien."
+subtitle.10 =
+    "{at 6 13}Je t'ai vaincu... "
+subtitle.11 =
+    "grâce à son pouvoir caché !"
+subtitle.12 =
+    "{at 4 13}Un pouvoir caché... ?"
+subtitle.13 =
+    "{at 6 13}Le pouvoir... "
+subtitle.14 =
+    "de Valis !"
+subtitle.15 =
+    "{at 4 13}Tant que Valis existera, Vecanty ne prospérera pas."
+subtitle.16 =
+    "{at 4 13}Valis... ?"
+subtitle.17 =
+    "Le pouvoir de l'amour..."
+subtitle.18 =
+    "{at 4 13}Mais les humains savent également se haïr."
+    "Vecanty ne disparaîtra donc pas non plus, tant qu'il"
+    "y aura des humains en ce monde."
+subtitle.19 =
+    "{at 4 13}Yuuko, "
+subtitle.20 =
+    "Guerrière de Valis, "
+subtitle.21 =
+    "quand les humains seront"
+    "emplis de haine, je reviendrai à la vie"
+    "et je me vengerai de toi !"
+subtitle.22 =
+    "{at 4 13}Souviens-toi de moi !!"
+subtitle.23 =
+    "Megas..."
+subtitle.24 =
+    "{at 6 13}"
+subtitle.25 =
+    "Yuuko... "
+subtitle.26 =
+    "Yuuko..."
+subtitle.27 =
+    ""
+subtitle.28 =
+    "Dame Valia ! "
+subtitle.29 =
+    "Vous êtes saine et sauve !"
+subtitle.30 =
+    "{at 4 13}Tu t'es vaillamment battue jusqu'au bout."
+subtitle.31 =
+    "{at 4 12}Yuuko, "
+subtitle.32 =
+    "en tant que Guerrière de Valis..."
+    ""
+subtitle.33 =
+    "...pour la paix..."
+    ""
+subtitle.34 =
+    "...continue à te battre..."
+subtitle.35 =
+    "{at 4 13}C'est à toi que je confie cette mission..."
+subtitle.36 =
+    "{at 4 12}Dame Valia !"
+    " "
+subtitle.37 =
+    ""
+    "Dame Valia !!"
+subtitle.38 =
+    "{at 3 13}Yuuko, "
+subtitle.39 =
+    "Mère... "
+subtitle.40 =
+    "enfin, "
+subtitle.41 =
+    "la princesse nous a quittés."
+subtitle.42 =
+    "{at 3 13}Nous sommes si fiers d'avoir eu une telle princesse."
+subtitle.43 =
+    "{at 4 12}Et vous, Yuuko... Je vous suis profondément"
+    "reconnaissante d'avoir eu la chance de rencontrer"
+    "une guerrière aussi admirable que vous."
+subtitle.44 =
+    "{at 4 13}Dame Valia..."
+subtitle.45 =
+    "{at 4 12}Yuuko, c'est moi, Valna, qui vais succéder à Mère"
+    "et devenir la nouvelle princesse de Vanity."
+subtitle.46 =
+    "{at 4 13}Désormais, je vous en prie, combattons ensemble."
+subtitle.47 =
+    "{at 4 13}Oui... "
+subtitle.48 =
+    "Dame Valna."
+subtitle.49 =
+    "{at 4 13}Reiko !"
+subtitle.50 =
+    "Yuuko ! "
+subtitle.51 =
+    "Bravo !"
+subtitle.52 =
+    "Je n'en attendais pas moins de toi, ma chère amie."
+subtitle.53 =
+    "Je sais que tu continueras à faire de ton mieux."
+subtitle.54 =
+    "Je veille toujours sur toi."
+subtitle.55 =
+    "{at 4 12}Reiko... "
+subtitle.56 =
+    "merci ! "
+subtitle.57 =
+    "Si j'ai pu me battre"
+    "si longtemps, c'est grâce à toi."
+subtitle.58 =
+    "{at 4 12}Reiko, merci infiniment."
+    ""
+subtitle.59 =
+    "Je t'en suis sincèrement reconnaissante..."
+    ""
+subtitle.60 =
+    "Sincèrement..."
+subtitle.61 =
+    "D'après la traduction de M.I.J.E.T."
+
+# The subtitle each voice starts with: pairs of a voice (from $300) and a subtitle.
+voices = 0 0 1 2 2 3 3 4 4 5 5 7 7 10 8 12 9 13 10 15 11 16 12 17 13 18 14 19 15 22 16 23 17 24
+    18 27 19 30 20 31 21 35 22 36 23 38 24 42 25 43 26 44 27 45 28 46 29 47 30 49 31 50 32 52 33
+    53 34 54 35 55 36 58
+
+# The next subtitle during the scenes: pairs of a step (the step of the scene
+# times 64, plus the scene) and 1 for the next subtitle, 0 for the window cleared.
+timing = 3968 1 10241 0 7170 0 10243 0 4996 1 8132 0 6 1 2118 1 1927 1 4039 0 2632 0 1545 1
+    13325 0 2190 1 5326 1 15374 0 1551 0 1552 0 3028 1 7700 1 10388 1 3029 0 1814 1 4054 0 1559
+    1 2839 1 4119 1 10457 0 4058 0 5468 0 1629 1 4061 0 1439 1 4066 0 1827 1 4003 1 3364 1 5156
+    1 7652 0
+
+# The next subtitle at these frames left of the wait after voice $312, and at
+# these steps of the fade before it.
+countdown = 178 88
+steps = 7 37
+
+# The cast: four lines a page, each centred; full-width (an ASCII character
+# stands for its full-width form).
+credits =
+    "★ Distribution ★"
+    ""
+    ""
+    ""
+    ""
+    "麻生 優子"
+    ""
+    ""
+    ""
+    "ダイモン・メガス"
+    ""
+    ""
+    ""
+    "クリストバル・ヴァリア"
+    ""
+    ""
+    ""
+    "クリストバル・ヴァルナ"
+    ""
+    ""
+    ""
+    "ジョルダーノ・ハイゼン"
+    ""
+    ""
+    ""
+    "ギョーム・ガイアス"
+    ""
+    ""
+    ""
+    "バルーフ・デ・ダリス"
+    ""
+    ""
+    ""
+    "アンゲロ・ザルーガ"
+    ""
+    ""
+    ""
+    "桐島  麗子"
+    ""
+    ""
+    "★ Équipe de VALIS2 ★"
+    ""
+    ""
+    ""
+    "<Scénario/Conception>"
+    ""
+    "赤堀   浩"
+    ""
+    "<Programmation X68000>"
+    ""
+    "おすぎちゃん"
+    ""
+    "<Prog. des visuels X68000>"
+    ""
+    "小倉  唯克"
+    "杉山  雅彦"
+    "<Programmation PC88>"
+    ""
+    "田名網  正"
+    ""
+    "<Prog. des visuels PC88>"
+    ""
+    "楫   泰行"
+    ""
+    "<Programmation PC98>"
+    ""
+    "山本  雅康"
+    ""
+    "<Programmation MSX2>"
+    ""
+    "楫   泰行"
+    "吉田   浩"
+    "<Graphismes des décors>"
+    ""
+    "菊池  栄二"
+    ""
+    "<Graphismes des personnages>"
+    "加藤  清文"
+    "鈴木  厚"
+    "河野  秀一(PC88)"
+    "<Storyboard/Personnages>"
+    ""
+    "ところ ともかず"
+    ""
+    "<Conception des visuels>"
+    ""
+    "岩田  隆樹"
+    "三枝  浩行"
+    ""
+    "所   智一(PC88)"
+    "橋本  立郎(PC88)"
+    "太田  大雅(PC88)"
+    "★ Équipe sonore ★"
+    ""
+    ""
+    ""
+    "<Composition/Arrangements>"
+    "小川  史生"
+    "佐藤  天平"
+    "梶原  正裕"
+    "<Composition/Arrangements>"
+    ""
+    "桜庭  統 "
+    ""
+    "<Effets sonores>"
+    "塩野  康範"
+    "小川  史生"
+    "梶原  正裕"
+    "<Intégration du son>"
+    "塩野  康範"
+    "小倉  唯克"
+    "梶原  正裕"
+    "<Voix>"
+    ""
+    ""
+    ""
+    "☆Yuuko・・・麻生 優子"
+    ""
+    "(Lauréate de l'audition Yuuko / "
+    "              égérie de Telenet)"
+    "☆Reiko・・・杉山 容子"
+    ""
+    "(Dauphine de l'audition Yuuko)"
+    ""
+    ""
+    "☆Megas・・・佐藤 正治 (青二プロ)"
+    "☆Valia・・・阿部 道子 (青二プロ)"
+    "☆Valna・・・久川  綾 (青二プロ)"
+    "<Création du logo>"
+    ""
+    "酉沢  安施"
+    ""
+    ""
+    "<Collaboration>"
+    ""
+    "(株)Wolf Team "
+    ""
+    "<Collaboration>"
+    ""
+    "新日本Laser Soft(株)"
+    ""
+    "福島  和行"
+    "福島  雄二"
+    "福島  次郎"
+    ""
+    "福島   孝"
+    "小田桐 太郎"
+    "蒲田  秦彦"
+    ""
+    "大友 美智男"
+    "小野  洋一"
+    "各務  仁志"
+    ""
+    "柴山  維夏"
+    "川満  俊也"
+    "長友 誠一郎"
+    ""
+    "西   健一"
+    "石岡   崇"
+    "原田  慈子"
+    ""
+    "清水  芳久"
+    "坂寄  康則"
+    "安ケ平 たかし"
+    ""
+    "新保  真澄"
+    "宮野  隆司"
+    "阿彦  裕徳"
+    ""
+    "岩本 麻衣子"
+    "清水  健一"
+    "竹原 千須子"
+    ""
+    "安倍  直子"
+    "大坪  弘人"
+    "英訳魅 字絵斗"
+    ""
+    "木下  孝実"
+    "昆野  義明"
+    "関野 真由美"
+    ""
+    "三浦  智子"
+    "小浜 ゆき子"
+    "中川  幸子"
+    ""
+    "松沢  哲次"
+    "赤川  千秋"
+    "本田  和宏"
+    "<Traduction anglaise>"
+    ""
+    "M・I・J・E・T・"
+    ""
+    "Production"
+    ""
+    "(株)Telenet Japan 1989"
+    ""
+
+# The ticker of the contest screen: ASCII, half-width; # is a pause, the last
+# capital X where the clear number goes; each line break is two spaces.
+contest =
+    "**** Avis de concours ****"
+    "      Préparez de quoi noter !"
+    "      Gagnez la figurine en kit \"Yuuko\" de Kaiyoudou !"
+    "      Félicitations, vous avez terminé le jeu en entier !"
+    "  Vous pouvez désormais demander la figurine en kit Yuuko !"
+    "  Suivez les instructions ci-dessous et envoyez votre demande à Telenet Japan, service Garage Kit."
+    "  Toutefois, l'offre est limitée aux 100 premiers participants pour chaque machine : vous risquez donc de ne rien gagner. Merci de votre compréhension."
+    "  * L'envoi du lot tiendra lieu d'avis aux gagnants."
+    "  * Le lot peut mettre un certain temps à arriver. Merci de votre compréhension."
+    "      ...[Modalités]..."
+    "      [1] Inscrivez sur une carte postale :"
+    "  1) le \"numéro de victoire\" affiché à la fin de ce message ;"
+    "  2) votre adresse, vos nom et prénom, votre date de naissance, votre âge et votre numéro de téléphone (nom et adresse avec leur lecture en furigana) ;"
+    "  3) le nom de la machine sur laquelle vous avez joué à Valis 2."
+    "   [2] Découpez le coupon de participation au dos du manuel, collez-le sur la carte postale du point [1] et postez-la."
+    "     Numéro de victoire : Xxxxxxxxxxxx      #"
+    "             Voilà, c'est tout. Merci !"
+    "      ...Bonne chance !"
+    "        * Aucune demande ne sera traitée par téléphone. Merci de votre compréhension."
+    "                                        "
+    ""

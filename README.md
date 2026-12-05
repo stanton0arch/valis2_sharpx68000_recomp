@@ -9,19 +9,21 @@ them (video and sound chips, system software) is reimplemented in C as the
 platform the game runs on. No emulator and no X68000 ROM are needed: only the
 game's own disks.
 
-This repository holds no game data. The game is built from your own dumps of
-its five floppy disks.
+This repository holds no game data, apart from a French translation of the
+game's texts (`lang/fr/`). The game is built from your own dumps of its five
+floppy disks.
 
 ## Features
 
 - **Native**: the game runs as C code compiled for Windows. The X68000 picture
   is drawn line by line (text, graphics, sprites, backgrounds) and its sound is
   synthesised as on the machine (YM2151 FM music, ADPCM voices).
-- **English or Japanese**: texts, cutscenes, visual scenes and ending in
-  English (from the 2009 fan translation), with subtitles added to the
-  opening and the ending; or the original Japanese. Further languages can be
-  made from the English files, their accented letters drawn from the fonts
-  (see [TECHNICAL.md](TECHNICAL.md#languages)).
+- **English, French or Japanese**: texts, cutscenes, visual scenes and ending
+  in English (from the 2009 fan translation) or in French (translated from
+  the English, the Japanese at hand), with subtitles added to the opening and
+  the ending; or the original Japanese. Further languages can be made the same
+  way, their accented letters drawn from the fonts (see
+  [TECHNICAL.md](TECHNICAL.md#languages)).
 - **Game launcher**: each game keeps its own settings, cheats and saves.
   Continue takes a game up again exactly where it was left, shown with a
   picture of that moment.
@@ -54,8 +56,9 @@ Windows 10 or 11, 64-bit. Linux and macOS are not supported yet.
   C++"), CMake 3.29 or later, and Ninja, all in the `PATH`.
 - **The game**: the five disk images of *Mugen Senshi Valis II* for the
   X68000, as DIM files, in `rom/`.
-- **The English translation** (optional; without it the game is in Japanese
-  only): the IPS patch of the fan translation by M.I.J.E.T., named
+- **The English translation** (optional; without it there is no English, and
+  the French status bar keeps the original labels): the IPS patch of the fan
+  translation by M.I.J.E.T., named
   `Mugen Senshi Valis II Jap-Eng Translation.ips`, in `docs/traduction/`.
 - **Third-party packages**, in `third_party/` (details in
   [third_party/README.md](third_party/README.md)):
@@ -96,9 +99,10 @@ options of the developer executable `valis2_dev`, the unit tests): see
 
 - *Mugen Senshi Valis II* (Telenet, 1989) and its box art, shown on the start
   menu (`artwork/title.png`), belong to their rights holders. This project is
-  unofficial and contains none of the game's code or data.
+  unofficial and contains none of the game's code, pictures or sounds; only a
+  French translation of its texts (`lang/fr/`).
 - The English translation patch by M.I.J.E.T. (2009): the source of the English
-  texts, scripts and subtitles.
+  texts, scripts and subtitles, and of the French translation made from them.
 - [SDL3](https://libsdl.org) (zlib licence): window, rendering, input and audio
   output; `SDL3.dll` ships with the game.
 - [ymfm](https://github.com/aaronsgiles/ymfm) by Aaron Giles (BSD 3-clause

@@ -1,0 +1,336 @@
+# Valis II, French: the texts of the main program (VAL1).
+# Translated from the English translation patch, with the original Japanese for reference; see
+# ../README.txt for the format. Accented letters have no code in the game's set: they are drawn
+# from the fonts (in place of Cyrillic letters when full-width, of unused codes when half-width).
+
+# A disk asked for, in a window (disk.ask.window): {disk} is the disk's letter, {drive} the
+# drive's number
+# written: shown full-width (an ASCII character stands for its full-width form); a window wraps
+# a full line by itself
+disk.ask =
+    ""
+    "Insérez le disque {disk} dans le lecteur {drive}."
+
+# The menu as a game starts (new game, saved game): a line each in its window
+# (menu.start.window)
+# written: shown full-width (an ASCII character stands for its full-width form); a window wraps
+# a full line by itself
+menu.start = "CommencerCharger"
+
+# The menu after an act (save, do not save): a line each in its window (menu.save.window)
+# written: shown full-width (an ASCII character stands for its full-width form); a window wraps
+# a full line by itself
+menu.save = "SauvegarderContinuer"
+
+# Equipment screen: the title and its three menus, a line each in a window 13 characters wide (a
+# star marks a menu)
+# written: shown full-width (an ASCII character stands for its full-width form); a window wraps
+# a full line by itself
+equipment.title = "  Équipement ☆ Arme       ☆ Tenue      ☆ Magie      "
+
+# Printed over the action as the equipment screen opens, a line under the other from
+# equipment.labels.at (up to 6 lines)
+# list: 6 lines at most
+equipment.labels =
+    "       Le combat a été        "
+    "         interrompu.          "
+    "                              "
+    "      Passage à l'écran       "
+    "       d'équipement...        "
+    "                              "
+
+# Equipment screen: the six weapons, 13 full-width characters each (a star first); an L as the
+# 12th puts the level after it
+# records: 6 lines of 13 full-width characters
+equipment.weapons =
+    "☆ (Aucune)"
+    "☆ Balle    L"
+    "☆ Laser    L"
+    "☆ Grappe   L"
+    "☆ Explosif L"
+    "☆ Chasseur L"
+
+# Equipment screen: the eight suits, 13 full-width characters each (a star first); an L as the
+# 12th puts the level after it
+# records: 8 lines of 13 full-width characters
+equipment.suits =
+    "☆ Pyjama"
+    "☆ Col marin"
+    "☆ Blazer"
+    "☆ Tenue Valis"
+    "☆ Attaque  L"
+    "☆ Défense  L"
+    "☆ Tenue Reiko"
+    "☆ Hypertenue"
+
+# Equipment screen: the five magic items, 13 full-width characters each (a star first); an L as
+# the 12th puts the level after it
+# records: 5 lines of 13 full-width characters
+equipment.magics =
+    "☆ (Aucune)"
+    "☆ Diff"
+    "☆ Integral"
+    "☆ Evade"
+    "☆ Crash"
+
+# Equipment screen: a suit's numbers, a line each in a window 13 characters wide (the numbers
+# are drawn from its 10th column)
+# written: shown full-width (an ASCII character stands for its full-width form); a window wraps
+# a full line by itself
+equipment.status = "    État     ☆ PV max   pt☆ PV       pt☆ Dégâts-   %☆ Gemmes   pt"
+
+# Equipment screen: a suit refused (equipment.no_hp.window)
+# written: shown full-width (an ASCII character stands for its full-width form); a window wraps
+# a full line by itself
+equipment.no_hp = "Manque de PV."
+
+# Equipment screen: the cursed suit put on, Megas speaks (equipment.trap.window)
+# written: shown full-width (an ASCII character stands for its full-width form); a window wraps
+# a full line by itself
+equipment.trap =
+    "Tu es prise au piège !"
+    "Cette armure scelle ta  force. Une fois mise, tune pourras plus l'ôter."
+    "C'en est fini de toi !"
+
+# Then Valia answers, the help item not found yet (equipment.valia.window)
+# written: shown full-width (an ASCII character stands for its full-width form); a window wraps
+# a full line by itself
+equipment.trap.valia =
+    "Megas ! Votre plan échouera.Yuuko, cherche l'objet qui"
+    "t'aidera !"
+
+# Then Valia answers, the help item found (equipment.valia.window)
+# written: shown full-width (an ASCII character stands for its full-width form); a window wraps
+# a full line by itself
+equipment.trap.item =
+    "Megas, votre plan a échoué. Yuuko a déjà trouvé l'objet"
+    "que je lui ai confié."
+
+# Developer menu: its four lines, 30 characters each; the settings are printed over them from
+# column 21
+# lines: 4 lines of 30 characters at most (half-width)
+developer.lines =
+    "Choix de l'acte     1"
+    "Passer l'action     Non"
+    "Passer les visuels  Non"
+    "Invincibilité       Non"
+
+# Developer menu: a setting on (3 characters at most, printed over developer.off: keep a space
+# if shorter)
+# printed: one line of 3 characters at most
+developer.on = "Oui"
+
+# Developer menu: a setting off (3 characters at most)
+# printed: one line of 3 characters at most
+developer.off = "Non"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.00 =
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.01 =
+    "    Acte 1 : à l'assaut !"
+    ""
+    "       Soudain, Vogues"
+    "         t'attaque !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.02 =
+    "    Acte 2 : à l'assaut !"
+    ""
+    "     Un nouveau roi s'est"
+    "      emparé de Vecanty."
+    ""
+    "  Empoigne l'épée de Valis !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.03 =
+    "    Acte 3 : à l'assaut !"
+    ""
+    "     Valia ne pourra pas"
+    "      te venir en aide !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.04 =
+    "    Acte 4 : à l'assaut !"
+    ""
+    "      Le Roi cruel Megas"
+    "     apparaît enfin dans"
+    "    un coup de tonnerre !!"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.05 =
+    "    Acte 5 : à l'assaut !"
+    ""
+    "   Valia est prisonnière !"
+    ""
+    "     Arrache-la à Megas !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.06 =
+    "    Acte 6 : à l'assaut !"
+    ""
+    "    Valia est morte, mais"
+    "    Reiko est de retour !"
+    "   Finis-en avec Megas !!!!"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.07 =
+    "            Zaluga"
+    "        fait trembler"
+    "          la terre !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.08 =
+    "           Sondern"
+    "        a de nombreux"
+    "       points faibles !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.09 =
+    "            Gaias"
+    "          détient le"
+    "      Fantasm Jewelry !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.10 =
+    "            Heizen"
+    "       est manipulé par"
+    "     l'arrière du crâne !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.11 =
+    "            Bazoon"
+    "    se divise et engendre"
+    "    des nuées de larves !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.12 =
+    "             Ajie"
+    "         va te mener"
+    "        la vie dure !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.13 =
+    "           Kilbayd"
+    "         va te mener"
+    "        la vie dure !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.14 =
+    "            Megas"
+    "         va te mener"
+    "        la vie dure !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.15 =
+    "     Tu as triomphé d'un"
+    "   redoutable adversaire !"
+    ""
+    "   Place à la cinématique !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.16 =
+    "    Bien joué ! Ta mission"
+    "       est accomplie !!"
+    "    Le Roi cruel Megas est"
+    "   mort : Vanity et Reality"
+    "   vont retrouver la paix."
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.17 =
+    "         Tu as obtenu"
+    "     un objet précieux !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.18 =
+    "       Le combat a été"
+    "         interrompu."
+    ""
+    "      Passage à l'écran"
+    "       d'équipement..."
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.19 =
+    "      Retour au combat."
+    ""
+    "        Es-tu prête ?"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.20 =
+    "     Chasse tes doutes !"
+    ""
+    " Crois au pouvoir de Valis !"
+
+# Printed over the action: six lines of 30 characters (half-width), from column 1 of row 5
+# (counted from 0)
+# lines: 6 lines of 30 characters at most (half-width)
+message.21 =
+    ""
+    ""
+    "          Pause !!!"
+
+# Places on the screen (characters: 64 columns, 32 rows).
+
+# The window of disk.ask: left, top, right, bottom (characters)
+disk.ask.window = 6 13 25 16
+
+# The window of menu.start: left, top, right, bottom
+menu.start.window = 3 4 11 5
+
+# The window of menu.save: left, top, right, bottom
+menu.save.window = 3 6 13 7
+
+# Where equipment.labels starts: column, row
+equipment.labels.at = 1 5
+
+# The window of equipment.no_hp: left, top, right, bottom
+equipment.no_hp.window = 9 7 22 7
+
+# The window of equipment.trap: left, top, right, bottom
+equipment.trap.window = 2 5 25 9
+
+# The window of equipment.trap.valia and equipment.trap.item: left, top, right, bottom
+equipment.valia.window = 3 6 30 8

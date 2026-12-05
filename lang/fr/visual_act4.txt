@@ -1,0 +1,720 @@
+# Valis II, French: the visual scene after act 4, played by the overlay ACT4.
+# One command per line (a letter, then its numbers), the dialogue between quotes.
+# Consecutive quoted lines make one string of dialogue: \n starts a new line of
+# the window. In half-width dialogue (ASCII), = is a pause drawn as nothing, & puts
+# the next character in a new sprite, % clears the window, _ is a voiced space,
+# {,} a comma without its pause, {x N} goes on at column N, {hh} is the byte hh;
+# \" \\ \{ are a double quote, a backslash, a brace. See ../README.txt.
+
+M 10
+@ 0
+A
+"Le Fantasm Jewelry... il n'est plus là !==\n"
+* 0
+"Megas doit l'avoir entre les mains...==\n"
+"%"
+"Ooh... mon corps... ne bouge plus...=\n"
+"Dame Valia... c'est inutile...\n"
+"Je n'arrive plus... à me relever...==="
+a
+* 1
+@ 1
+A
+B
+C
+"Elle a fini par s'effondrer, mais Heizen a été\n"
+"vaincu...= Quels sont vos ordres{,} Monseigneur ?=="
+a
+@ 2
+A
+"Rien. Ne tuez pas la fille.\n"
+"Elle attirera Valia à coup sûr.=="
+a
+@ 3
+S 60
+A
+B
+"Messire Dalis ! Le Fantasm Jewelry\n"
+"récupéré par Heizen vient d'arriver !=="
+a
+@ 4
+* 2
+A
+"Voyons voir...\n"
+"Oh oh ! Voici "
+S 61
+X 2
+"donc "
+X 1
+S 61
+X 2
+"le "
+X 1
+"Fantasm "
+S 61
+X 2
+"Jewelry"
+X 1
+" ??=\n"
+"En effet ! Je me délecte de sa beauté radieuse"
+S 61
+X 2
+" !"
+X 1
+"=\n"
+"Avec ceci en notre possession, nous avons\n"
+"encore moins à craindre de la Guerrière de Valis !=="
+a
+* 3
+@ 5
+A
+C
+"Ma pauvre Yuuko... !=&%"
+B
+"Vous comptez vraiment la laisser ainsi,\n"
+"tous les deux ?= Vous allez encore m'arrêter\n"
+"alors que vous la voyez à genoux{,}\n"
+"blessée et épuisée ?=&%"
+"Répondez !=="
+a
+@ 6
+A
+"...=Majesté, vous avez eu bien de la patience\n"
+"jusqu'ici. Nous ne vous arrêterons plus.=\n"
+"Le système de protection n'est pas encore\n"
+"au point, mais nous ferons de notre mieux.=="
+a
+@ 7
+A
+C
+"Yuuko, tiens bon ! J'arrive !="
+a
+@ 8
+A
+B
+"Messire Dalis ! Signal de Valia détecté !="
+a
+@ 1
+A
+B
+C
+"Nous la tenons enfin{,} Sire !\n"
+"Faisons feu du canon sans attendre !=="
+a
+@ 2
+A
+"Cette pauvre garce n'a pas su résister.\n"
+"En restant cachée, elle aurait vécu un peu plus\n"
+"longtemps, mais elle s'est laissé guider par\n"
+"des sentiments absurdes, tout ça pour sauver\n"
+"une seule{,} misérable personne !=&%"
+"Sa bêtise, elle la paiera de sa vie !!\n"
+"Faites feu du canon Vecanta, immédiatement !=="
+a
+@ 1
+F
+A
+B
+C
+"À vos ordres !%"
+"Feu à volonté !="
+a
+@ 9
+@ 2
+z 6 18 10
+v 65
+A
+"="
+V
+Z
+"Hé "
+V
+Z
+"hé "
+Y
+"hé. Vali"
+V
+Z
+"a "
+V
+Z
+"est "
+Y
+"en"
+V
+Z
+"fin à m"
+Y
+"oi."
+V
+Z
+"=\n"
+"Bientôt, "
+V
+Z
+"je "
+Y
+"régne"
+V
+Z
+"rai "
+V
+Z
+"sur "
+Y
+"le mon"
+V
+Z
+"de en"
+Y
+"tier !"
+V
+Z
+"=\n"
+"Gwa"
+Y
+V
+Z
+"ha"
+V
+Z
+Y
+"haha"
+V
+Z
+Y
+"ha !"
+a
+V
+Z
+Y
+"=&"
+@ 10
+z 6 11 10
+v 65
+A
+B
+"="
+V
+Z
+Y
+"Yuuko, Yuuko, "
+V
+Z
+"tu "
+Y
+"m'"
+V
+Z
+"en"
+V
+Z
+"te"
+Y
+"nds"
+V
+Z
+Y
+" ?\n"
+M 25
+"Tiens "
+V
+Z
+"bon"
+V
+Z
+Y
+"..."
+a
+* 4
+R
+@ 11
+A
+B
+V
+Z
+"Da"
+V
+Z
+"me Valia"
+Y
+"... "
+Z
+"je "
+V
+Z
+"n'en peux "
+V
+Z
+"plus"
+Y
+"..."
+V
+Z
+"=\n"
+"Je "
+V
+Z
+"suis "
+Y
+"dé"
+V
+Z
+"solée"
+Y
+"... "
+V
+Z
+"je "
+Y
+"n'ai "
+V
+Z
+"pas "
+V
+Z
+"pu "
+Y
+"arrêter Me"
+V
+Z
+"gas"
+Y
+"..."
+V
+Z
+"=\n"
+V
+Z
+Y
+"Je vous ai "
+V
+Z
+Y
+"déçue"
+V
+Z
+"..."
+V
+Z
+Y
+"=="
+a
+R
+@ 12
+A
+B
+"Y"
+V
+Z
+"uu"
+Y
+"k"
+V
+Z
+Y
+"o"
+V
+Z
+Y
+", t"
+V
+Z
+"u as"
+V
+Z
+" "
+V
+Z
+Y
+"fait "
+Y
+"de"
+V
+Z
+" ton m"
+Y
+"i"
+V
+Z
+Y
+"eux ; "
+V
+Z
+"je "
+Y
+"t'en "
+V
+Z
+"re"
+Y
+"mer"
+V
+Z
+"ci"
+Y
+"e.\n"
+V
+Z
+Y
+"Je "
+V
+Z
+Y
+"re"
+V
+Z
+"pren"
+V
+Z
+"dr"
+Y
+"ai "
+V
+Z
+"l"
+Y
+"e Fanta"
+V
+Z
+"sm Je"
+Y
+"we"
+V
+Z
+"lry pour "
+V
+Z
+"to"
+Y
+"i,\n"
+"alors ne"
+V
+Z
+Y
+" t'"
+V
+Z
+Y
+"inquiè"
+V
+Z
+"te "
+Y
+"p"
+V
+Z
+"a"
+V
+Z
+Y
+"s"
+V
+Z
+"."
+Y
+"=&%"
+V
+Z
+Y
+"To"
+V
+Z
+"ut"
+V
+Z
+" "
+V
+Z
+"ira "
+Y
+"b"
+V
+Z
+"ien"
+V
+Z
+". Je "
+V
+Z
+"sa"
+V
+Z
+"is"
+V
+Z
+" que tu as l"
+Y
+"a "
+V
+Z
+Y
+"fo"
+V
+Z
+"r"
+V
+Z
+"c"
+V
+Z
+Y
+"e\n"
+V
+Z
+"d"
+V
+Z
+"e continuer à t"
+V
+Z
+"e b"
+Y
+"att"
+V
+Z
+"re, "
+Y
+"ju"
+V
+Z
+"squ'au "
+Y
+"b"
+V
+Z
+"o"
+Y
+"ut"
+V
+Z
+Y
+".=\n"
+V
+Z
+"C"
+V
+Z
+"ourage{,} Yu"
+V
+Z
+"uko"
+F
+" !"
+Y
+"="
+a
+@ 13
+S 67
+A
+"Comment ?! Il n'arrive rien à "
+B
+"Valia"
+C
+" !\n"
+"Le canon Vecanta fonctionne bien, au moins ?!="
+a
+@ 1
+S 67
+A
+B
+C
+"Euh, euh, de toute évidence, ils ont prévu\n"
+"notre attaque et déploient une sorte de\n"
+"parade !=&%"
+"La puissance augmente et nous avons du mal\n"
+"à la maîtriser ! Si elle monte encore{,}\n"
+"le canon va exploser et nous serons tous\n"
+"en danger !!="
+a
+@ 14
+S 67
+A
+"Je m'en moque{,} espèce d'insolent imbécile !\n"
+"Plus de puissance !!=&%"
+B
+"Dalis !"
+C
+" Si Valia m'échappe{,} \n"
+"tu le paieras "
+B
+"de ta misérable vie"
+C
+" !!=="
+a
+@ 15
+S 67
+A
+B
+"Hiiii !!&%"
+"Hé, vous là ! Vous dormez ?!\n"
+"Poussez la puissance au maximum, tout de suite !!\n"
+"Au travail, bande de fainéants !="
+a
+@ 11
+A
+B
+V
+Z
+"=&%"
+M 25
+A
+Z
+"D"
+Z
+"ame Valia"
+Z
+"... je savais "
+Z
+"q"
+Z
+"ue"
+Z
+" "
+Z
+"vous "
+Z
+"viend"
+Z
+"riez...="
+a
+@ 12
+A
+B
+"Je suis dé"
+Z
+"solée{,} Y"
+Z
+"uuko"
+Z
+". "
+Z
+"Pour empê"
+Z
+"cher Megas\n"
+"de m'att"
+Z
+"a"
+Z
+"quer{,} je ne pou"
+Z
+"vais pas "
+Z
+"te répondre"
+Z
+".\n"
+"Je suis si heu"
+Z
+"reuse d'être arrivée à"
+Z
+" temps."
+Z
+"=="
+a
+@ 16
+".."
+Y
+B
+"."
+S 68
+A
+"Ah !=="
+a
+@ 11
+A
+B
+"Quelque chose ne va pas{,} Valia ?!="
+a
+@ 17
+B
+C
+A
+"Aaaah... !="
+a
+@ 11
+A
+B
+"Valia !!="
+a
+@ 1
+S 69
+A
+B
+C
+"Voilà !! Nous avons percé ses défenses !\n"
+"Encore un petit effort... !"
+a
+"&%"
+@ 18
+@ 1
+* 5
+S 76
+A
+B
+C
+"...Quoi ?! Ce grondement...\n"
+"Non ! "
+z 6 17 10
+"Le "
+Z
+"canon "
+Z
+"Vecanta..."
+Z
+" \n"
+"Ouaaah !!"
+a
+S 71
+"&"
+@ 19
+* 6
+z 6 14 10
+"=Grrr"
+Z
+" ! Dis"
+Z
+"parue"
+Z
+" ! Vous "
+Z
+"l'avez laissée "
+Z
+"filer !!"
+W 14
+"=\n"
+@ 20
+M 9
+@ 21
+A
+Y
+"Oh ! Elle a disparu !=="
+a
+@ 22
+A
+"Mais elle n'a pas réussi à revenir ici !="
+a
+@ 21
+A
+"Vous voulez dire que Megas l'a capturée ?!="
+a
+@ 22
+A
+"...J'en ai bien peur.="
+a
+@ 21
+A
+"Oh, Dame Valia...="
+a
+@ 22
+A
+"Nous n'étions pas prêts... Quoi qu'il en soit,\n"
+"nous n'y pouvons plus rien.\n"
+"Nous devons compter sur la Guerrière de Valis.="
+a
+@ 21
+A
+"Yuuko... tout repose sur toi, désormais."
+a
+F
+"==\n"
+!

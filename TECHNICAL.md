@@ -510,8 +510,14 @@ directory of `lang/` at the root of the sources (or of `V2_EXTRA_LANG_DIR`)
 named by the language's code, its `language.txt` in it. The build copies each
 next to the executables (`bin/lang/<code>/`), from where the folder ready to
 play takes it, and the menu offers it with the others; `ja` and `en` are never
-taken from there. Like the others they hold the game's texts and are never
-versioned (the root `lang/` is ignored by git).
+taken from there. The repository holds one, French (`lang/fr/`), translated
+from the English with the Japanese at hand; the others stay local.
+
+A language without an `images` directory of its own may take its pictures
+from another one, named in its `language.txt` (`pictures = "en"`): a picture
+is the game's own graphics with its labels drawn, so none is ever versioned
+(`.gitignore`), and French takes the English status bar the build writes from
+the patch (without the patch, the original one).
 
 The patch packs its English into `VAL1.Z` (HLZD, see `tools/lang/hlzd.h`): an
 archive of the original main program, its changes, code of its own, the English
