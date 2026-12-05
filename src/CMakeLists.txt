@@ -129,6 +129,7 @@ add_library(v2_valis2 STATIC
     valis2/display_libraries.c
     valis2/ending.c
     valis2/equipment.c
+    valis2/facts.c
     valis2/file_loading.c
     valis2/file_system.c
     valis2/files.c
@@ -220,8 +221,8 @@ add_library(v2_input STATIC
     input/input.c)
 target_link_libraries(v2_input PUBLIC v2_base PRIVATE v2_options)
 
-# The program's menu, its settings, the host's controls given to the game by phase, the
-# frames with nothing to see or hear, and the start menu's picture made smaller: no SDL call
+# The program's menu, its settings, its tutorial, the host's controls given to the game by phase,
+# the frames with nothing to see or hear, and the start menu's picture made smaller: no SDL call
 # (tested without a display).
 add_library(v2_app STATIC
     frontend/artwork.c
@@ -229,8 +230,9 @@ add_library(v2_app STATIC
     frontend/controls.c
     frontend/games.c
     frontend/menu.c
-    frontend/settings.c)
-target_link_libraries(v2_app PUBLIC v2_input v2_font v2_lang v2_base PRIVATE v2_options)
+    frontend/settings.c
+    frontend/tutorial.c)
+target_link_libraries(v2_app PUBLIC v2_input v2_font v2_lang v2_valis2 v2_base PRIVATE v2_options)
 
 # The keys of the host keyboard the game is played with: SDL types only, no SDL call (tested
 # without a display).

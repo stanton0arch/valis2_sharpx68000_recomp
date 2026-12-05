@@ -479,6 +479,7 @@ A language directory holds:
 | `visual_act3.txt` ... `visual_act5.txt` | the scripts of the visual scenes after acts 3 to 5 (in the overlays ACT3-ACT5), a command a line and the dialogue between quotes |
 | `ending.txt` | the ending: the subtitles, the voices and steps that show them, the cast, the contest screen's ticker |
 | `images/status_bar.bmp` | the status bar of the acts, its labels drawn (a bitmap of the game's 16 colours) |
+| `tutorial.txt` | the program's tutorial (not the game's), written by hand: English and French only |
 
 All are UTF-8 text but the pictures. The English translation rewrote the
 scripts of the scenes, not only their sentences (when the text pauses, when a
@@ -509,9 +510,11 @@ texts are translated, see `lang/README.txt` next to the executable), in a
 directory of `lang/` at the root of the sources (or of `V2_EXTRA_LANG_DIR`)
 named by the language's code, its `language.txt` in it. The build copies each
 next to the executables (`bin/lang/<code>/`), from where the folder ready to
-play takes it, and the menu offers it with the others; `ja` and `en` are never
-taken from there. The repository holds one, French (`lang/fr/`), translated
-from the English with the Japanese at hand; the others stay local.
+play takes it, and the menu offers it with the others; of `ja` and `en`, only
+the tutorial (`tutorial.txt`, below) is taken from there, the rest being
+written by `valis2_lang`. The repository holds one, French (`lang/fr/`),
+translated from the English with the Japanese at hand, and the English
+tutorial (`lang/en/tutorial.txt`); the others stay local.
 
 A language without an `images` directory of its own may take its pictures
 from another one, named in its `language.txt` (`pictures = "en"`): a picture
@@ -594,16 +597,43 @@ recorded after its frame are replayed and their checkpoints checked: a
 recording cut there and taken up again in another process meets them all).
 
 During a game, Esc or Backspace (Back on a gamepad) opens the menu over it, the
-game waiting behind: go on, its gameplay and the program's settings, its cheats
-when it has them (the heroine's health refilled, the scene ended), return to
-the main menu, quit; either way (and when the window is closed) the game is
-kept: its picture and what the menu shows of it are written. The game also
-waits while its window is in the background. The program keeps its own
-settings from one launch to the next (`save/settings.dat`, not meant to be
-edited). The menu is drawn with the character ROM image's 16-dot fonts (as
-plain text without them). Keys in the menu: the arrows (or the D-pad and the
-left stick), Enter, Space or A to choose, Esc, Backspace, B, Start or Back to go
-back, Del or Y to delete a game.
+game waiting behind: go on, the tutorial, its gameplay and the program's
+settings, its cheats when it has them (the heroine's health refilled, the scene
+ended), return to the main menu, quit; either way (and when the window is
+closed) the game is kept: its picture and what the menu shows of it are
+written. The game also waits while its window is in the background. The
+program keeps its own settings from one launch to the next
+(`save/settings.dat`, not meant to be edited). The menu is drawn with the
+character ROM image's 16-dot fonts (as plain text without them), and the
+letters of Latin-1 from the ISO 8859-1 bitmap font, put in half-width cells of
+its own copy of the character ROM (`$A1`-`$FF`). Keys in the menu: the arrows
+(or the D-pad and the left stick), Enter, Space or A to choose, Esc,
+Backspace, B, Start or Back to go back, Del or Y to delete a game.
+
+The tutorial tells what the things of the game are for, never which keys do
+what: the status bar, the jewels, the health, the magics, the weapons, the
+suits, the items, the equipment screen, a page each after a page of contents
+(`src/frontend/tutorial.h`, drawn by `menu.c`). Its text is a file of the
+game's language, `tutorial.txt` (the English one when the language has none):
+a title and a text per page, a paragraph per quoted line, and marks at the
+start of a paragraph for what goes beside it: a number tied to a part of the
+status bar, a jewel, the icon of a weapon or a magic, a dash, and a line about
+the player's own game whose numbers (`{gems}`, `{health}`, `{health_max}`)
+are filled in. The pictures are the game's own, never kept in a file: the
+status bar is taken from the pictures of the action (not while it fades), the
+jewels from the sprites' pattern memory and the sprites' palette, the icons
+of the weapons and the magics from the main program's memory with their
+palette (`src/valis2/facts.h`); what the game holds of the heroine (health,
+jewels, weapons, suits and magics found) is read there as well, without any
+access of the machine nor any time, as the menu opens. A weapon, a magic or a
+suit not found yet in the game is shown as `???`, and so is an item the game
+hides (the one that keeps the cursed suit from holding her). Before the
+action, nothing of the game is known: the bar is drawn as outlines and all
+the weapons, magics and suits are hidden. The English and French files are
+written by hand from the game's code (the costs and lengths of the magics, the
+scenes where they fail, the shots each weapon may have on screen at each
+level, the health of each suit, the points a hit costs); the Japanese one is
+not made.
 
 Nothing is waited for that only stood for the machine's slowness (instant
 loading):
@@ -973,7 +1003,7 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/input/` | Player input independent of the host: joystick port byte, input recording and replay |
 | `src/m68k/` | Motorola 68000 instruction decoder, Motorola-syntax formatter and interpreter; arithmetic and condition codes shared with the native code |
 | `src/native/` | Native code runtime: active modules, lookup, comparison with the interpreter; what the generated code is written with; the rewritten routines compared with the translated code or run in its place (on fibers), and what they are written with |
-| `src/valis2/` | The game's code rewritten in C, routine by routine, one file per subject |
+| `src/valis2/` | The game's code rewritten in C, routine by routine, one file per subject; what the tutorial reads of the game (`facts.h`) |
 | `src/x68k/` | Names of the X68000 system calls, exception vectors and I/O registers |
 | `src/machine/` | The emulated X68000: bus and memory map, video memories, MFP, OPM timers, DMAC, MSM6258 ADPCM voice, raster timing |
 | `src/video/` | The video output: text, graphic, sprite and BG layers drawn line by line, priorities, display geometry |
@@ -981,7 +1011,7 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/font/` | The character ROM image: BDF font reader, ROM layout, Shift-JIS codes |
 | `src/lang/` | Languages: the language files, Shift-JIS and UTF-8 conversions (a table of JIS X 0208 kept in the sources), the texts of the main program, the scripts of the scenes, the texts of the ending and the pictures a language replaces, the codes given to characters the game's set lacks |
 | `src/hle/` | The system software in C: IOCS and DOS calls, processes and memory, virtual floppy drives, boot, start options of the game's programs, execution trace |
-| `src/frontend/` | Host layer: entry point (the program with its window, its games, its menu), window, audio output, keyboard, gamepads, raw video memory view; the menu, the settings and the controls given to the game by phase (no SDL call) |
+| `src/frontend/` | Host layer: entry point (the program with its window, its games, its menu), window, audio output, keyboard, gamepads, raw video memory view; the menu, the tutorial, the settings and the controls given to the game by phase (no SDL call) |
 | `tools/extract/` | The disk image extractor |
 | `tools/disasm/` | The program analyser and source generator, coverage of the analysis by execution traces |
 | `tools/reasm/` | The program rebuilder |

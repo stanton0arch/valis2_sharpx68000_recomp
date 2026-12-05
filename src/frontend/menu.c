@@ -18,7 +18,8 @@ typedef enum page_id {
     PAGE_SETTINGS, /* from the start menu: the program's settings */
     PAGE_GAME,     /* over a game */
     PAGE_GAME_SETTINGS,
-    PAGE_GAME_CHEATS
+    PAGE_GAME_CHEATS,
+    PAGE_TUTORIAL /* over a game: its pages (v2_menu.tutorial_page) */
 } page_id;
 
 typedef enum item_id {
@@ -43,7 +44,8 @@ typedef enum item_id {
     ITEM_REFILL_HEALTH,
     ITEM_END_SCENE,
     ITEM_NO,
-    ITEM_YES
+    ITEM_YES,
+    ITEM_TUTORIAL
 } item_id;
 
 static const char *const k_labels[] = {
@@ -69,6 +71,7 @@ static const char *const k_labels[] = {
     [ITEM_END_SCENE] = "End the scene",
     [ITEM_NO] = "No",
     [ITEM_YES] = "Yes",
+    [ITEM_TUTORIAL] = "Tutorial",
 };
 
 typedef struct page_def {
@@ -85,9 +88,28 @@ static const page_def k_pages[] = {
     [PAGE_GAME] = {"PAUSE", NULL},
     [PAGE_GAME_SETTINGS] = {"SETTINGS", NULL},
     [PAGE_GAME_CHEATS] = {"CHEATS", NULL},
+    [PAGE_TUTORIAL] = {"TUTORIAL", NULL},
 };
 
 enum { ITEMS_MAX = 10 };
+
+/* The tutorial's panel and its text, in the menu's dots. */
+enum {
+    TUTORIAL_X = 16,
+    TUTORIAL_Y = 8,
+    TUTORIAL_W = V2_MENU_WIDTH - 2 * TUTORIAL_X,
+    TUTORIAL_H = 336,
+    TUTORIAL_TEXT_X = TUTORIAL_X + 16,
+    TUTORIAL_TEXT_W = TUTORIAL_W - 32,
+    TUTORIAL_TEXT_Y = TUTORIAL_Y + 38,
+    TUTORIAL_TEXT_H = TUTORIAL_Y + TUTORIAL_H - 8 - TUTORIAL_TEXT_Y
+};
+
+/* Over a game with a tutorial. */
+static bool has_tutorial(const v2_menu *m)
+{
+    return m->in_game && m->game != NULL && m->tutorial != NULL && m->tutorial->loaded;
+}
 
 /* The lines of a page, as things stand (the cheats of a game, its own lines of a new game). */
 static unsigned items_of(const v2_menu *m, page_id page, item_id out[ITEMS_MAX])
@@ -127,6 +149,9 @@ static unsigned items_of(const v2_menu *m, page_id page, item_id out[ITEMS_MAX])
         break;
     case PAGE_GAME:
         out[n++] = ITEM_RESUME;
+        if (has_tutorial(m)) {
+            out[n++] = ITEM_TUTORIAL;
+        }
         out[n++] = ITEM_SETTINGS;
         if (m->game != NULL && m->game->cheats) {
             out[n++] = ITEM_CHEATS;
@@ -147,6 +172,8 @@ static unsigned items_of(const v2_menu *m, page_id page, item_id out[ITEMS_MAX])
         out[n++] = ITEM_END_SCENE;
         out[n++] = ITEM_BACK;
         break;
+    case PAGE_TUTORIAL:
+        break; /* its own pages */
     }
     return n;
 }
@@ -230,6 +257,19 @@ void v2_menu_set_artwork(v2_menu *m, int width, int height)
 
     m->artwork_width = some ? width : 0;
     m->artwork_height = some ? height : 0;
+}
+
+void v2_menu_set_tutorial(v2_menu *m, const v2_tutorial *tutorial, const v2_facts *facts)
+{
+    m->tutorial = tutorial;
+    m->facts = facts;
+    m->tutorial_page = V2_TUTORIAL_CONTENTS;
+    m->tutorial_topic = 1;
+    m->tutorial_scroll = 0;
+    if (m->page == PAGE_TUTORIAL && !has_tutorial(m)) {
+        m->page = m->in_game ? PAGE_GAME : PAGE_START;
+        m->cursor = 0;
+    }
 }
 
 static const page_def *page_of(const v2_menu *m)
@@ -433,6 +473,11 @@ static v2_menu_event choose(v2_menu *m, item_id item)
         return V2_MENU_EVENT_QUIT;
     case ITEM_RESUME:
         return V2_MENU_EVENT_RESUME;
+    case ITEM_TUTORIAL:
+        go_to(m, PAGE_TUTORIAL, 0);
+        m->tutorial_page = V2_TUTORIAL_CONTENTS; /* the topic read last chosen */
+        m->tutorial_scroll = 0;
+        return V2_MENU_EVENT_NONE;
     case ITEM_CHEATS:
         go_to(m, PAGE_GAME_CHEATS, 0);
         return V2_MENU_EVENT_NONE;
@@ -514,6 +559,116 @@ static v2_menu_event press_continue(v2_menu *m, v2_menu_key key)
     return V2_MENU_EVENT_NONE;
 }
 
+/* The rows of a page of the tutorial, laid out for its panel; *height: all of them. */
+static size_t tutorial_rows(const v2_menu *m, unsigned page, v2_tutorial_row *rows, int *height)
+{
+    return v2_tutorial_layout(m->tutorial, page, m->facts, TUTORIAL_TEXT_W, rows,
+                              V2_TUTORIAL_ROWS, height);
+}
+
+/* How far the page shown can be scrolled. */
+static int tutorial_max_scroll(const v2_menu *m)
+{
+    v2_tutorial_row rows[V2_TUTORIAL_ROWS];
+    int height = 0;
+
+    tutorial_rows(m, m->tutorial_page, rows, &height);
+    return height > TUTORIAL_TEXT_H ? height - TUTORIAL_TEXT_H : 0;
+}
+
+/* The contents scrolled so that the topic chosen shows. */
+static void tutorial_show_topic(v2_menu *m)
+{
+    v2_tutorial_row rows[V2_TUTORIAL_ROWS];
+    int height = 0;
+    const size_t count = tutorial_rows(m, V2_TUTORIAL_CONTENTS, rows, &height);
+
+    for (size_t i = 0; i < count; ++i) {
+        if (rows[i].style == V2_TUTORIAL_TOPIC && rows[i].topic == m->tutorial_topic) {
+            if (rows[i].y < m->tutorial_scroll) {
+                m->tutorial_scroll = rows[i].y;
+            } else if (rows[i].y + rows[i].height > m->tutorial_scroll + TUTORIAL_TEXT_H) {
+                m->tutorial_scroll = rows[i].y + rows[i].height - TUTORIAL_TEXT_H;
+            }
+            return;
+        }
+    }
+}
+
+/* The page before or after (round from the last to the contents). */
+static void tutorial_turn(v2_menu *m, int direction)
+{
+    const unsigned from = m->tutorial_page;
+
+    m->tutorial_page = step(from, V2_TUTORIAL_PAGES, direction);
+    m->tutorial_scroll = 0;
+    if (m->tutorial_page == V2_TUTORIAL_CONTENTS) {
+        if (from != V2_TUTORIAL_CONTENTS) {
+            m->tutorial_topic = from;
+        }
+        tutorial_show_topic(m);
+    }
+}
+
+/*
+ * The tutorial: on the contents, up and down choose a topic, the confirm key
+ * reads it; on a topic, up and down scroll, the confirm key goes on to the
+ * next one; left and right turn the pages; back goes to the contents, then to
+ * the menu.
+ */
+static v2_menu_event press_tutorial(v2_menu *m, v2_menu_key key)
+{
+    const bool contents = m->tutorial_page == V2_TUTORIAL_CONTENTS;
+
+    switch (key) {
+    case V2_MENU_UP:
+    case V2_MENU_DOWN:
+        if (contents) {
+            const unsigned topics = V2_TUTORIAL_PAGES - 1u;
+
+            m->tutorial_topic = step(m->tutorial_topic - 1u, topics, key == V2_MENU_UP ? -1 : 1) + 1u;
+            tutorial_show_topic(m);
+        } else if (key == V2_MENU_UP) {
+            m->tutorial_scroll =
+                m->tutorial_scroll > V2_TUTORIAL_ROW ? m->tutorial_scroll - V2_TUTORIAL_ROW : 0;
+        } else {
+            const int most = tutorial_max_scroll(m);
+
+            m->tutorial_scroll = m->tutorial_scroll + V2_TUTORIAL_ROW < most
+                                     ? m->tutorial_scroll + V2_TUTORIAL_ROW
+                                     : most;
+        }
+        break;
+    case V2_MENU_LEFT:
+        tutorial_turn(m, -1);
+        break;
+    case V2_MENU_RIGHT:
+        tutorial_turn(m, 1);
+        break;
+    case V2_MENU_CONFIRM:
+        if (contents) {
+            m->tutorial_page = m->tutorial_topic;
+            m->tutorial_scroll = 0;
+        } else {
+            tutorial_turn(m, 1);
+        }
+        break;
+    case V2_MENU_BACK:
+        if (contents) {
+            go_back(m);
+        } else {
+            m->tutorial_topic = m->tutorial_page;
+            m->tutorial_page = V2_TUTORIAL_CONTENTS;
+            m->tutorial_scroll = 0;
+            tutorial_show_topic(m);
+        }
+        break;
+    case V2_MENU_DELETE:
+        break;
+    }
+    return V2_MENU_EVENT_NONE;
+}
+
 v2_menu_event v2_menu_press(v2_menu *m, v2_menu_key key)
 {
     item_id item;
@@ -521,6 +676,13 @@ v2_menu_event v2_menu_press(v2_menu *m, v2_menu_key key)
     m->message[0] = '\0';
     if (m->page == PAGE_CONTINUE) {
         return press_continue(m, key);
+    }
+    if (m->page == PAGE_TUTORIAL) {
+        if (!has_tutorial(m)) {
+            go_back(m);
+            return V2_MENU_EVENT_NONE;
+        }
+        return press_tutorial(m, key);
     }
     item = item_at(m);
     switch (key) {
@@ -657,6 +819,7 @@ enum {
 typedef struct canvas {
     uint32_t *pixels;
     const uint8_t *cgrom;
+    bool latin1; /* v2_menu.latin1 */
 } canvas;
 
 static void fill(const canvas *c, int x, int y, int w, int h, uint32_t color)
@@ -668,13 +831,30 @@ static void fill(const canvas *c, int x, int y, int w, int h, uint32_t color)
     }
 }
 
-/* The glyph of a character: its rows, how wide it is (8 or 16 dots); false when none. */
+/*
+ * The glyph of a character: its rows, how wide it is (8 or 16 dots); false
+ * when none. A Latin-1 letter is half-width when the fonts were given it.
+ */
 static bool glyph_of(const canvas *c, uint32_t cp, const uint8_t **rows, unsigned *width)
 {
+    if (cp == 0xA0) {
+        cp = ' '; /* a space that does not break */
+    }
     if (cp >= 0x20 && cp < 0x7F) {
         *rows = c->cgrom + V2_CGROM_HALF16 + cp * 16u;
         *width = 8;
         return true;
+    }
+    if (c->latin1 && cp > 0xA0 && cp <= 0xFF) {
+        const uint8_t *cell = c->cgrom + V2_CGROM_HALF16 + cp * 16u;
+
+        for (unsigned row = 0; row < 16; ++row) {
+            if (cell[row] != 0) {
+                *rows = cell;
+                *width = 8;
+                return true;
+            }
+        }
     }
     {
         const uint16_t sjis = v2_sjis_double_from_unicode(v2_full_width(cp));
@@ -778,6 +958,11 @@ static const char *help_line(const v2_menu *m)
         return "Enter / A: choose    Esc / B: back to the game";
     case PAGE_CONTINUE:
         return "Enter / A: continue    Del / Y: delete    Esc / B: back";
+    case PAGE_TUTORIAL:
+        if (m->tutorial_page == V2_TUTORIAL_CONTENTS) {
+            return "Up / Down: topic    Enter / A: read    Esc / B: back";
+        }
+        return "Left / Right: page    Up / Down: scroll    Esc / B: back";
     default:
         return "Enter / A: choose    Esc / B: back";
     }
@@ -871,6 +1056,241 @@ static void draw_continue(const v2_menu *m, const canvas *c)
     draw_centered(c, 0, V2_MENU_WIDTH, V2_MENU_HEIGHT - 18, help_line(m), COLOR_DIM);
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * The tutorial's pages
+ */
+
+#define COLOR_TAG_TEXT UINT32_C(0xFF141C2C)
+#define COLOR_GEM_RED UINT32_C(0xFFE04040)
+#define COLOR_GEM_BLUE UINT32_C(0xFF4070E0)
+
+enum {
+    TAG_W = 14, /* a number pointing at a part of the status bar */
+    TAG_H = 16,
+    ICON_W = 24, /* an icon of 16 x 16 of the game's dots, 4:3 like the game's screen */
+    ICON_H = 18
+};
+
+static uint32_t min_u(uint32_t a, uint32_t b)
+{
+    return a < b ? a : b;
+}
+
+/*
+ * A picture (0xAARRGGBB, sw x sh) drawn at w x h, each dot the average of
+ * what it covers; a dot mostly see-through is not drawn.
+ */
+static void draw_scaled(const canvas *c, int x, int y, int w, int h, const uint32_t *src, int sw,
+                        int sh)
+{
+    const uint64_t area = (uint64_t)sw * (uint64_t)sh;
+
+    for (int dy = 0; dy < h; ++dy) {
+        /* In units where a dot of the picture is h (rows) or w (columns) long. */
+        const uint32_t y0 = (uint32_t)dy * (uint32_t)sh;
+        const uint32_t y1 = y0 + (uint32_t)sh;
+
+        if (y + dy < 0 || y + dy >= V2_MENU_HEIGHT) {
+            continue;
+        }
+        for (int dx = 0; dx < w; ++dx) {
+            const uint32_t x0 = (uint32_t)dx * (uint32_t)sw;
+            const uint32_t x1 = x0 + (uint32_t)sw;
+            uint64_t r = 0;
+            uint64_t g = 0;
+            uint64_t b = 0;
+            uint64_t cover = 0;
+
+            if (x + dx < 0 || x + dx >= V2_MENU_WIDTH) {
+                continue;
+            }
+            for (uint32_t j = y0 / (uint32_t)h; j < (uint32_t)sh && j * (uint32_t)h < y1; ++j) {
+                const uint32_t top = j * (uint32_t)h > y0 ? j * (uint32_t)h : y0;
+                const uint32_t oy = min_u(y1, (j + 1u) * (uint32_t)h) - top;
+
+                for (uint32_t i = x0 / (uint32_t)w; i < (uint32_t)sw && i * (uint32_t)w < x1;
+                     ++i) {
+                    const uint32_t left = i * (uint32_t)w > x0 ? i * (uint32_t)w : x0;
+                    const uint32_t ox = min_u(x1, (i + 1u) * (uint32_t)w) - left;
+                    const uint32_t p = src[(size_t)j * (size_t)sw + i];
+                    const uint64_t weight = (uint64_t)ox * oy;
+
+                    if ((p >> 24) == 0) {
+                        continue;
+                    }
+                    r += ((p >> 16) & 0xFFu) * weight;
+                    g += ((p >> 8) & 0xFFu) * weight;
+                    b += (p & 0xFFu) * weight;
+                    cover += weight;
+                }
+            }
+            if (cover != 0 && cover * 2u >= area) {
+                c->pixels[(size_t)(y + dy) * V2_MENU_WIDTH + (size_t)(x + dx)] =
+                    UINT32_C(0xFF000000) | (uint32_t)(r / cover) << 16 |
+                    (uint32_t)(g / cover) << 8 | (uint32_t)(b / cover);
+            }
+        }
+    }
+}
+
+/* A number in a yellow box. */
+static void draw_tag(const canvas *c, int x, int y, unsigned number)
+{
+    const char text[2] = {(char)('0' + number % 10u), '\0'};
+
+    fill(c, x, y, TAG_W, TAG_H, COLOR_TITLE);
+    draw_text(c, x + (TAG_W - GLYPH) / 2, y, text, COLOR_TAG_TEXT, 1);
+}
+
+/* A small triangle pointing up or down: more of the page that way. */
+static void draw_arrow(const canvas *c, int x, int y, bool up)
+{
+    for (int i = 0; i < 5; ++i) {
+        const int row = up ? i : 4 - i;
+
+        fill(c, x - i, y + row, 2 * i + 1, 1, COLOR_VALUE);
+    }
+}
+
+/*
+ * The status bar of the game (or its place, before one was seen), its parts
+ * framed and numbered: the numbers above it, the gauges' at its left.
+ */
+static void draw_bar(const v2_menu *m, const canvas *c, int y, int height)
+{
+    const int pic_x = TUTORIAL_TEXT_X;
+    const int pic_y = y + V2_TUTORIAL_TAGS;
+    const int pic_w = TUTORIAL_TEXT_W;
+    const int pic_h = height - V2_TUTORIAL_TAGS - 6;
+
+    if (m->facts != NULL && m->facts->bar) {
+        draw_scaled(c, pic_x, pic_y, pic_w, pic_h, m->facts->bar_picture, V2_FACTS_BAR_WIDTH,
+                    V2_FACTS_BAR_HEIGHT);
+    } else {
+        fill(c, pic_x, pic_y, pic_w, pic_h, UINT32_C(0xFF000000));
+    }
+    outline(c, pic_x - 1, pic_y - 1, pic_w + 2, pic_h + 2, 1, COLOR_BORDER);
+    for (unsigned part = 0; part < V2_FACTS_PARTS; ++part) {
+        const v2_facts_place place = v2_facts_bar_place((v2_facts_part)part);
+        const int left = pic_x + place.x * pic_w / V2_FACTS_BAR_WIDTH;
+        const int right = pic_x + (place.x + place.width) * pic_w / V2_FACTS_BAR_WIDTH;
+        const int top = pic_y + place.y * pic_h / V2_FACTS_BAR_HEIGHT;
+        const int bottom = pic_y + (place.y + place.height) * pic_h / V2_FACTS_BAR_HEIGHT;
+
+        outline(c, left, top, right - left, bottom - top, 1, COLOR_TITLE);
+        if (part == V2_FACTS_PART_GAUGES) {
+            draw_tag(c, pic_x - TAG_W - 1, (top + bottom - TAG_H) / 2, part + 1u);
+        } else {
+            const int middle = (left + right) / 2;
+
+            draw_tag(c, middle - TAG_W / 2, y + 1, part + 1u);
+            fill(c, middle, y + 1 + TAG_H, 1, top - (y + 1 + TAG_H), COLOR_TITLE);
+        }
+    }
+}
+
+/* The mark of a paragraph, before its first row. */
+static void draw_mark(const v2_menu *m, const canvas *c, const v2_tutorial_row *row, int y)
+{
+    const v2_facts *f = m->facts;
+    const bool pictures = f != NULL && f->pictures;
+    const int x = TUTORIAL_TEXT_X + 8;
+    const uint32_t *picture = NULL;
+
+    switch (row->mark) {
+    case V2_TUTORIAL_MARK_NONE:
+        return;
+    case V2_TUTORIAL_MARK_NUMBER:
+        draw_tag(c, x, y, row->value);
+        return;
+    case V2_TUTORIAL_MARK_GEM:
+        if (!pictures) {
+            fill(c, x + 6, y + 3, 12, 12, row->value != 0 ? COLOR_GEM_BLUE : COLOR_GEM_RED);
+            return;
+        }
+        picture = row->value != 0 ? f->gem_blue : f->gem_red;
+        break;
+    case V2_TUTORIAL_MARK_WEAPON:
+        if (pictures && row->value >= 1 && row->value <= V2_FACTS_WEAPONS) {
+            picture = f->weapon_icons[row->value - 1u];
+        }
+        break;
+    case V2_TUTORIAL_MARK_MAGIC:
+        if (pictures && row->value >= 1 && row->value <= V2_FACTS_MAGICS) {
+            picture = f->magic_icons[row->value - 1u];
+        }
+        break;
+    case V2_TUTORIAL_MARK_DASH:
+        draw_text(c, x + 8, y, "-", COLOR_DIM, 1);
+        return;
+    case V2_TUTORIAL_MARK_UNKNOWN:
+        draw_text(c, x - 4, y, "???", COLOR_DISABLED, 1);
+        return;
+    }
+    if (picture != NULL) {
+        draw_scaled(c, x, y, ICON_W, ICON_H, picture, V2_FACTS_ICON, V2_FACTS_ICON);
+    } else {
+        outline(c, x, y, ICON_W, ICON_H, 1, COLOR_DIM);
+    }
+}
+
+/* A page of the tutorial: its title, its rows as far as it is scrolled, arrows if there is more. */
+static void draw_tutorial(const v2_menu *m, const canvas *c)
+{
+    v2_tutorial_row rows[V2_TUTORIAL_ROWS];
+    int height = 0;
+    const size_t count = tutorial_rows(m, m->tutorial_page, rows, &height);
+    const int scroll = m->tutorial_scroll;
+    const int arrow_x = TUTORIAL_X + TUTORIAL_W - 8;
+    char line[16];
+
+    frame_box(c, TUTORIAL_X, TUTORIAL_Y, TUTORIAL_W, TUTORIAL_H);
+    draw_text(c, TUTORIAL_X + 8, TUTORIAL_Y + 9, m->tutorial->title, COLOR_DIM, 1);
+    draw_centered(c, TUTORIAL_X, TUTORIAL_W, TUTORIAL_Y + 9,
+                  v2_tutorial_page_title(m->tutorial, m->tutorial_page), COLOR_TITLE);
+    snprintf(line, sizeof line, "%u/%u", m->tutorial_page + 1u, (unsigned)V2_TUTORIAL_PAGES);
+    draw_text(c, TUTORIAL_X + TUTORIAL_W - 8 - text_width(c, line), TUTORIAL_Y + 9, line,
+              COLOR_DIM, 1);
+    fill(c, TUTORIAL_X + 8, TUTORIAL_TEXT_Y - 9, TUTORIAL_W - 16, 1, COLOR_BORDER);
+    for (size_t i = 0; i < count; ++i) {
+        const v2_tutorial_row *row = &rows[i];
+        const int y = TUTORIAL_TEXT_Y + row->y - scroll;
+        uint32_t color = COLOR_TEXT;
+
+        if (y < TUTORIAL_TEXT_Y || y + row->height > TUTORIAL_TEXT_Y + TUTORIAL_TEXT_H) {
+            continue; /* only rows seen whole */
+        }
+        switch (row->style) {
+        case V2_TUTORIAL_PICTURE:
+            draw_bar(m, c, y, row->height);
+            continue;
+        case V2_TUTORIAL_TOPIC:
+            if (row->topic == m->tutorial_topic) {
+                fill(c, TUTORIAL_TEXT_X, y - 1, TUTORIAL_TEXT_W, V2_TUTORIAL_ROW, COLOR_BAR);
+                color = COLOR_CHOSEN;
+            }
+            break;
+        case V2_TUTORIAL_FACTS:
+            color = COLOR_VALUE;
+            break;
+        case V2_TUTORIAL_HIDDEN:
+            color = COLOR_DIM;
+            break;
+        case V2_TUTORIAL_TEXT:
+            break;
+        }
+        draw_mark(m, c, row, y);
+        draw_text(c, TUTORIAL_TEXT_X + row->x, y, row->text, color, 1);
+    }
+    if (scroll > 0) {
+        draw_arrow(c, arrow_x, TUTORIAL_TEXT_Y + 2, true);
+    }
+    if (height - scroll > TUTORIAL_TEXT_H) {
+        draw_arrow(c, arrow_x, TUTORIAL_TEXT_Y + TUTORIAL_TEXT_H - 8, false);
+    }
+    draw_centered(c, 0, V2_MENU_WIDTH, V2_MENU_HEIGHT - 32, help_line(m), COLOR_DIM);
+}
+
 /* The page's title shown in its panel: all but the start menu's first page (the artwork's). */
 static bool titled(const v2_menu *m)
 {
@@ -938,7 +1358,7 @@ bool v2_menu_artwork_place(const v2_menu *m, v2_menu_place *place)
 
 void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
 {
-    const canvas c = {pixels, cgrom};
+    const canvas c = {pixels, cgrom, m->latin1};
     const page_def *page = page_of(m);
     item_id items[ITEMS_MAX];
     const unsigned count = items_of(m, (page_id)m->page, items);
@@ -954,6 +1374,10 @@ void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
     }
     if (m->page == PAGE_CONTINUE) {
         draw_continue(m, &c);
+        return;
+    }
+    if (m->page == PAGE_TUTORIAL && has_tutorial(m)) {
+        draw_tutorial(m, &c);
         return;
     }
     if (!m->in_game) {
@@ -1083,6 +1507,59 @@ static size_t continue_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1],
     return count;
 }
 
+/*
+ * A page of the tutorial as text: its title, then its rows as far as it is
+ * scrolled, a mark before each ("[1]", "-", "???", "> " before the topic
+ * chosen), then the keys.
+ */
+static size_t tutorial_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t capacity)
+{
+    v2_tutorial_row rows[V2_TUTORIAL_ROWS];
+    int height = 0;
+    const size_t row_count = tutorial_rows(m, m->tutorial_page, rows, &height);
+    char text[V2_MENU_COLUMNS + 1];
+    size_t count = 0;
+
+    ascii_copy(text, sizeof text, v2_tutorial_page_title(m->tutorial, m->tutorial_page));
+    snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s %u/%u", text, m->tutorial_page + 1u,
+             (unsigned)V2_TUTORIAL_PAGES);
+    for (size_t i = 0; i < row_count && count + 1 < capacity; ++i) {
+        const v2_tutorial_row *row = &rows[i];
+        char mark[8] = "";
+
+        if (row->y < m->tutorial_scroll) {
+            continue;
+        }
+        switch (row->mark) {
+        case V2_TUTORIAL_MARK_NUMBER:
+            snprintf(mark, sizeof mark, "[%u] ", row->value);
+            break;
+        case V2_TUTORIAL_MARK_GEM:
+            snprintf(mark, sizeof mark, "(%c) ", row->value != 0 ? 'b' : 'r');
+            break;
+        case V2_TUTORIAL_MARK_WEAPON:
+        case V2_TUTORIAL_MARK_MAGIC:
+            snprintf(mark, sizeof mark, "[%c] ", row->mark == V2_TUTORIAL_MARK_WEAPON ? 'w' : 'm');
+            break;
+        case V2_TUTORIAL_MARK_DASH:
+            snprintf(mark, sizeof mark, "- ");
+            break;
+        case V2_TUTORIAL_MARK_UNKNOWN:
+            snprintf(mark, sizeof mark, "??? ");
+            break;
+        case V2_TUTORIAL_MARK_NONE:
+            break;
+        }
+        if (row->style == V2_TUTORIAL_TOPIC) {
+            snprintf(mark, sizeof mark, "%s", row->topic == m->tutorial_topic ? "> " : "  ");
+        }
+        ascii_copy(text, sizeof text, row->style == V2_TUTORIAL_PICTURE ? "[status bar]" : row->text);
+        snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s%s", mark, text);
+    }
+    snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", help_line(m));
+    return count;
+}
+
 size_t v2_menu_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t capacity)
 {
     const page_def *page = page_of(m);
@@ -1092,6 +1569,9 @@ size_t v2_menu_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t 
 
     if (capacity == 0) {
         return 0;
+    }
+    if (m->page == PAGE_TUTORIAL && has_tutorial(m)) {
+        return capacity >= 2 ? tutorial_text(m, lines, capacity) : 0;
     }
     snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", page->title);
     if (page->question != NULL && count < capacity) {

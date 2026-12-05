@@ -20,6 +20,11 @@
  * program has it (drawn by the host where v2_menu_artwork_place says, at the
  * size it takes on the screen), else the game's name in large letters; below
  * it, in yellow, what the program is; just under that, the page's lines.
+ *
+ * Over a game, when it is given one (v2_menu_set_tutorial), the menu shows a
+ * tutorial (frontend/tutorial.h) under "Resume": its contents, then a page a
+ * topic, left and right going from one page to the next, up and down
+ * scrolling a page, with the pictures and numbers of the game under way.
  */
 #ifndef V2_FRONTEND_MENU_H
 #define V2_FRONTEND_MENU_H
@@ -30,6 +35,7 @@
 
 #include "frontend/games.h"
 #include "frontend/settings.h"
+#include "frontend/tutorial.h"
 
 enum {
     V2_MENU_WIDTH = 512, /* its picture: 4:3 at square pixels, 64 columns of 8 dots */
@@ -102,6 +108,12 @@ typedef struct v2_menu {
     const char *version;               /* shown at the foot of the start menu */
     int artwork_width;                 /* the start menu's artwork (0: none) */
     int artwork_height;
+    bool latin1; /* the fonts' half-width cells $A1-$FF hold the Latin-1 letters of those codes */
+    const v2_tutorial *tutorial; /* over a game (NULL: none) */
+    const v2_facts *facts;       /* what it shows of the game under way (NULL: nothing) */
+    unsigned tutorial_page;      /* the page shown (v2_tutorial_page_id) */
+    unsigned tutorial_topic;     /* the page chosen on the contents */
+    int tutorial_scroll;         /* how far the page is scrolled, in dots */
 } v2_menu;
 
 void v2_menu_init(v2_menu *m, v2_settings *settings, const char *version);
@@ -115,6 +127,11 @@ void v2_menu_open(v2_menu *m, bool in_game, v2_game *game);
 void v2_menu_set_message(v2_menu *m, const char *message);
 /* The artwork the start menu shows at its top: its size in pixels (0, 0: none). */
 void v2_menu_set_artwork(v2_menu *m, int width, int height);
+/*
+ * The tutorial shown over a game (NULL: none) and what it shows of the game
+ * under way (NULL: nothing); the menu keeps the pointers.
+ */
+void v2_menu_set_tutorial(v2_menu *m, const v2_tutorial *tutorial, const v2_facts *facts);
 /* A key: what was chosen (V2_MENU_EVENT_NONE: the menu goes on). */
 v2_menu_event v2_menu_press(v2_menu *m, v2_menu_key key);
 

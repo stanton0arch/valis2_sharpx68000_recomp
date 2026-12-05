@@ -54,11 +54,18 @@ never in the action starts again from its beginning. Del or Y deletes a game,
 after a question.
 
 During a game, Esc or Backspace (Back on a gamepad) opens the menu over it,
-the game waiting behind: go on, change its gameplay, the volume or the
-display, use its cheats (when it has them: refill the health, end the
-scene), return to the main menu or quit; the game is kept in either case, as
-when the window is closed. The game also waits while its window is not in
-front.
+the game waiting behind: go on, read the tutorial, change its gameplay, the
+volume or the display, use its cheats (when it has them: refill the health,
+end the scene), return to the main menu or quit; the game is kept in either
+case, as when the window is closed. The game also waits while its window is
+not in front.
+
+The tutorial tells what the status bar, the jewels, the health, the magics,
+the weapons, the suits and the items are for, with the game's own pictures
+(lang/<language>/tutorial.txt, English when the language has none); what has
+not been found yet in the game is shown as ???. In it: left and right turn
+the pages, up and down choose a subject or scroll, Enter or A reads the
+subject chosen, Esc or B goes back.
 
   Volume            0 to 100 %
   Display           window or fullscreen (also F11, or Alt+Enter)

@@ -15,6 +15,7 @@
 #include "valis2/act.h"
 #include "valis2/appear.h"
 #include "valis2/ending.h"
+#include "valis2/facts.h"
 #include "valis2/flight.h"
 #include "valis2/game.h"
 #include "valis2/gameplay.h"
@@ -872,6 +873,111 @@ static bool holds(const v2r_routine *all, size_t count, const v2r_routine *part,
     return true;
 }
 
+/* A machine's memory for the tutorial's facts: main memory, the sprite palettes, the PCG. */
+typedef struct fact_memory {
+    uint8_t ram[0x0C0000];
+    uint8_t palettes[0x200]; /* from $E82200 */
+    uint8_t pcg[0x2000];     /* from $EB8000: 64 patterns */
+} fact_memory;
+
+static uint8_t fact_read(void *context, uint32_t address)
+{
+    const fact_memory *m = context;
+
+    if (address < sizeof m->ram) {
+        return m->ram[address];
+    }
+    if (address >= 0xE82200 && address < 0xE82200 + sizeof m->palettes) {
+        return m->palettes[address - 0xE82200];
+    }
+    if (address >= 0xEB8000 && address < 0xEB8000 + sizeof m->pcg) {
+        return m->pcg[address - 0xEB8000];
+    }
+    return 0;
+}
+
+static void fact_word(fact_memory *m, uint32_t address, uint16_t value)
+{
+    m->ram[address] = (uint8_t)(value >> 8);
+    m->ram[address + 1] = (uint8_t)value;
+}
+
+static void test_facts(void)
+{
+    static fact_memory memory;
+    static v2_facts f;
+    static uint32_t picture[512 * 256];
+    v2_facts_place place;
+
+    memset(&memory, 0, sizeof memory);
+    v2_facts_clear(&f);
+    CHECK(!f.known && !f.pictures && !f.bar);
+
+    /* Yuko's state: counters, the things found. */
+    fact_word(&memory, 0x0975E2, 4);
+    fact_word(&memory, 0x0975E4, 120); /* more than the counter shows */
+    fact_word(&memory, 0x0975E6, 11);
+    fact_word(&memory, 0x0975E8, 15);
+    fact_word(&memory, 0x0975EA, 50);
+    fact_word(&memory, 0x0975EC, 3);
+    fact_word(&memory, 0x0975EE, 2);
+    fact_word(&memory, 0x0975F0 + 2 * 3, 0xFF);
+    fact_word(&memory, 0x09763A, 3);
+    fact_word(&memory, 0x09763E + 2 * 0, 0xFF);
+    fact_word(&memory, 0x09763E + 2 * 3, 0xFF);
+    fact_word(&memory, 0x0976CE, 9); /* out of range: none */
+    fact_word(&memory, 0x0976D2 + 2 * 1, 0xFF);
+    fact_word(&memory, 0x0976E6, 0xFF);
+    v2_facts_read_state(&f, fact_read, &memory);
+    CHECK(f.known && f.stage == 4 && f.gems == 99 && f.health == 11 && f.health_max == 15);
+    CHECK(f.armour == 50 && f.weapon == 3 && f.weapon_level == 2 && f.suit == 3 && f.magic == 0);
+    CHECK(f.weapons[3] && !f.weapons[1] && !f.weapons[0]);
+    CHECK(f.suits[0] && f.suits[3] && !f.suits[7]);
+    CHECK(f.magics[1] && !f.magics[2] && f.guard);
+
+    /* The gems: none in the PCG, nothing read. */
+    CHECK(!v2_facts_read_pictures(&f, fact_read, &memory) && !f.pictures);
+    /* Patterns $24 and $28: colour 1 at the top left dot of the first quarter, colour 2 in the
+       bottom left one (the second quarter); palette 4: colour 1 red, colour 2 blue (GRB). */
+    memory.pcg[0x24 * 0x80] = 0x10;
+    memory.pcg[0x28 * 0x80 + 32] = 0x02;
+    memory.palettes[4 * 32 + 2] = 0x07; /* colour 1: R = 31 (bits 10-6) */
+    memory.palettes[4 * 32 + 3] = 0xC0;
+    memory.palettes[4 * 32 + 4] = 0x00; /* colour 2: B = 31 (bits 5-1) */
+    memory.palettes[4 * 32 + 5] = 0x3E;
+    /* The icons: the first weapon's top left dot of colour 5, the rest colour 0 (drawn as 3). */
+    memory.ram[0x0BA1FE] = 0x50;
+    fact_word(&memory, 0x0BB45A + 2 * 5, 0xF800); /* green */
+    fact_word(&memory, 0x0BB45A + 2 * 3, 0x003E); /* blue */
+    CHECK(v2_facts_read_pictures(&f, fact_read, &memory) && f.pictures);
+    CHECK(f.gem_red[0] == 0xFFFF0000u && f.gem_red[1] == 0);
+    CHECK(f.gem_blue[8 * V2_FACTS_ICON + 1] == 0xFF0000FFu && f.gem_blue[0] == 0);
+    CHECK(f.weapon_icons[0][0] == 0xFF00FF00u && f.weapon_icons[0][1] == 0xFF0000FFu);
+    CHECK(f.magic_icons[3][255] == 0xFF0000FFu);
+
+    /* The status bar: the lowest quarter of the game's screen, at any size; not when dark. */
+    for (int y = 0; y < 256; ++y) {
+        for (int x = 0; x < 512; ++x) {
+            picture[y * 512 + x] = y >= 192 ? 0x00202020u : 0x00FFFFFFu;
+        }
+    }
+    CHECK(!v2_facts_take_bar(&f, picture, 512, 256, 512) && !f.bar);
+    picture[200 * 512 + 2 * 10] = 0x00E0E0E0u;
+    CHECK(v2_facts_take_bar(&f, picture, 512, 256, 512) && f.bar);
+    CHECK(f.bar_picture[8 * V2_FACTS_BAR_WIDTH + 10] == 0xFFE0E0E0u);
+    CHECK(f.bar_picture[0] == 0xFF202020u);
+    CHECK(!v2_facts_take_bar(&f, NULL, 256, 256, 256));
+
+    /* The parts of the bar: within it. */
+    for (unsigned part = 0; part < V2_FACTS_PARTS; ++part) {
+        place = v2_facts_bar_place((v2_facts_part)part);
+        CHECK(place.width > 0 && place.x + place.width <= V2_FACTS_BAR_WIDTH);
+        CHECK(place.height > 0 && place.y + place.height <= V2_FACTS_BAR_HEIGHT);
+    }
+    place = v2_facts_bar_place(V2_FACTS_PART_COUNTER);
+    CHECK(place.x <= 168 && place.x + place.width >= 184 && place.y <= 214 - 192);
+}
+
 void test_valis2(void)
 {
     size_t count = 0;
@@ -1057,4 +1163,5 @@ void test_valis2(void)
     test_appear();
     test_music_mode();
     test_title_music();
+    test_facts();
 }

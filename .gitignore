@@ -37,7 +37,11 @@
 /.cache/
 
 # Language files written by valis2_lang (game texts and translators' work); the French
-# translation made by hand is versioned, but never pictures (the game's graphics)
+# translation made by hand is versioned, and the English tutorial, but never pictures (the
+# game's graphics)
 /lang/*
 !/lang/fr/
+!/lang/en/
+/lang/en/*
+!/lang/en/tutorial.txt
 /lang/*/images/

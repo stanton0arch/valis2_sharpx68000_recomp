@@ -89,8 +89,9 @@ if(V2_LANG_IMAGES)
 endif()
 
 # Languages made by hand from those (a directory per language, its language.txt in it), copied
-# next to the executable; the repository holds French (lang/fr), without pictures. The two
-# written above are not taken from there.
+# next to the executable; the repository holds French (lang/fr), without pictures. Of the two
+# written above, only what is made by hand is taken from there: the program's tutorial (the
+# repository holds the English one, lang/en/tutorial.txt).
 set(V2_EXTRA_LANG_DIR "${PROJECT_SOURCE_DIR}/lang"
     CACHE PATH "Directory of further languages (one directory each) copied next to the game")
 file(GLOB extra_langs LIST_DIRECTORIES true CONFIGURE_DEPENDS "${V2_EXTRA_LANG_DIR}/*")
@@ -98,12 +99,20 @@ set(extra_lang_outputs "")
 set(extra_lang_codes "")
 foreach(dir IN LISTS extra_langs)
     get_filename_component(code "${dir}" NAME)
-    if(NOT IS_DIRECTORY "${dir}" OR NOT EXISTS "${dir}/language.txt" OR code STREQUAL "ja" OR
-       code STREQUAL "en")
+    if(NOT IS_DIRECTORY "${dir}")
+        continue()
+    endif()
+    if(code STREQUAL "ja" OR code STREQUAL "en")
+        file(GLOB files CONFIGURE_DEPENDS "${dir}/tutorial.txt")
+    elseif(EXISTS "${dir}/language.txt")
+        file(GLOB_RECURSE files CONFIGURE_DEPENDS "${dir}/*")
+    else()
+        continue()
+    endif()
+    if(NOT files)
         continue()
     endif()
     list(APPEND extra_lang_codes "${code}")
-    file(GLOB_RECURSE files CONFIGURE_DEPENDS "${dir}/*")
     foreach(file IN LISTS files)
         file(RELATIVE_PATH relative "${V2_EXTRA_LANG_DIR}" "${file}")
         set(out "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/lang/${relative}")

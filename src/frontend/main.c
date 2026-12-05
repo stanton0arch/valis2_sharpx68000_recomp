@@ -62,6 +62,7 @@
 #include "frontend/menu.h"
 #include "frontend/preview.h"
 #include "frontend/settings.h"
+#include "frontend/tutorial.h"
 #include "game/patch.h"
 #include "game/save.h"
 #include "hle/hle.h"
@@ -76,6 +77,7 @@
 #include "native/native.h"
 #include "sound/sound.h"
 #include "v2_version.h"
+#include "valis2/facts.h"
 #include "valis2/gameplay.h"
 #include "valis2/phase.h"
 #include "valis2/title_music.h"
@@ -2516,6 +2518,8 @@ typedef struct app {
     bool menu_open;
     uint8_t *font;   /* character ROM image the menu is drawn with, NULL without fonts */
     uint32_t *layer; /* the menu's picture */
+    v2_tutorial tutorial; /* the tutorial of the game under way's language */
+    v2_facts *facts;      /* what it shows of the game under way (NULL: nothing) */
     v2_display *display;
     v2_audio *audio;
     v2_gamepads gamepads;
@@ -2625,6 +2629,123 @@ static void load_menu_font(app *a)
         V2_LOGW(LOG_TAG, "menu: no fonts, drawn as plain text");
         free(a->font);
         a->font = NULL;
+        return;
+    }
+    /*
+     * The Latin-1 letters (the tutorial's accents) in the half-width cells of
+     * their codes, which the menu draws nothing else with.
+     */
+    if (a->base.font_dir != NULL) {
+        SDL_strlcpy(path, a->base.font_dir, sizeof path);
+    } else if (!find_font_dir(path, sizeof path)) {
+        return;
+    }
+    {
+        enum { FIRST = 0xA1, COUNT = 0x100 - FIRST };
+        uint32_t points[COUNT];
+        uint8_t codes[COUNT];
+        unsigned placed;
+
+        for (unsigned i = 0; i < COUNT; ++i) {
+            points[i] = FIRST + i;
+            codes[i] = (uint8_t)(FIRST + i);
+        }
+        memset(a->font + V2_CGROM_HALF16 + FIRST * 16u, 0, COUNT * 16u);
+        placed = v2_cgrom_add_extra_half(a->font, path, points, codes, COUNT);
+        a->menu.latin1 = placed != 0;
+        V2_LOGI(LOG_TAG, "menu: %u Latin-1 letters from the fonts of %s", placed, path);
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The tutorial
+ */
+
+/* A byte of the machine's memory, read without an access (valis2/facts.h). */
+static uint8_t facts_peek(void *context, uint32_t address)
+{
+    const session *s = context;
+    uint8_t value = 0;
+
+    return v2_machine_peek(&s->machine, address, &value) ? value : 0;
+}
+
+/* The tutorial of the game's language (else the English one): none in the music mode. */
+static void tutorial_load(app *a)
+{
+    char root[PATH_CAPACITY];
+    char path[PATH_CAPACITY];
+    const char *codes[2];
+
+    v2_tutorial_free(&a->tutorial);
+    if (a->facts != NULL) {
+        v2_facts_clear(a->facts);
+    }
+    v2_menu_set_tutorial(&a->menu, NULL, NULL);
+    if (a->music_mode) {
+        return;
+    }
+    if (a->base.lang_dir != NULL) {
+        SDL_strlcpy(root, a->base.lang_dir, sizeof root);
+    } else if (!v2_language_find_root(root, sizeof root)) {
+        V2_LOGI(LOG_TAG, "tutorial: no lang directory, no tutorial");
+        return;
+    }
+    codes[0] = a->game.language[0] != '\0' ? a->game.language : V2_LANGUAGE_DEFAULT;
+    codes[1] = "en";
+    for (unsigned i = 0; i < 2; ++i) {
+        char dir[PATH_CAPACITY];
+
+        if (v2_path_join(dir, sizeof dir, root, codes[i]) &&
+            v2_path_join(path, sizeof path, dir, V2_TUTORIAL_FILE_NAME) && v2_fs_is_file(path) &&
+            v2_tutorial_load(&a->tutorial, path, language_file_report, NULL)) {
+            V2_LOGI(LOG_TAG, "tutorial: %s", path);
+            v2_menu_set_tutorial(&a->menu, &a->tutorial, a->facts);
+            return;
+        }
+    }
+    V2_LOGI(LOG_TAG, "tutorial: none for the language %s, nor in English", codes[0]);
+}
+
+/*
+ * During the action: Yuko's state known from then on, the gems and the icons
+ * read once, the status bar taken from each picture shown (unless faded).
+ */
+static void facts_note(app *a)
+{
+    v2_facts *f = a->facts;
+    int width;
+    int height;
+    int pitch;
+    const uint32_t *picture;
+
+    if (f == NULL || !a->playing || a->music_mode || v2_phase_now() != V2_PHASE_ACT) {
+        return;
+    }
+    if (!f->known) {
+        v2_facts_read_state(f, facts_peek, a->s);
+    }
+    if (!f->pictures) {
+        v2_facts_read_pictures(f, facts_peek, a->s);
+    }
+    picture = v2_video_picture(a->s->video, &width, &height, &pitch);
+    v2_facts_take_bar(f, picture, width, height, pitch);
+}
+
+/* As the menu opens over a game: what the tutorial shows of it, as it is now. */
+static void facts_refresh(app *a)
+{
+    v2_facts *f = a->facts;
+
+    if (f == NULL || !a->playing || a->music_mode) {
+        return;
+    }
+    facts_note(a);
+    if (f->known) {
+        v2_facts_read_state(f, facts_peek, a->s);
+    }
+    if (v2_phase_now() == V2_PHASE_ACT) {
+        v2_facts_read_pictures(f, facts_peek, a->s);
     }
 }
 
@@ -3011,6 +3132,7 @@ static bool game_start(app *a, game_kind kind)
     a->playing = true;
     a->game_start_ns = SDL_GetTicksNS();
     a->play_ns = 0;
+    tutorial_load(a);
     return true;
 }
 
@@ -3033,6 +3155,8 @@ static void menu_show(app *a, bool in_game)
     if (!in_game) {
         games_refresh(a);
         title_music_start(a);
+    } else {
+        facts_refresh(a);
     }
     v2_menu_open(&a->menu, in_game, in_game && !a->music_mode ? &a->game : NULL);
     a->menu_open = true;
@@ -3588,6 +3712,7 @@ static void run_app(app *a)
             }
             if (game) {
                 note_stage(a);
+                facts_note(a);
             }
             now = SDL_GetTicksNS();
             if (now - rate_start_ns >= SDL_NS_PER_SECOND) {
@@ -3694,10 +3819,12 @@ static int run_with_window(const options *opt, session *s)
     config.vsync = a.base.vsync;
     a.display = v2_display_create(&config);
     a.layer = calloc((size_t)V2_MENU_WIDTH * V2_MENU_HEIGHT, sizeof *a.layer);
+    a.facts = calloc(1, sizeof *a.facts); /* without it, the tutorial shows nothing of the game */
     if (a.display == NULL || a.layer == NULL) {
         report_fatal("Cannot create the game window. See the log file for details.", true);
         v2_display_destroy(a.display);
         free(a.layer);
+        free(a.facts);
         SDL_Quit();
         return 1;
     }
@@ -3725,6 +3852,9 @@ static int run_with_window(const options *opt, session *s)
     v2_display_destroy(a.display);
     free(a.layer);
     free(a.font);
+    v2_menu_set_tutorial(&a.menu, NULL, NULL);
+    v2_tutorial_free(&a.tutorial);
+    free(a.facts);
     SDL_Quit();
     if (exit_code == 0 && a.checks_failed != 0) {
         exit_code = EXIT_REPLAY_DIVERGED;

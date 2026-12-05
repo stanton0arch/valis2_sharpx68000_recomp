@@ -14,6 +14,7 @@
 #include "frontend/games.h"
 #include "frontend/menu.h"
 #include "frontend/settings.h"
+#include "frontend/tutorial.h"
 #include "input/input.h"
 #include "test.h"
 
@@ -936,6 +937,231 @@ static void test_blank(void)
     CHECK(v2_sound_silent(NULL, 0));
 }
 
+static const char k_tutorial_text[] =
+    "title = \"TUTORIAL\"\n"
+    "unknown = \"Not found yet.\"\n"
+    "contents.title = \"Contents\"\n"
+    "contents.text = \"Choose a topic:\"\n"
+    "bar.title = \"The status bar\"\n"
+    "bar.text =\n"
+    "    \"[bar]\"\n"
+    "    \"[1]The weapon.\"\n"
+    "    \"\"\n"
+    "    \"[4]The gauges.\"\n"
+    "gems.text =\n"
+    "    \"[gem red]Worth 1.\"\n"
+    "    \"[facts]You have {gems} jewels, {health} of {health_max} points.\"\n"
+    "magic.text =\n"
+    "    \"[magic 3]Evade : no new enemy comes while it lasts, those already there stay "
+    "where they are ; they come back later !\"\n"
+    "weapons.text =\n"
+    "    \"[weapon 2]Laser.\"\n"
+    "    \"[-]A dash.\"\n"
+    "    \"[guard]The guard.\"\n"
+    "    \"[unknown mark]As it is.\"\n";
+
+/* The tutorial as text holds the words, its page laid out from the top (40 lines at most). */
+static bool tutorial_shows(const v2_menu *m, const char *words)
+{
+    char lines[40][V2_MENU_COLUMNS + 1];
+    const size_t count = v2_menu_text(m, lines, 40);
+
+    for (size_t i = 0; i < count; ++i) {
+        if (strstr(lines[i], words) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_tutorial_layout(void)
+{
+    static v2_tutorial_row rows[V2_TUTORIAL_ROWS];
+    static v2_facts facts;
+    v2_tutorial t;
+    size_t count;
+    int height = 0;
+    bool fits = true;
+    bool punctuation_first = false;
+
+    CHECK(!v2_tutorial_parse(&t, "t.txt", "unknown = \"x\"\n", strlen("unknown = \"x\"\n"), NULL,
+                             NULL)); /* no title */
+    CHECK(v2_tutorial_parse(&t, "t.txt", k_tutorial_text, sizeof k_tutorial_text - 1, NULL, NULL));
+    CHECK(t.loaded);
+    CHECK_STR(t.title, "TUTORIAL");
+    CHECK_STR(v2_tutorial_page_title(&t, V2_TUTORIAL_BAR), "The status bar");
+    CHECK_STR(v2_tutorial_page_title(&t, V2_TUTORIAL_GEMS), "gems"); /* no title: its name */
+    CHECK(v2_tutorial_text_width("ab") == 16 && v2_tutorial_text_width("\xC3\xA9") == 8);
+    CHECK(v2_tutorial_text_width("\xE3\x81\x82") == 16);
+
+    /* The contents: its text, then a line for each other page. */
+    count = v2_tutorial_layout(&t, V2_TUTORIAL_CONTENTS, NULL, 448, rows, V2_TUTORIAL_ROWS,
+                               &height);
+    CHECK(count == 1u + V2_TUTORIAL_PAGES - 1u);
+    CHECK(rows[1].style == V2_TUTORIAL_TOPIC && rows[1].topic == V2_TUTORIAL_BAR);
+    CHECK_STR(rows[1].text, "The status bar");
+    CHECK(rows[count - 1].topic == V2_TUTORIAL_EQUIPMENT);
+
+    /* The status bar's picture, its numbered parts, a space. */
+    count = v2_tutorial_layout(&t, V2_TUTORIAL_BAR, NULL, 448, rows, V2_TUTORIAL_ROWS, &height);
+    CHECK(count == 3);
+    CHECK(rows[0].style == V2_TUTORIAL_PICTURE && rows[0].y == 0);
+    CHECK(rows[0].height == v2_tutorial_bar_height(448) && v2_tutorial_bar_height(448) == 20 + 84 + 6);
+    CHECK(rows[1].mark == V2_TUTORIAL_MARK_NUMBER && rows[1].value == 1);
+    CHECK(rows[1].x == V2_TUTORIAL_MARK_WIDTH && rows[1].y == rows[0].height + V2_TUTORIAL_GAP);
+    CHECK_STR(rows[1].text, "The weapon.");
+    CHECK(rows[2].value == 4 &&
+          rows[2].y == rows[1].y + V2_TUTORIAL_ROW + V2_TUTORIAL_GAP + V2_TUTORIAL_SPACE);
+    CHECK(height == rows[2].y + V2_TUTORIAL_ROW + V2_TUTORIAL_GAP);
+
+    /* Facts: left out until the game's state is known, then its numbers. */
+    count = v2_tutorial_layout(&t, V2_TUTORIAL_GEMS, NULL, 448, rows, V2_TUTORIAL_ROWS, &height);
+    CHECK(count == 1 && rows[0].mark == V2_TUTORIAL_MARK_GEM && rows[0].value == 0);
+    v2_facts_clear(&facts);
+    facts.known = true;
+    facts.gems = 42;
+    facts.health = 7;
+    facts.health_max = 12;
+    count = v2_tutorial_layout(&t, V2_TUTORIAL_GEMS, &facts, 448, rows, V2_TUTORIAL_ROWS, &height);
+    CHECK(count == 2 && rows[1].style == V2_TUTORIAL_FACTS && rows[1].x == 0);
+    CHECK_STR(rows[1].text, "You have 42 jewels, 7 of 12 points.");
+
+    /* Things not found yet: the unknown text; found: their mark. */
+    count = v2_tutorial_layout(&t, V2_TUTORIAL_WEAPONS, &facts, 448, rows, V2_TUTORIAL_ROWS, NULL);
+    CHECK(count == 4);
+    CHECK(rows[0].mark == V2_TUTORIAL_MARK_UNKNOWN && rows[0].style == V2_TUTORIAL_HIDDEN);
+    CHECK_STR(rows[0].text, "Not found yet.");
+    CHECK(rows[1].mark == V2_TUTORIAL_MARK_DASH);
+    CHECK(rows[2].mark == V2_TUTORIAL_MARK_UNKNOWN); /* the guard */
+    CHECK(rows[3].mark == V2_TUTORIAL_MARK_NONE);
+    CHECK_STR(rows[3].text, "[unknown mark]As it is.");
+    facts.weapons[2] = true;
+    facts.guard = true;
+    count = v2_tutorial_layout(&t, V2_TUTORIAL_WEAPONS, &facts, 448, rows, V2_TUTORIAL_ROWS, NULL);
+    CHECK(rows[0].mark == V2_TUTORIAL_MARK_WEAPON && rows[0].value == 2);
+    CHECK_STR(rows[0].text, "Laser.");
+    CHECK(rows[2].mark == V2_TUTORIAL_MARK_DASH && rows[2].style == V2_TUTORIAL_TEXT);
+
+    /* Wrapped to the width, never a row starting with French punctuation after a space. */
+    facts.magics[3] = true;
+    count = v2_tutorial_layout(&t, V2_TUTORIAL_MAGIC, &facts, 200, rows, V2_TUTORIAL_ROWS, NULL);
+    CHECK(count >= 4);
+    for (size_t i = 0; i < count; ++i) {
+        fits = fits && V2_TUTORIAL_MARK_WIDTH + v2_tutorial_text_width(rows[i].text) <= 200;
+        punctuation_first = punctuation_first || strchr(":;!", rows[i].text[0]) != NULL;
+        fits = fits && rows[i].text[0] != ' ' && (i == 0 || rows[i].mark == V2_TUTORIAL_MARK_NONE);
+    }
+    CHECK(fits && !punctuation_first);
+    CHECK(strncmp(rows[0].text, "Evade :", 7) == 0);
+    v2_tutorial_free(&t);
+    CHECK(!t.loaded);
+}
+
+static void test_menu_tutorial(void)
+{
+    static v2_facts facts;
+    v2_settings s;
+    v2_menu m;
+    v2_game game;
+    v2_tutorial t;
+    uint8_t *cgrom = calloc(1, V2_CGROM_IMAGE_SIZE);
+    uint32_t *pixels = calloc((size_t)V2_MENU_WIDTH * V2_MENU_HEIGHT, sizeof *pixels);
+
+    CHECK(cgrom != NULL && pixels != NULL);
+    CHECK(v2_tutorial_parse(&t, "t.txt", k_tutorial_text, sizeof k_tutorial_text - 1, NULL, NULL));
+    v2_settings_default(&s);
+    v2_menu_init(&m, &s, "1.0");
+    v2_game_default(&game);
+    v2_facts_clear(&facts);
+    v2_menu_set_tutorial(&m, &t, &facts);
+
+    /* Under "Resume", over a game only. */
+    v2_menu_open(&m, true, &game);
+    CHECK(menu_shows(&m, "Tutorial"));
+    v2_menu_open(&m, true, NULL);
+    CHECK(!menu_shows(&m, "Tutorial"));
+    v2_menu_open(&m, false, NULL);
+    CHECK(!menu_shows(&m, "Tutorial"));
+    v2_menu_open(&m, true, &game);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Tutorial"));
+
+    /* The contents, a topic chosen, read; the pages turned; back to the contents, the menu. */
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(tutorial_shows(&m, "Contents 1/9") && tutorial_shows(&m, "> The status bar"));
+    v2_menu_press(&m, V2_MENU_UP);
+    CHECK(tutorial_shows(&m, "> equipment")); /* round to the last */
+    v2_menu_press(&m, V2_MENU_DOWN);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(tutorial_shows(&m, "> gems"));
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(tutorial_shows(&m, "gems 3/9") && tutorial_shows(&m, "(r) Worth 1."));
+    CHECK(!tutorial_shows(&m, "You have")); /* nothing known of the game yet */
+    v2_menu_press(&m, V2_MENU_LEFT);
+    CHECK(tutorial_shows(&m, "The status bar 2/9") && tutorial_shows(&m, "[status bar]"));
+    CHECK(tutorial_shows(&m, "[1] The weapon."));
+    v2_menu_press(&m, V2_MENU_LEFT);
+    CHECK(tutorial_shows(&m, "Contents 1/9") && tutorial_shows(&m, "> The status bar"));
+    v2_menu_press(&m, V2_MENU_LEFT);
+    CHECK(tutorial_shows(&m, "equipment 9/9"));
+    v2_menu_press(&m, V2_MENU_CONFIRM); /* on to the next page: the contents */
+    CHECK(tutorial_shows(&m, "Contents 1/9") && tutorial_shows(&m, "> equipment"));
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK(tutorial_shows(&m, "gems 3/9"));
+    v2_menu_press(&m, V2_MENU_DOWN); /* nothing to scroll */
+    CHECK(m.tutorial_scroll == 0);
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(tutorial_shows(&m, "Contents 1/9") && tutorial_shows(&m, "> gems"));
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(menu_shows(&m, "PAUSE") && menu_shows(&m, "> Tutorial"));
+
+    /* What is known of the game. */
+    facts.known = true;
+    facts.gems = 7;
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(tutorial_shows(&m, "You have 7 jewels"));
+
+    /* Drawn: the panel, the page's title in yellow, a gem's colour without its picture. */
+    if (cgrom != NULL && pixels != NULL) {
+        memset(cgrom + V2_CGROM_HALF16 + 'g' * 16, 0xFF, 16);
+        v2_menu_draw(&m, cgrom, pixels);
+        CHECK(pixels[0] == 0xB0000000u);
+        CHECK(count_color(pixels, 0xF0141C2Cu) > 100000);
+        CHECK(count_color(pixels, 0xFFFFD866u) == 8u * 16u); /* the "g" of "gems" */
+        CHECK(count_color(pixels, 0xFFE04040u) == 12u * 12u);
+        /* The status bar's page: its numbers, its picture once taken. */
+        v2_menu_press(&m, V2_MENU_LEFT);
+        v2_menu_draw(&m, cgrom, pixels);
+        CHECK(count_color(pixels, 0xFF000000u) > 448u * 80u); /* no bar seen yet: black */
+        for (size_t i = 0; i < V2_FACTS_BAR_WIDTH * V2_FACTS_BAR_HEIGHT; ++i) {
+            facts.bar_picture[i] = 0xFF336699u;
+        }
+        facts.bar = true;
+        v2_menu_draw(&m, cgrom, pixels);
+        CHECK(count_color(pixels, 0xFF336699u) > 448u * 70u);
+        CHECK(count_color(pixels, 0xFF000000u) < 100u);
+        /* A Latin-1 letter: drawn half-width once the fonts hold it, else a question mark. */
+        press(&m, V2_MENU_BACK, 2);
+        CHECK(menu_shows(&m, "PAUSE"));
+        memset(cgrom + V2_CGROM_HALF16 + 0xE9 * 16, 0xFF, 16);
+        v2_menu_set_message(&m, "\xC3\xA9");
+        v2_menu_draw(&m, cgrom, pixels);
+        CHECK(count_color(pixels, 0xFFFFC080u) == 0u);
+        m.latin1 = true;
+        v2_menu_draw(&m, cgrom, pixels);
+        CHECK(count_color(pixels, 0xFFFFC080u) == 8u * 16u);
+    }
+
+    /* The tutorial taken away: back to the menu. */
+    v2_menu_set_tutorial(&m, NULL, NULL);
+    CHECK(menu_shows(&m, "PAUSE") && !menu_shows(&m, "Tutorial"));
+    v2_tutorial_free(&t);
+    free(cgrom);
+    free(pixels);
+}
+
 void test_app(void)
 {
     test_settings();
@@ -947,6 +1173,8 @@ void test_app(void)
     test_menu_picture();
     test_menu_artwork();
     test_artwork_scale();
+    test_tutorial_layout();
+    test_menu_tutorial();
     test_blank();
     test_controls_by_phase();
     test_controls_held_back();
