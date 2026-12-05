@@ -611,8 +611,8 @@ its own copy of the character ROM (`$A1`-`$FF`). Keys in the menu: the arrows
 Backspace, B, Start or Back to go back, Del or Y to delete a game.
 
 The tutorial tells what the things of the game are for, never which keys do
-what: the status bar, the jewels, the health, the magics, the weapons, the
-suits, the items, the equipment screen, a page each after a page of contents
+what: the status bar, the jewels, the magics, the weapons, the suits, the
+items, a page each after a page of contents
 (`src/frontend/tutorial.h`, drawn by `menu.c`). Its text is a file of the
 game's language, `tutorial.txt` (the English one when the language has none):
 a title and a text per page, a paragraph per quoted line, and marks at the
@@ -626,14 +626,16 @@ of the weapons and the magics from the main program's memory with their
 palette (`src/valis2/facts.h`); what the game holds of the heroine (health,
 jewels, weapons, suits and magics found) is read there as well, without any
 access of the machine nor any time, as the menu opens. A weapon, a magic or a
-suit not found yet in the game is shown as `???`, and so is an item the game
-hides (the one that keeps the cursed suit from holding her). Before the
-action, nothing of the game is known: the bar is drawn as outlines and all
-the weapons, magics and suits are hidden. The English and French files are
-written by hand from the game's code (the costs and lengths of the magics, the
-scenes where they fail, the shots each weapon may have on screen at each
-level, the health of each suit, the points a hit costs); the Japanese one is
-not made.
+suit not found yet in the game is shown as `???`; the other items are all
+told from the start (health, the high jump of act 2, the end of a scene, the
+item that keeps the cursed suit from holding her). Before the action, nothing
+of the game is known: the bar is drawn as outlines and all the weapons,
+magics and suits are hidden. The English and French files are written by hand
+from the game's code (the costs and lengths of the magics, the scenes where
+they fail, the shots each weapon may have on screen at each level, the health
+of each suit, the points a hit costs, what each item does); the Japanese one
+is not made. The layout breaks lines at spaces only: a no-break space (as
+between "act" and its number) keeps two words together.
 
 Nothing is waited for that only stood for the machine's slowness (instant
 loading):

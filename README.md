@@ -41,8 +41,8 @@ floppy disks.
   - bosses fought without slowdown, and hits taken without freezing the
     action.
 - **Tutorial** in the in-game menu: what the status bar, the jewels, the
-  health, the magics, the weapons, the suits and the items are for, shown with
-  the game's own pictures; what the player has not found yet stays hidden.
+  magics, the weapons, the suits and the items are for, shown with the game's
+  own pictures; the weapons, magics and suits not found yet stay hidden.
 - **Cheats**, from the game's own developer features: start at any act, full
   equipment, refill the health, end the scene.
 - **Music mode**, window or fullscreen, and the title screen's music on the

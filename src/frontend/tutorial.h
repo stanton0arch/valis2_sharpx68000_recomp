@@ -1,7 +1,7 @@
 /*
  * The program's tutorial: pages that tell what the game's things are for
- * (the status bar, the gems, the health, the magics, the weapons, the suits,
- * the items, the equipment screen), shown by the menu over a game.
+ * (the status bar, the gems, the magics, the weapons, the suits, the items),
+ * shown by the menu over a game.
  *
  * The texts are those of a language: the file tutorial.txt of its directory
  * (lang/<code>/), in the format of the other language files (lang/lang_file.h):
@@ -13,8 +13,8 @@
  *       "[bar]"                       ("" leaves a space)
  *       "[1]The weapon held..."
  *
- * The pages are contents, bar, gems, health, magic, weapons, suits, items and
- * equipment, in that order; contents lists the others after its own text.
+ * The pages are contents, bar, gems, magic, weapons, suits and items, in that
+ * order; contents lists the others after its own text.
  * A paragraph may start with a mark:
  *
  *   [bar]           the status bar of the game, the numbers below pointing at its parts
@@ -47,12 +47,10 @@ typedef enum v2_tutorial_page_id {
     V2_TUTORIAL_CONTENTS,
     V2_TUTORIAL_BAR,
     V2_TUTORIAL_GEMS,
-    V2_TUTORIAL_HEALTH,
     V2_TUTORIAL_MAGIC,
     V2_TUTORIAL_WEAPONS,
     V2_TUTORIAL_SUITS,
     V2_TUTORIAL_ITEMS,
-    V2_TUTORIAL_EQUIPMENT,
     V2_TUTORIAL_PAGES
 } v2_tutorial_page_id;
 

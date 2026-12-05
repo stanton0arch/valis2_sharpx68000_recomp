@@ -60,10 +60,10 @@ end the scene), return to the main menu or quit; the game is kept in either
 case, as when the window is closed. The game also waits while its window is
 not in front.
 
-The tutorial tells what the status bar, the jewels, the health, the magics,
-the weapons, the suits and the items are for, with the game's own pictures
-(lang/<language>/tutorial.txt, English when the language has none); what has
-not been found yet in the game is shown as ???. In it: left and right turn
+The tutorial tells what the status bar, the jewels, the magics, the weapons,
+the suits and the items are for, with the game's own pictures
+(lang/<language>/tutorial.txt, English when the language has none); a weapon,
+a magic or a suit not found yet in the game is shown as ???. In it: left and right turn
 the pages, up and down choose a subject or scroll, Enter or A reads the
 subject chosen, Esc or B goes back.
 

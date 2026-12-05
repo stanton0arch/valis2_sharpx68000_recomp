@@ -1000,7 +1000,7 @@ static void test_tutorial_layout(void)
     CHECK(count == 1u + V2_TUTORIAL_PAGES - 1u);
     CHECK(rows[1].style == V2_TUTORIAL_TOPIC && rows[1].topic == V2_TUTORIAL_BAR);
     CHECK_STR(rows[1].text, "The status bar");
-    CHECK(rows[count - 1].topic == V2_TUTORIAL_EQUIPMENT);
+    CHECK(rows[count - 1].topic == V2_TUTORIAL_ITEMS);
 
     /* The status bar's picture, its numbered parts, a space. */
     count = v2_tutorial_layout(&t, V2_TUTORIAL_BAR, NULL, 448, rows, V2_TUTORIAL_ROWS, &height);
@@ -1088,31 +1088,31 @@ static void test_menu_tutorial(void)
 
     /* The contents, a topic chosen, read; the pages turned; back to the contents, the menu. */
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
-    CHECK(tutorial_shows(&m, "Contents 1/9") && tutorial_shows(&m, "> The status bar"));
+    CHECK(tutorial_shows(&m, "Contents 1/7") && tutorial_shows(&m, "> The status bar"));
     v2_menu_press(&m, V2_MENU_UP);
-    CHECK(tutorial_shows(&m, "> equipment")); /* round to the last */
+    CHECK(tutorial_shows(&m, "> items")); /* round to the last */
     v2_menu_press(&m, V2_MENU_DOWN);
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(tutorial_shows(&m, "> gems"));
     v2_menu_press(&m, V2_MENU_CONFIRM);
-    CHECK(tutorial_shows(&m, "gems 3/9") && tutorial_shows(&m, "(r) Worth 1."));
+    CHECK(tutorial_shows(&m, "gems 3/7") && tutorial_shows(&m, "(r) Worth 1."));
     CHECK(!tutorial_shows(&m, "You have")); /* nothing known of the game yet */
     v2_menu_press(&m, V2_MENU_LEFT);
-    CHECK(tutorial_shows(&m, "The status bar 2/9") && tutorial_shows(&m, "[status bar]"));
+    CHECK(tutorial_shows(&m, "The status bar 2/7") && tutorial_shows(&m, "[status bar]"));
     CHECK(tutorial_shows(&m, "[1] The weapon."));
     v2_menu_press(&m, V2_MENU_LEFT);
-    CHECK(tutorial_shows(&m, "Contents 1/9") && tutorial_shows(&m, "> The status bar"));
+    CHECK(tutorial_shows(&m, "Contents 1/7") && tutorial_shows(&m, "> The status bar"));
     v2_menu_press(&m, V2_MENU_LEFT);
-    CHECK(tutorial_shows(&m, "equipment 9/9"));
+    CHECK(tutorial_shows(&m, "items 7/7"));
     v2_menu_press(&m, V2_MENU_CONFIRM); /* on to the next page: the contents */
-    CHECK(tutorial_shows(&m, "Contents 1/9") && tutorial_shows(&m, "> equipment"));
+    CHECK(tutorial_shows(&m, "Contents 1/7") && tutorial_shows(&m, "> items"));
     v2_menu_press(&m, V2_MENU_RIGHT);
     v2_menu_press(&m, V2_MENU_RIGHT);
-    CHECK(tutorial_shows(&m, "gems 3/9"));
+    CHECK(tutorial_shows(&m, "gems 3/7"));
     v2_menu_press(&m, V2_MENU_DOWN); /* nothing to scroll */
     CHECK(m.tutorial_scroll == 0);
     v2_menu_press(&m, V2_MENU_BACK);
-    CHECK(tutorial_shows(&m, "Contents 1/9") && tutorial_shows(&m, "> gems"));
+    CHECK(tutorial_shows(&m, "Contents 1/7") && tutorial_shows(&m, "> gems"));
     v2_menu_press(&m, V2_MENU_BACK);
     CHECK(menu_shows(&m, "PAUSE") && menu_shows(&m, "> Tutorial"));
 

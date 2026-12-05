@@ -12,45 +12,37 @@
 #   [-]            a dash
 #   [facts]        a line about the game under way: {gems}, {health} and {health_max} are its
 #                  numbers
-# Characters: those of Latin-1 at most (no curly quotes, no ellipsis).
+# Characters: those of Latin-1 at most (no curly quotes, no ellipsis). Lines break at spaces
+# only: a no-break space (U+00A0, as after "act") keeps two words together.
 
 title = "TUTORIAL"
 unknown = "Not found yet."
 
 contents.title = "Contents"
 contents.text =
-    "What the game's things are for. Choose a topic:"
+    "What the game's things are for:"
 
 bar.title = "The status bar"
 bar.text =
     "[bar]"
     "[1]The weapon you hold: its level (L1 to L4) and its icon."
-    "[2]The magic chosen on the equipment screen (no icon: none)."
-    "[3]Your jewels, 99 at most: they pay for magic."
-    "[4]YUUKO: your health, a red segment for 2 points. ENEMY: the health of a boss or of a large enemy; in some scenes, of each enemy you strike."
+    "[2]The magic chosen in the equipment screen (no icon: none)."
+    "[3]Your jewels, 99 at most: magic consumes the jewels."
+    "[4]YUUKO: your health, a red segment for 2 points. ENEMY: the health of a boss or of a large enemy."
     "The rest of the bar is decoration."
 
 gems.title = "Jewels"
 gems.text =
-    "A defeated enemy sometimes leaves a jewel behind (about one in eight). Touch it to take it."
+    "A defeated enemy sometimes leaves a jewel behind. Touch it to take it."
     "[gem red]A red jewel is worth 1."
-    "[gem blue]A blue jewel is worth 10. One jewel in five is blue."
-    "The counter of the status bar keeps 99 at most. Jewels do not heal: they pay for magic."
+    "[gem blue]A blue jewel is worth 10."
+    "The counter of the status bar keeps 99 at most. Jewels do not heal: magic consumes jewels."
     "[facts]You have {gems} jewels."
-
-health.title = "Health"
-health.text =
-    "The YUUKO gauge of the status bar shows your health: a red segment for 2 points, an empty one for 2 points lost (56 points at most are shown). Its length is the maximum of the suit you wear."
-    "Each hit costs 2 points, or 1 with a suit that has an armour, whatever its percentage. Then you flash for a moment, and nothing can hurt you."
-    "Below 3 points, the music warns you. With a single point left, the gauge looks empty."
-    "Falling off the bottom of the screen hurts, and so does being caught against the left edge of a scene that scrolls by itself."
-    "A health item fills the gauge again."
-    "[facts]Your health: {health} points of {health_max}."
 
 magic.title = "Magic"
 magic.text =
-    "Choose a magic you have found on the equipment screen. Cast, it costs jewels and lasts about five seconds; one lasts at a time. Without enough jewels, nothing happens."
-    "No magic works in the scenes of the bosses, nor in one other scene of the last act."
+    "Choose a magic you have found in the equipment screen. Cast, it consumes jewels and lasts about five seconds; one lasts at a time."
+    "Magic does not work against the bosses, nor in the scenes of the last act."
     "[magic 1]Diff (5 jewels): the enemies freeze and stop shooting; the shots already fired fly on. Touching an enemy still hurts."
     "[magic 2]Integral (10 jewels): a shield. Nothing hurts you, and the enemies you touch lose health as long as you touch them."
     "[magic 3]Evade (15 jewels): no new enemy comes while it lasts. Those already there stay."
@@ -59,41 +51,30 @@ magic.text =
 
 weapons.title = "Weapons"
 weapons.text =
-    "Each stroke of the sword also fires a shot of the weapon you hold. Its level, from 1 to 4, lets more of its shots be on the screen at once."
-    "The item of the weapon you hold raises its level. Another weapon found joins your equipment: choose it on the equipment screen."
+    "Each stroke of the sword fires a shot; its level, from 1 to 4, gives more shots."
+    "Finding the weapon you hold again during the game raises its level."
     "[weapon 1]Bullet: up to 6, 12, 18 or 24 shots, by level."
     "[weapon 2]Laser: up to 10 shots, at every level."
     "[weapon 3]Cluster: up to 5, 8, 11 or 15 shots."
-    "[weapon 4]Exploder: up to 1, 2, 3 or 4 shots. The only weapon that hurts the blocks of act 3; crouching, it fires along the ground."
+    "[weapon 4]Exploder: up to 1, 2, 3 or 4 shots. The only weapon that hurts the blocks of act 3; crouching, it fires along the ground."
     "[weapon 5]Hunter: up to 4, 6, 8 or 12 shots."
 
 suits.title = "Suits"
 suits.text =
-    "Your suit sets your maximum health; some have an armour, and a hit costs only 1 point then. Choose it on the equipment screen: the points you lost stay lost, and a suit whose maximum is not above them is refused."
+    "Your suit sets your maximum health; some have an armour, and a hit costs only 1 point then."
     "[suit 0]Pajamas: 8 points."
     "[suit 1]Sailor: 10 points."
     "[suit 2]Blazer: 12 points."
     "[suit 3]Valis Suit: 15 points."
     "[suit 4]Offense: 30, 45 or 60 points, by level; its item raises the level."
     "[suit 5]Defense: 24, 30 or 45 points, with an armour; its item raises the level."
-    "[suit 6]Reiko Type: 30 points. A trap: once worn, it cannot be taken off, unless you found a certain item."
+    "[suit 6]Reiko Type: 30 points. A trap: once worn, it cannot be taken off, unless you found Valia's precious item."
     "[suit 7]Hyper Suit: 72 points, with an armour."
 
 items.title = "Items"
 items.text =
-    "Items lie about the scenes: touch one to take it."
-    "[-]A weapon joins your equipment; the one you hold gains a level."
-    "[-]A suit joins your equipment; Offense and Defense gain a level when taken again."
-    "[-]A magic joins your equipment."
-    "[-]Health fills your gauge again."
-    "[-]In act 2, an item lets you jump much higher; from act 3 on, you always do."
-    "[-]In some scenes, an item ends the scene at once."
-    "[guard]A precious item keeps the cursed suit from holding you."
-
-equipment.title = "The equipment screen"
-equipment.text =
-    "It interrupts the fight while you change your equipment; the action goes on where it was."
-    "[-]Weapon: the weapons found. The one chosen is the one you hold."
-    "[-]Armor: the suits found."
-    "[-]Item: the magics found. The one chosen is the one you cast."
-    "[-]Status: HP Max, the maximum of the suit; HP, your health; Damage-, the armour of the suit; Jewel, your jewels."
+    "Various items are scattered about the levels."
+    "[-]A health item fills your whole gauge again."
+    "[-]In act 2, an item lets you jump much higher; from act 3 on, you always do."
+    "[-]In some scenes, an item ends the scene at once; in the first scene of act 4 it also gives 30 jewels, and 60 in that of act 6."
+    "[-]The precious item Valia entrusts to you keeps the Reiko Type from holding you."

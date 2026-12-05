@@ -11,11 +11,10 @@
 #include "lang/sjis.h"
 
 static const char *const k_page_ids[V2_TUTORIAL_PAGES] = {
-    [V2_TUTORIAL_CONTENTS] = "contents",   [V2_TUTORIAL_BAR] = "bar",
-    [V2_TUTORIAL_GEMS] = "gems",           [V2_TUTORIAL_HEALTH] = "health",
-    [V2_TUTORIAL_MAGIC] = "magic",         [V2_TUTORIAL_WEAPONS] = "weapons",
-    [V2_TUTORIAL_SUITS] = "suits",         [V2_TUTORIAL_ITEMS] = "items",
-    [V2_TUTORIAL_EQUIPMENT] = "equipment",
+    [V2_TUTORIAL_CONTENTS] = "contents", [V2_TUTORIAL_BAR] = "bar",
+    [V2_TUTORIAL_GEMS] = "gems",         [V2_TUTORIAL_MAGIC] = "magic",
+    [V2_TUTORIAL_WEAPONS] = "weapons",   [V2_TUTORIAL_SUITS] = "suits",
+    [V2_TUTORIAL_ITEMS] = "items",
 };
 
 enum {
