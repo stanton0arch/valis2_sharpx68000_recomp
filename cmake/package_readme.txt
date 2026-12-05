@@ -95,7 +95,8 @@ Gamepads (any of them; buttons named as on an Xbox pad):
 
 The jumps, with the Enhanced gameplay: Yuko leaves the ground as soon as
 up (or A, LT) is pressed, and rises and falls under a gravity, as high and
-as far as in the game. Let go early for a small jump; the direction held
+as far as in the game (higher and further once the game's own jumps are,
+from an item of act 2 on). Let go early for a small jump; the direction held
 steers her in the air and turns her round, and the speed she had is kept.
 The sword strikes at any time in the air. A jump pressed a little before
 landing is made at the landing, and one pressed just after walking off a

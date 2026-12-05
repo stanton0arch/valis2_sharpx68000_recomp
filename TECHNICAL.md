@@ -658,6 +658,27 @@ makes its scroll and its objects in no time (`v2r_untimed_begin` in
 device registers and waits keep theirs), so her jumps and falls never slow
 down; on the ground the game keeps its own pace.
 
+The game has two sets of the heroine's scripts for the scenes with a gravity
+(files 11 and 12, `MOV `, loaded at `$0ACAD6`). With the first, her jump held
+rises 76 dots. The second is loaded by an item of act 2 and by every scene
+from act 3 on: its jump held rises 128 dots (a first move of 8 dots, then 4 a
+frame, with the push of 112 dots its command 48 adds) and goes 4 dots a frame
+sideways; its jump ahead rises 132 dots and goes 127 ahead before it falls.
+The places to reach from then on are made for that jump (in act 2, a shaft of
+ledges 72 to 88 dots above one another). As each enhanced jump starts, the
+script of the game's jump on the spot is read in no time and its height
+worked out as the game would move it (`v2_jump_script_height`: the speeds and
+directions of its commands, the rise it pushes, its actions of duration).
+Nearer 76, the jump is the one above; nearer 128, it is a high one, its speeds
+scaled so that it rises 128 dots (8 dots a frame as it starts, as the game's
+first move: the screen scrolls 8 dots a frame at most), goes 4 dots a frame
+sideways (back to its starting height 244 dots ahead from a standstill, 256
+with a run-up, against about 259 for the game's) and is steered as quickly.
+The log tells the height each time it changes (`gameplay: the game's jump
+held rises N dots`). The shape of a jump under way is kept in the states of
+the game (the gameplay's part in its version 4; a part in version 3 takes a
+jump under way up as a low one).
+
 The enhanced gameplay changes the enemies as ground too (`gameplay.h`,
 `src/valis2/collisions.c`). In the game every object is solid as it is made,
 the enemies too, and what is left of one killed (an explosion, still solid)

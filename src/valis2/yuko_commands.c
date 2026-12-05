@@ -374,9 +374,7 @@ static void enhanced_command(v2r_ctx *r, uint32_t table, bool jump)
         event_spawn(r);
     }
     if (jump) {
-        v2_jump_body *b = gameplay_body();
-
-        v2_jump_start(b, b->vx);
+        gameplay_jump_start(r);
     }
 }
 

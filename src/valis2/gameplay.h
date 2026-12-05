@@ -81,6 +81,13 @@ bool gameplay_airborne(v2r_ctx *r);
 v2_jump_body *gameplay_body(void);
 
 /*
+ * A jump starts (the speed sideways Yuko had kept), of the shape of the
+ * game's jump of the moment (jump.h): that of its script for the jump on
+ * the spot, in the bank of Yuko's scripts (read in no time).
+ */
+void gameplay_jump_start(v2r_ctx *r);
+
+/*
  * Whether an enemy may carry Yuko now: she comes down in the air, or an enemy
  * carried her in this frame of the act or the one before.
  */

@@ -14,11 +14,16 @@
 
 enum {
     JUMP_FIRST = 5, /* the jumps' actions: 5, 6 on the spot, 7, 8 ahead */
-    JUMP_LAST = 8
+    JUMP_LAST = 8,
+    YUKO_SCRIPTS = 0x0ACAD6 + 0x200, /* the bank of types 1-$1E: offsets (low byte first), scripts */
+    JUMP_STEPS = 64,                 /* steps of its script read at most (the game's have 50) */
+    JUMP_STEP_SIZE = 16,
+    DIRECTION_WORDS = 64 /* the game's 32 steps of direction (V_DIRECTIONS) */
 };
 
 static bool g_enhanced;
 static v2_jump_body g_body;
+static int g_jump_height_told; /* the height of the game's jump last told in the log (0: none) */
 static bool g_on_enemy;        /* an enemy carried Yuko in this frame of the act */
 static bool g_on_enemy_before; /* in the frame before */
 
@@ -98,6 +103,7 @@ void v2_gameplay_set_enhanced(bool on)
 {
     g_enhanced = on;
     v2_jump_reset(&g_body);
+    g_jump_height_told = 0;
     g_on_enemy = false;
     g_on_enemy_before = false;
     g_view.camera.look = 0; /* (margins changed are put back by the act's next frame) */
@@ -117,7 +123,8 @@ const v2_sprite_alpha *v2_gameplay_sprite_alpha(void)
 }
 
 enum {
-    STATE_VERSION = 3,   /* how the enemies came into sight, the flyers' entries added */
+    STATE_VERSION = 4,   /* the shape of the jump added */
+    STATE_NO_SHAPE = 3,  /* still read: a jump under way goes on as a low one */
     STATE_NO_ENTRY = 2,  /* still read: the flyers are taken as in sight, the enemies as come */
     STATE_NO_FLYERS = 1  /* still read: the flyers start again */
 };
@@ -146,6 +153,7 @@ void v2_gameplay_save_state(v2_blob *b)
     put_int(b, g_body.fy);
     v2_blob_u32(b, g_body.coyote);
     v2_blob_u32(b, g_body.buffer);
+    v2_blob_u16(b, (uint16_t)g_body.shape);
     v2_blob_bool(b, g_on_enemy);
     v2_blob_bool(b, g_on_enemy_before);
     put_int(b, g_view.camera.look);
@@ -186,7 +194,8 @@ bool v2_gameplay_load_state(v2_blob_reader *r)
 {
     const unsigned version = v2_blob_get_u16(r);
 
-    if (version != STATE_VERSION && version != STATE_NO_ENTRY && version != STATE_NO_FLYERS) {
+    if (version != STATE_VERSION && version != STATE_NO_SHAPE && version != STATE_NO_ENTRY &&
+        version != STATE_NO_FLYERS) {
         return false;
     }
     g_body.airborne = v2_blob_get_bool(r);
@@ -200,6 +209,10 @@ bool v2_gameplay_load_state(v2_blob_reader *r)
     g_body.fy = get_int(r);
     g_body.coyote = v2_blob_get_u32(r);
     g_body.buffer = v2_blob_get_u32(r);
+    g_body.shape = V2_JUMP_LOW;
+    if (version == STATE_VERSION) {
+        g_body.shape = v2_blob_get_u16(r) == V2_JUMP_HIGH ? V2_JUMP_HIGH : V2_JUMP_LOW;
+    }
     g_on_enemy = v2_blob_get_bool(r);
     g_on_enemy_before = v2_blob_get_bool(r);
     g_view.camera.look = get_int(r);
@@ -270,6 +283,45 @@ bool gameplay_airborne(v2r_ctx *r)
 v2_jump_body *gameplay_body(void)
 {
     return &g_body;
+}
+
+/*
+ * The height of the game's jump held now: its script for the jump on the
+ * spot. Its reads take no time: they are the program's, not the game's.
+ */
+static int game_jump_height(v2r_ctx *r)
+{
+    uint8_t steps[JUMP_STEPS * JUMP_STEP_SIZE];
+    int16_t directions[DIRECTION_WORDS];
+    uint16_t offset;
+    uint32_t script;
+
+    v2r_untimed_begin(r);
+    offset = o_rd16(r, YUKO_SCRIPTS + 2u * (JUMP_FIRST - 1u));
+    offset = (uint16_t)(offset << 8 | offset >> 8);
+    script = plus_word(YUKO_SCRIPTS, offset);
+    for (size_t i = 0; i < sizeof steps; ++i) {
+        steps[i] = o_rd8(r, (script + (uint32_t)i) & 0xFFFFFFu);
+    }
+    for (size_t i = 0; i < DIRECTION_WORDS; ++i) {
+        directions[i] = (int16_t)o_rd16(r, V_DIRECTIONS + 2u * (uint32_t)i);
+    }
+    v2r_untimed_end(r);
+    return v2_jump_script_height(steps, JUMP_STEPS, directions);
+}
+
+void gameplay_jump_start(v2r_ctx *r)
+{
+    const int height = game_jump_height(r);
+    const v2_jump_shape shape = v2_jump_shape_for(height);
+
+    if (height != g_jump_height_told) {
+        g_jump_height_told = height;
+        V2_LOGI("gameplay", "the game's jump held rises %d dots: the enhanced jumps %s", height,
+                shape == V2_JUMP_HIGH ? "rise 128 dots, 4 dots a frame sideways"
+                                      : "rise 76 dots, 2.25 dots a frame sideways");
+    }
+    v2_jump_start(&g_body, g_body.vx, shape);
 }
 
 bool gameplay_enemy_may_carry(void)

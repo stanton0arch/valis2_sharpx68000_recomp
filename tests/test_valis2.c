@@ -5,7 +5,7 @@
  * code, on the game itself (the recordings replayed).
  *
  * And the model of the enhanced jumps (jump.h): their measures against the
- * game's, their controls.
+ * game's (both its sets of scripts), their controls.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -32,17 +32,19 @@ typedef struct flight {
     int frames;
     int first_rise; /* the dots of its first frame up */
     int fastest_fall;
+    int fastest_rise;
+    int apex_frame; /* the first frame at its height */
 } flight;
 
-static flight fly(int held, int direction, int32_t run_up)
+static flight fly_shaped(int held, int direction, int32_t run_up, v2_jump_shape shape)
 {
     v2_jump_body b;
-    flight f = {0, 0, 0, 0, 0};
+    flight f = {0, 0, 0, 0, 0, 0, 0};
     int x = 0;
     int y = 0;
 
     memset(&b, 0, sizeof b);
-    v2_jump_start(&b, run_up);
+    v2_jump_start(&b, run_up, shape);
     for (int frame = 1; frame < 200; ++frame) {
         int dx;
         int dy;
@@ -54,7 +56,11 @@ static flight fly(int held, int direction, int32_t run_up)
             f.first_rise = -dy;
         }
         f.fastest_fall = dy > f.fastest_fall ? dy : f.fastest_fall;
-        f.height = -y > f.height ? -y : f.height;
+        f.fastest_rise = -dy > f.fastest_rise ? -dy : f.fastest_rise;
+        if (-y > f.height) {
+            f.height = -y;
+            f.apex_frame = frame;
+        }
         if (y >= 0 && frame > 1) {
             f.length = x;
             f.frames = frame;
@@ -62,6 +68,126 @@ static flight fly(int held, int direction, int32_t run_up)
         }
     }
     return f;
+}
+
+static flight fly(int held, int direction, int32_t run_up)
+{
+    return fly_shaped(held, direction, run_up, V2_JUMP_LOW);
+}
+
+/* The game's 32 steps of direction (V_DIRECTIONS): x, y. */
+static const int16_t k_game_directions[64] = {
+    0,  -4, 1,  -4, 2,  -4, 3,  -4, 4,  -4, 4,  -3, 4,  -2, 4,  -1, 4,  0,  4,  1,  4,
+    2,  4,  3,  4,  4,  3,  4,  2,  4,  1,  4,  0,  4,  -1, 4,  -2, 4,  -3, 4,  -4, 4,
+    -4, 3,  -4, 2,  -4, 1,  -4, 0,  -4, -1, -4, -2, -4, -3, -4, -4, -3, -4, -2, -4, -1, -4};
+
+/* A step of a script made: KIND (0 a command, 1 an action, else the end), NUMBER, its argument. */
+static void script_step(uint8_t *steps, size_t *count, uint8_t kind, uint8_t number, uint8_t arg)
+{
+    uint8_t *step = steps + *count * 16u;
+
+    memset(step, 0, 16);
+    step[0] = kind;
+    step[1] = number;
+    step[2] = arg;
+    ++*count;
+}
+
+/* The game's scripts of the jump on the spot, as its two sets have them (their moves). */
+static size_t game_jump_script(uint8_t *steps, bool high)
+{
+    size_t n = 0;
+
+    script_step(steps, &n, 0, 34, 1); /* the action holds */
+    script_step(steps, &n, 0, 18, 0); /* the crouch: speed 0, direction down */
+    script_step(steps, &n, 0, 20, 0x10);
+    script_step(steps, &n, 1, 3, 1);
+    script_step(steps, &n, 0, 19, 0); /* animated */
+    script_step(steps, &n, 1, 3, 2);
+    script_step(steps, &n, 0, 20, 0);
+    if (high) {
+        script_step(steps, &n, 0, 18, 8);
+        script_step(steps, &n, 1, 3, 1);
+        script_step(steps, &n, 0, 48, 0x70);
+        script_step(steps, &n, 0, 18, 4);
+        script_step(steps, &n, 1, 3, 5);
+        script_step(steps, &n, 1, 3, 1);
+        script_step(steps, &n, 1, 3, 0x18);
+    } else {
+        script_step(steps, &n, 0, 18, 4);
+        script_step(steps, &n, 1, 3, 1);
+        script_step(steps, &n, 1, 3, 5);
+        script_step(steps, &n, 0, 48, 0x1C);
+        for (int i = 0; i < 4; ++i) {
+            script_step(steps, &n, 1, 3, 2);
+        }
+        script_step(steps, &n, 0, 18, 2);
+        script_step(steps, &n, 1, 3, 2);
+        script_step(steps, &n, 1, 3, 2);
+        script_step(steps, &n, 0, 18, 1);
+        script_step(steps, &n, 1, 3, 8);
+        script_step(steps, &n, 1, 3, 4);
+    }
+    script_step(steps, &n, 0xFF, 0, 0);
+    return n;
+}
+
+/* The game's two sets of scripts, and the high jump of the model. */
+static void test_jump_high(void)
+{
+    uint8_t steps[64 * 16];
+    size_t count;
+    flight full;
+    flight ahead;
+    flight run;
+
+    /* The height of the game's jump read from its script: 76 dots, or 128. */
+    count = game_jump_script(steps, false);
+    CHECK(v2_jump_script_height(steps, count, k_game_directions) == V2_JUMP_GAME_HEIGHT);
+    CHECK(v2_jump_shape_for(V2_JUMP_GAME_HEIGHT) == V2_JUMP_LOW);
+    count = game_jump_script(steps, true);
+    CHECK(v2_jump_script_height(steps, count, k_game_directions) == V2_JUMP_GAME_HIGH_HEIGHT);
+    CHECK(v2_jump_shape_for(V2_JUMP_GAME_HIGH_HEIGHT) == V2_JUMP_HIGH);
+    CHECK(v2_jump_shape_for(0) == V2_JUMP_LOW);
+    /* Read no further than its end; the rise it pushed goes on after it (24 + 28 dots). */
+    count = 0;
+    script_step(steps, &count, 0, 18, 4);
+    script_step(steps, &count, 1, 3, 6);
+    script_step(steps, &count, 0, 48, 0x1C);
+    script_step(steps, &count, 0xFF, 0, 0);
+    script_step(steps, &count, 1, 3, 20);
+    CHECK(v2_jump_script_height(steps, count, k_game_directions) == 52);
+
+    /* Held: as high as the game's (128 dots), in about as many frames (31), 8 dots a frame at most. */
+    full = fly_shaped(100, 0, 0, V2_JUMP_HIGH);
+    CHECK(full.height >= 126 && full.height <= 130);
+    CHECK(full.first_rise == 8 && full.fastest_rise <= 8);
+    CHECK(full.apex_frame >= 28 && full.apex_frame <= 34);
+    CHECK(full.fastest_fall <= V2_JUMP_FALL_MAX / V2_JUMP_DOT);
+    CHECK(fly_shaped(1, 0, 0, V2_JUMP_HIGH).height < 25); /* let go at once: a small one */
+    /* Ahead: 4 dots a frame sideways, as the game's (its 259 dots on flat ground). */
+    run = fly_shaped(100, 1, 4 * V2_JUMP_DOT, V2_JUMP_HIGH);
+    CHECK(run.length >= 230 && run.length <= 270);
+    ahead = fly_shaped(100, 1, 0, V2_JUMP_HIGH);
+    CHECK(ahead.length > 200 && ahead.length < run.length);
+    /* Turned round within as many frames as the low one. */
+    {
+        v2_jump_body b;
+
+        memset(&b, 0, sizeof b);
+        v2_jump_start(&b, 4 * V2_JUMP_DOT, V2_JUMP_HIGH);
+        CHECK(b.vx == V2_JUMP_HIGH_AIR_SPEED && b.vy == -V2_JUMP_HIGH_SPEED);
+        for (int frame = 0; frame < 14; ++frame) {
+            int dx;
+            int dy;
+
+            v2_jump_step(&b, -1, true, false, &dx, &dy);
+        }
+        CHECK(b.vx == -V2_JUMP_HIGH_AIR_SPEED);
+        /* A fall off a ledge after it: steered as the low one, at the walk's speed. */
+        v2_jump_fall(&b, 0);
+        CHECK(b.shape == V2_JUMP_LOW);
+    }
 }
 
 static void test_jump(void)
@@ -107,7 +233,7 @@ static void test_jump(void)
         int dy;
 
         memset(&b, 0, sizeof b);
-        v2_jump_start(&b, 0);
+        v2_jump_start(&b, 0, V2_JUMP_LOW);
         v2_jump_step(&b, 1, true, false, &dx, &dy);
         CHECK(dx == 1 && b.vx == V2_JUMP_DOT);
         for (int frame = 0; frame < 60; ++frame) {
@@ -118,7 +244,7 @@ static void test_jump(void)
     }
     /* Turning round in the air: the other way at full speed within the jump. */
     memset(&b, 0, sizeof b);
-    v2_jump_start(&b, 4 * V2_JUMP_DOT);
+    v2_jump_start(&b, 4 * V2_JUMP_DOT, V2_JUMP_LOW);
     CHECK(b.vx == V2_JUMP_AIR_SPEED);
     for (int frame = 0; frame < 14; ++frame) {
         int dx;
@@ -159,7 +285,7 @@ static void test_jump(void)
         CHECK(b.vx == 0 && b.vy >= 0);
     }
     /* A ceiling stops the rise, a wall the move sideways, the ground the model. */
-    v2_jump_start(&b, V2_JUMP_AIR_SPEED);
+    v2_jump_start(&b, V2_JUMP_AIR_SPEED, V2_JUMP_LOW);
     v2_jump_ceiling(&b);
     CHECK(b.vy == 0 && !b.held);
     v2_jump_wall(&b);
@@ -170,18 +296,18 @@ static void test_jump(void)
     /* The controls: a press jumps, holding does not jump again. */
     memset(&b, 0, sizeof b);
     CHECK(v2_jump_controls(&b, true));
-    v2_jump_start(&b, 0);
+    v2_jump_start(&b, 0, V2_JUMP_LOW);
     CHECK(!v2_jump_controls(&b, true));
     v2_jump_land(&b);
     CHECK(!v2_jump_controls(&b, true)); /* still held at the landing */
     CHECK(!v2_jump_controls(&b, false));
     /* A press in the air waits a few frames for the ground. */
-    v2_jump_start(&b, 0);
+    v2_jump_start(&b, 0, V2_JUMP_LOW);
     CHECK(!v2_jump_controls(&b, true));
     CHECK(!v2_jump_controls(&b, false));
     v2_jump_land(&b);
     CHECK(v2_jump_controls(&b, false));
-    v2_jump_start(&b, 0);
+    v2_jump_start(&b, 0, V2_JUMP_LOW);
     CHECK(!v2_jump_controls(&b, true));
     for (int frame = 0; frame < V2_JUMP_BUFFER_FRAMES; ++frame) {
         v2_jump_controls(&b, false);
@@ -193,7 +319,7 @@ static void test_jump(void)
     CHECK(b.airborne && !b.jumped && b.vy == V2_JUMP_FALL_START && b.vx == 4 * V2_JUMP_DOT);
     v2_jump_controls(&b, false);
     CHECK(v2_jump_controls(&b, true));
-    v2_jump_start(&b, b.vx);
+    v2_jump_start(&b, b.vx, V2_JUMP_LOW);
     CHECK(b.vx == V2_JUMP_AIR_SPEED && b.vy == -V2_JUMP_SPEED);
     CHECK(!v2_jump_controls(&b, false));
     CHECK(!v2_jump_controls(&b, true)); /* jumped already */
@@ -925,6 +1051,7 @@ void test_valis2(void)
         CHECK(again == count);
     }
     test_jump();
+    test_jump_high();
     test_camera();
     test_flight();
     test_appear();

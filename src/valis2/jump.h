@@ -18,6 +18,17 @@
  * standstill, 103 with a run-up, against the game's 94); the fall off a
  * ledge keeps the walk's speed sideways, as the game's.
  *
+ * The game has two sets of Yuko's scripts in the scenes with a gravity: in
+ * the first, her jump held rises 76 dots; in the second, loaded by an item
+ * of act 2 and by every scene from act 3 on, 128 dots, at 4 dots a frame
+ * sideways (a jump ahead rises 132 dots and goes 127 ahead before it falls),
+ * and the places to reach are made for it. A jump takes the shape of the
+ * game's of the moment (v2_jump_shape_for, from the height of its script,
+ * v2_jump_script_height): the low one above, or a high one, 128 dots high,
+ * at 4 dots a frame sideways (about 250 dots ahead with a run-up, as the
+ * game's), steered as quickly; its first move up is 8 dots, as the game's
+ * (the screen scrolls 8 dots a frame at most).
+ *
  * In the air, Yuko moves at least a dot up or down every frame (the dot
  * taken from the frames after, which move that much less), and sideways a
  * dot a frame at least or not at all: a frame of the act that pushes the
@@ -36,6 +47,7 @@
 #define V2_VALIS2_JUMP_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 enum {
@@ -55,13 +67,32 @@ enum {
     V2_JUMP_BUFFER_FRAMES = 6  /* a press in the air waits so long for the ground */
 };
 
+/* The high jump: the speeds of the low one scaled, the gravity of its fall kept. */
+enum {
+    V2_JUMP_HIGH_SPEED = 2048,       /* 8 dots a frame */
+    V2_JUMP_HIGH_GRAVITY_HELD = 67,  /* 0.26 */
+    V2_JUMP_HIGH_AIR_SPEED = 1024,   /* 4 dots a frame */
+    V2_JUMP_HIGH_ACCEL = 114,        /* as many frames to reach it as the low one */
+    V2_JUMP_HIGH_TURN = 228,
+    V2_JUMP_HIGH_DRAG = 57
+};
+
+/* The game's jump held: the height of each set of scripts, in dots. */
+enum { V2_JUMP_GAME_HEIGHT = 76, V2_JUMP_GAME_HIGH_HEIGHT = 128 };
+
+typedef enum v2_jump_shape {
+    V2_JUMP_LOW,  /* the game's jump rises 76 dots */
+    V2_JUMP_HIGH  /* 128 */
+} v2_jump_shape;
+
 typedef struct v2_jump_body {
     bool airborne;    /* the model moves Yuko: she left the ground */
     bool jumped;      /* by a jump (else she walked off something) */
     bool held;        /* the jump control held since the jump started: the rise not cut */
     bool up;          /* the jump control held at the last frame */
     bool skip_windup; /* the jump's script is to start at its rise (its crouch left out) */
-    int32_t vx;       /* speeds, 1/256 of a dot a frame */
+    v2_jump_shape shape; /* of the jump (a fall off a ledge: the low one's steering) */
+    int32_t vx;          /* speeds, 1/256 of a dot a frame */
     int32_t vy;
     int32_t fx; /* fractions of a dot not moved yet, 0 to 255 */
     int32_t fy;
@@ -79,8 +110,22 @@ void v2_jump_reset(v2_jump_body *b);
  */
 bool v2_jump_controls(v2_jump_body *b, bool up);
 
-/* A jump starts, with the speed sideways Yuko had (kept up to the jump's own). */
-void v2_jump_start(v2_jump_body *b, int32_t vx);
+/* A jump of SHAPE starts, with the speed sideways Yuko had (kept up to the jump's own). */
+void v2_jump_start(v2_jump_body *b, int32_t vx, v2_jump_shape shape);
+
+/*
+ * The height of the game's jump held, in dots, from its script (that of the
+ * jump on the spot): COUNT steps of 16 bytes at most (kind 0: a command, 1:
+ * an action, else the end), DIRECTIONS the game's 32 steps (x, y words, 4
+ * dots a component at most). The moves of its actions of duration (action
+ * 3) at the speed and in the direction set (commands 18, 20), with the rise
+ * it pushes (command 48): 4 dots a frame added while the script does not
+ * move up or down itself, spent as much when it does, and after its end.
+ */
+int v2_jump_script_height(const uint8_t *steps, size_t count, const int16_t directions[64]);
+
+/* The shape of a jump for the game's of HEIGHT dots: the nearer one. */
+v2_jump_shape v2_jump_shape_for(int height);
 
 /* Yuko left the ground without a jump (walked off a ledge), with the speed she had. */
 void v2_jump_fall(v2_jump_body *b, int32_t vx);
