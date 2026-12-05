@@ -42,7 +42,7 @@ gems.text =
 magic.title = "Magic"
 magic.text =
     "Choose a magic you have found in the equipment screen. Cast, it consumes jewels and lasts about five seconds; one lasts at a time."
-    "Magic does not work against the bosses, nor in the scenes of the last act."
+    "Magic does not work against the bosses, nor in one scene of the last act."
     "[magic 1]Diff (5 jewels): the enemies freeze and stop shooting; the shots already fired fly on. Touching an enemy still hurts."
     "[magic 2]Integral (10 jewels): a shield. Nothing hurts you, and the enemies you touch lose health as long as you touch them."
     "[magic 3]Evade (15 jewels): no new enemy comes while it lasts. Those already there stay."

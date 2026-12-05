@@ -30,7 +30,7 @@ gems.text =
 magic.title = "Les magies"
 magic.text =
     "Choisis une magie trouvée dans l'écran d'équipement. Lancée, elle consomme des gemmes et dure environ cinq secondes ; une seule dure à la fois."
-    "Les magies ne marchent pas contre les boss, ni dans les scènes du dernier acte."
+    "Les magies ne marchent pas contre les boss, ni dans une scène du dernier acte."
     "[magic 1]Diff (5 gemmes) : les ennemis se figent et ne tirent plus ; les tirs déjà lancés continuent. Toucher un ennemi blesse toujours."
     "[magic 2]Integral (10 gemmes) : un bouclier. Rien ne te blesse, et les ennemis que tu touches perdent de la santé tant que tu les touches."
     "[magic 3]Evade (15 gemmes) : aucun nouvel ennemi n'arrive tant qu'elle dure. Ceux déjà là restent."
