@@ -17,7 +17,6 @@ bar.text =
     "[2]La magie choisie dans l'écran d'équipement (pas d'icône : aucune)."
     "[3]Tes gemmes, 99 au plus : les magies consomment les gemmes."
     "[4]YUUKO : ta santé, un segment rouge pour 2 points. ENEMY : la santé d'un boss ou d'un gros ennemi."
-    "Le reste de la barre est un décor."
 
 gems.title = "Les gemmes"
 gems.text =
@@ -56,13 +55,13 @@ suits.text =
     "[suit 3]Tenue Valis : 15 points."
     "[suit 4]Attaque : 30, 45 ou 60 points, selon le niveau ; son objet monte le niveau."
     "[suit 5]Défense : 24, 30 ou 45 points, avec une armure ; son objet monte le niveau."
-    "[suit 6]Tenue Reiko : 30 points. Un piège : une fois mise, tu ne peux plus l'ôter, à moins d'avoir trouvé l'objet précieux de Valia."
+    "[suit 6]Tenue Reiko : 30 points. Un piège : une fois mise, elle ne s'enlève plus, sauf avec l'objet de Valia."
     "[suit 7]Hypertenue : 72 points, avec une armure."
 
 items.title = "Les objets"
 items.text =
     "Des objets divers sont dispersés dans les niveaux."
-    "[-]Un objet de santé remplit de nouveau toute ta jauge."
-    "[-]À l'acte 2, un objet te fait sauter bien plus haut ; dès l'acte 3, tu sautes toujours aussi haut."
-    "[-]Dans certaines scènes, un objet termine aussitôt la scène ; dans la première scène de l'acte 4, il donne aussi 30 gemmes, et 60 dans celle de l'acte 6."
-    "[-]L'objet précieux que Valia te confie empêche la Tenue Reiko de te retenir."
+    "[item 1]Remplit la jauge de santé."
+    "[item 2]Permet de sauter plus haut."
+    "[item 3]Termine aussitôt la scène (donne en plus 30 gemmes dans l'acte 4 et 60 dans l'acte 6)."
+    "[item 4]Objet de Valia : permet d'enlever la Tenue Reiko, qui sinon ne s'enlève plus."

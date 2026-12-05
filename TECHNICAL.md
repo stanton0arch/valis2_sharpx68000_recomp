@@ -617,20 +617,24 @@ items, a page each after a page of contents
 game's language, `tutorial.txt` (the English one when the language has none):
 a title and a text per page, a paragraph per quoted line, and marks at the
 start of a paragraph for what goes beside it: a number tied to a part of the
-status bar, a jewel, the icon of a weapon or a magic, a dash, and a line about
-the player's own game whose numbers (`{gems}`, `{health}`, `{health_max}`)
-are filled in. The pictures are the game's own, never kept in a file: the
-status bar is taken from the pictures of the action (not while it fades), the
-jewels from the sprites' pattern memory and the sprites' palette, the icons
-of the weapons and the magics from the main program's memory with their
-palette (`src/valis2/facts.h`); what the game holds of the heroine (health,
-jewels, weapons, suits and magics found) is read there as well, without any
-access of the machine nor any time, as the menu opens. A weapon, a magic or a
-suit not found yet in the game is shown as `???`; the other items are all
-told from the start (health, the high jump of act 2, the end of a scene, the
-item that keeps the cursed suit from holding her). Before the action, nothing
-of the game is known: the bar is drawn as outlines and all the weapons,
-magics and suits are hidden. The English and French files are written by hand
+status bar, a jewel, the icon of a weapon or a magic, the picture of an item,
+a dash, and a line about the player's own game whose numbers (`{gems}`,
+`{health}`, `{health_max}`) are filled in. The pictures are the game's own,
+never kept in a file: the status bar is taken from the pictures of the action
+(not while it fades), the jewels from the sprites' pattern memory and the
+sprites' palette, the icons of the weapons and the magics from the main
+program's memory with their palette, the items from the first frames of
+their animations, which the action keeps in text VRAM (`$E5A040`, six
+patterns an item in the order of their types; sprite palette 2)
+(`src/valis2/facts.h`); what the game holds of the heroine (health, jewels,
+weapons, suits and magics found) is read there as well, without any access
+of the machine nor any time, as the menu opens. A weapon, a magic or a suit
+not found yet in the game is shown as `???`; the other items are all told
+from the start (the health, the high jump, the end of a scene with the
+jewels it gives in acts 4 and 6, Valia's item, without which the Reiko suit
+cannot be taken off). Before the action, nothing of the game is known: the
+bar is drawn as outlines, the items' pictures as empty frames, and all the
+weapons, magics and suits are hidden. The English and French files are written by hand
 from the game's code (the costs and lengths of the magics, the scenes where
 they fail, the shots each weapon may have on screen at each level, the health
 of each suit, the points a hit costs, what each item does); the Japanese one

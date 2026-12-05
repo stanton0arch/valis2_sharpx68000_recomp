@@ -7,6 +7,9 @@
 #   [1] to [4]     the number of a part of the status bar
 #   [gem red]      a gem's picture ([gem blue]: the other one)
 #   [weapon N]     a weapon's icon (1-5), [magic N] a magic's (1-4), [suit N] a suit (0-7),
+#                  each shown once the game has found it, else the text of "unknown"
+#   [item N]       an item's picture, always shown: 1 the health, 2 the high jump, 3 the end
+#                  of the scene, 4 Valia's item
 #   [guard]        the item against the cursed suit: shown once the game has found it, else
 #                  the text of "unknown"
 #   [-]            a dash
@@ -29,7 +32,6 @@ bar.text =
     "[2]The magic chosen in the equipment screen (no icon: none)."
     "[3]Your jewels, 99 at most: magic consumes the jewels."
     "[4]YUUKO: your health, a red segment for 2 points. ENEMY: the health of a boss or of a large enemy."
-    "The rest of the bar is decoration."
 
 gems.title = "Jewels"
 gems.text =
@@ -68,13 +70,13 @@ suits.text =
     "[suit 3]Valis Suit: 15 points."
     "[suit 4]Offense: 30, 45 or 60 points, by level; its item raises the level."
     "[suit 5]Defense: 24, 30 or 45 points, with an armour; its item raises the level."
-    "[suit 6]Reiko Type: 30 points. A trap: once worn, it cannot be taken off, unless you found Valia's precious item."
+    "[suit 6]Reiko Type: 30 points. A trap: once worn, it stays on, except with Valia's item."
     "[suit 7]Hyper Suit: 72 points, with an armour."
 
 items.title = "Items"
 items.text =
     "Various items are scattered about the levels."
-    "[-]A health item fills your whole gauge again."
-    "[-]In act 2, an item lets you jump much higher; from act 3 on, you always do."
-    "[-]In some scenes, an item ends the scene at once; in the first scene of act 4 it also gives 30 jewels, and 60 in that of act 6."
-    "[-]The precious item Valia entrusts to you keeps the Reiko Type from holding you."
+    "[item 1]Fills the health gauge."
+    "[item 2]Lets you jump higher."
+    "[item 3]Ends the scene at once (also gives 30 jewels in act 4 and 60 in act 6)."
+    "[item 4]Valia's item: lets you take off the Reiko Type, which otherwise stays on."

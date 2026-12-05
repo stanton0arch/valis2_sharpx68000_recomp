@@ -958,7 +958,10 @@ static const char k_tutorial_text[] =
     "    \"[weapon 2]Laser.\"\n"
     "    \"[-]A dash.\"\n"
     "    \"[guard]The guard.\"\n"
-    "    \"[unknown mark]As it is.\"\n";
+    "    \"[unknown mark]As it is.\"\n"
+    "items.text =\n"
+    "    \"[item 4]Valia's.\"\n"
+    "    \"[item 5]Out of range.\"\n";
 
 /* The tutorial as text holds the words, its page laid out from the top (40 lines at most). */
 static bool tutorial_shows(const v2_menu *m, const char *words)
@@ -1042,6 +1045,15 @@ static void test_tutorial_layout(void)
     CHECK_STR(rows[0].text, "Laser.");
     CHECK(rows[2].mark == V2_TUTORIAL_MARK_DASH && rows[2].style == V2_TUTORIAL_TEXT);
 
+    /* Items: always shown, even before anything of the game is known. */
+    count = v2_tutorial_layout(&t, V2_TUTORIAL_ITEMS, NULL, 448, rows, V2_TUTORIAL_ROWS, NULL);
+    CHECK(count == 2);
+    CHECK(rows[0].mark == V2_TUTORIAL_MARK_ITEM && rows[0].value == 4);
+    CHECK(rows[0].style == V2_TUTORIAL_TEXT && rows[0].x == V2_TUTORIAL_MARK_WIDTH);
+    CHECK_STR(rows[0].text, "Valia's.");
+    CHECK(rows[1].mark == V2_TUTORIAL_MARK_NONE);
+    CHECK_STR(rows[1].text, "[item 5]Out of range.");
+
     /* Wrapped to the width, never a row starting with French punctuation after a space. */
     facts.magics[3] = true;
     count = v2_tutorial_layout(&t, V2_TUTORIAL_MAGIC, &facts, 200, rows, V2_TUTORIAL_ROWS, NULL);
@@ -1103,7 +1115,7 @@ static void test_menu_tutorial(void)
     v2_menu_press(&m, V2_MENU_LEFT);
     CHECK(tutorial_shows(&m, "Contents 1/7") && tutorial_shows(&m, "> The status bar"));
     v2_menu_press(&m, V2_MENU_LEFT);
-    CHECK(tutorial_shows(&m, "items 7/7"));
+    CHECK(tutorial_shows(&m, "items 7/7") && tutorial_shows(&m, "[i] Valia's."));
     v2_menu_press(&m, V2_MENU_CONFIRM); /* on to the next page: the contents */
     CHECK(tutorial_shows(&m, "Contents 1/7") && tutorial_shows(&m, "> items"));
     v2_menu_press(&m, V2_MENU_RIGHT);

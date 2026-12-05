@@ -1220,6 +1220,11 @@ static void draw_mark(const v2_menu *m, const canvas *c, const v2_tutorial_row *
             picture = f->magic_icons[row->value - 1u];
         }
         break;
+    case V2_TUTORIAL_MARK_ITEM:
+        if (pictures && row->value >= 1 && row->value <= V2_FACTS_ITEMS) {
+            picture = f->item_pictures[row->value - 1u];
+        }
+        break;
     case V2_TUTORIAL_MARK_DASH:
         draw_text(c, x + 8, y, "-", COLOR_DIM, 1);
         return;
@@ -1540,6 +1545,9 @@ static size_t tutorial_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1],
         case V2_TUTORIAL_MARK_WEAPON:
         case V2_TUTORIAL_MARK_MAGIC:
             snprintf(mark, sizeof mark, "[%c] ", row->mark == V2_TUTORIAL_MARK_WEAPON ? 'w' : 'm');
+            break;
+        case V2_TUTORIAL_MARK_ITEM:
+            snprintf(mark, sizeof mark, "[i] ");
             break;
         case V2_TUTORIAL_MARK_DASH:
             snprintf(mark, sizeof mark, "- ");

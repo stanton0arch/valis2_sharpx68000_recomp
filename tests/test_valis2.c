@@ -873,9 +873,13 @@ static bool holds(const v2r_routine *all, size_t count, const v2r_routine *part,
     return true;
 }
 
-/* A machine's memory for the tutorial's facts: main memory, the sprite palettes, the PCG. */
+/*
+ * A machine's memory for the tutorial's facts: main memory, the items' frames
+ * in text VRAM, the sprite palettes, the PCG.
+ */
 typedef struct fact_memory {
     uint8_t ram[0x0C0000];
+    uint8_t items[0x3600];   /* from $E5A040: 18 items of 6 frames */
     uint8_t palettes[0x200]; /* from $E82200 */
     uint8_t pcg[0x2000];     /* from $EB8000: 64 patterns */
 } fact_memory;
@@ -886,6 +890,9 @@ static uint8_t fact_read(void *context, uint32_t address)
 
     if (address < sizeof m->ram) {
         return m->ram[address];
+    }
+    if (address >= 0xE5A040 && address < 0xE5A040 + sizeof m->items) {
+        return m->items[address - 0xE5A040];
     }
     if (address >= 0xE82200 && address < 0xE82200 + sizeof m->palettes) {
         return m->palettes[address - 0xE82200];
@@ -949,7 +956,18 @@ static void test_facts(void)
     memory.ram[0x0BA1FE] = 0x50;
     fact_word(&memory, 0x0BB45A + 2 * 5, 0xF800); /* green */
     fact_word(&memory, 0x0BB45A + 2 * 3, 0x003E); /* blue */
+    /* The items: the first frame of the health (type $2D) and of Valia's item ($30), six frames
+       an item from type $1F; colour 3 of sprite palette 2 white. The health's top left dot, the
+       other's first dot of the top right quarter (the third). */
+    memory.items[(0x2D - 0x1F) * 6 * 0x80] = 0x30;
+    memory.items[(0x30 - 0x1F) * 6 * 0x80 + 64] = 0x30;
+    memory.items[(0x30 - 0x1F) * 6 * 0x80 + 0x80] = 0x30; /* its second frame: not read */
+    memory.palettes[2 * 32 + 6] = 0xFF;
+    memory.palettes[2 * 32 + 7] = 0xFE;
     CHECK(v2_facts_read_pictures(&f, fact_read, &memory) && f.pictures);
+    CHECK(f.item_pictures[0][0] == 0xFFFFFFFFu && f.item_pictures[0][1] == 0);
+    CHECK(f.item_pictures[3][8] == 0xFFFFFFFFu && f.item_pictures[3][0] == 0);
+    CHECK(f.item_pictures[1][0] == 0 && f.item_pictures[2][0] == 0);
     CHECK(f.gem_red[0] == 0xFFFF0000u && f.gem_red[1] == 0);
     CHECK(f.gem_blue[8 * V2_FACTS_ICON + 1] == 0xFF0000FFu && f.gem_blue[0] == 0);
     CHECK(f.weapon_icons[0][0] == 0xFF00FF00u && f.weapon_icons[0][1] == 0xFF0000FFu);

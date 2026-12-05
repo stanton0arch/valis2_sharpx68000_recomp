@@ -36,6 +36,18 @@ enum {
     ICON_PALETTE = 0x0BB45A, /* their 16 colours (GRB words); colour 0 drawn as colour 3 */
     ICON_BACK = 3,
     MAGIC_ICONS = 10, /* the weapons' icons first, the magics' from the 11th */
+    /*
+     * The items' animations, in text VRAM: six patterns each, in the order of
+     * the items' types from $1F (the weapons, the suits' parts, the magics,
+     * then the health $2D, the high jump $2E, the end of the scene $2F,
+     * Valia's item $30); an item on the screen has its frame copied to the
+     * sprite patterns.
+     */
+    ITEM_FRAMES = 0xE5A040,
+    ITEM_FRAME_COUNT = 6,
+    ITEM_FIRST_TYPE = 0x1F,
+    ITEM_HEALTH_TYPE = 0x2D, /* the first item of the tutorial's, the others after it */
+    ITEM_PALETTE = 2,
     BAR_BRIGHT = 0xC0 /* the brightest dot of a bar shown in full (white letters) */
 };
 
@@ -97,14 +109,13 @@ static uint32_t grb_color(uint16_t grb)
 }
 
 /*
- * A sprite pattern: its four 8x8 quarters (top left, bottom left, top right,
- * bottom right), 4 bytes a row, the high nibble first; colour 0 see-through.
- * False when it has no dot.
+ * A sprite pattern at an address: its four 8x8 quarters (top left, bottom
+ * left, top right, bottom right), 4 bytes a row, the high nibble first;
+ * colour 0 see-through. False when it has no dot.
  */
-static bool read_pattern(v2_facts_read read, void *context, unsigned pattern,
-                         const uint32_t palette[16], uint32_t *out)
+static bool read_pattern(v2_facts_read read, void *context, uint32_t at, const uint32_t palette[16],
+                         uint32_t *out)
 {
-    const uint32_t at = PCG + (uint32_t)pattern * PATTERN_SIZE;
     bool any = false;
 
     for (unsigned quarter = 0; quarter < 4; ++quarter) {
@@ -144,6 +155,7 @@ bool v2_facts_read_pictures(v2_facts *f, v2_facts_read read, void *context)
 {
     uint32_t gem_palette[16];
     uint32_t icon_palette[16];
+    uint32_t item_palette[16];
     uint32_t red[V2_FACTS_ICON * V2_FACTS_ICON];
     uint32_t blue[V2_FACTS_ICON * V2_FACTS_ICON];
 
@@ -151,10 +163,18 @@ bool v2_facts_read_pictures(v2_facts *f, v2_facts_read read, void *context)
         gem_palette[i] =
             grb_color(read16(read, context, SPRITE_PALETTES + GEM_PALETTE * 32u + 2u * i));
         icon_palette[i] = grb_color(read16(read, context, ICON_PALETTE + 2u * i));
+        item_palette[i] =
+            grb_color(read16(read, context, SPRITE_PALETTES + ITEM_PALETTE * 32u + 2u * i));
     }
-    if (!read_pattern(read, context, GEM_RED_PATTERN, gem_palette, red) ||
-        !read_pattern(read, context, GEM_BLUE_PATTERN, gem_palette, blue)) {
+    if (!read_pattern(read, context, PCG + GEM_RED_PATTERN * PATTERN_SIZE, gem_palette, red) ||
+        !read_pattern(read, context, PCG + GEM_BLUE_PATTERN * PATTERN_SIZE, gem_palette, blue)) {
         return false;
+    }
+    for (unsigned n = 0; n < V2_FACTS_ITEMS; ++n) {
+        const uint32_t frame = (ITEM_HEALTH_TYPE + n - ITEM_FIRST_TYPE) * ITEM_FRAME_COUNT;
+
+        read_pattern(read, context, ITEM_FRAMES + frame * PATTERN_SIZE, item_palette,
+                     f->item_pictures[n]);
     }
     memcpy(f->gem_red, red, sizeof red);
     memcpy(f->gem_blue, blue, sizeof blue);

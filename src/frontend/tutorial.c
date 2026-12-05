@@ -353,6 +353,10 @@ static void add_paragraph(layout *l, const v2_tutorial *t, const char *line, con
                 mark = V2_TUTORIAL_MARK_MAGIC;
                 value = (unsigned)number;
                 found = known && facts->magics[number];
+            } else if ((number = mark_number(tag, length, "item")) >= 1 &&
+                       number <= V2_FACTS_ITEMS) {
+                mark = V2_TUTORIAL_MARK_ITEM;
+                value = (unsigned)number;
             } else if ((number = mark_number(tag, length, "suit")) >= 0 &&
                        number < V2_FACTS_SUITS) {
                 mark = V2_TUTORIAL_MARK_DASH;

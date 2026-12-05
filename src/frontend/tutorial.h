@@ -22,6 +22,8 @@
  *   [gem red]       a gem's picture (red: worth one; blue: worth ten)
  *   [weapon N]      a weapon's icon (1-5): the paragraph shown once the weapon is found
  *   [magic N]       a magic's icon (1-4): the same for a magic
+ *   [item N]        an item's picture, always shown: 1 the health, 2 the high jump,
+ *                   3 the end of the scene, 4 Valia's item (the Reiko suit taken off)
  *   [suit N]        a suit (0-7): the same, with a dash
  *   [guard]         the item against the cursed suit: shown once found
  *   [-]             a dash
@@ -70,6 +72,7 @@ typedef enum v2_tutorial_mark {
     V2_TUTORIAL_MARK_GEM,    /* value: 0 red, 1 blue */
     V2_TUTORIAL_MARK_WEAPON, /* value: 1-5 */
     V2_TUTORIAL_MARK_MAGIC,  /* value: 1-4 */
+    V2_TUTORIAL_MARK_ITEM,   /* value: 1-4 */
     V2_TUTORIAL_MARK_DASH,
     V2_TUTORIAL_MARK_UNKNOWN /* a thing not found yet */
 } v2_tutorial_mark;
