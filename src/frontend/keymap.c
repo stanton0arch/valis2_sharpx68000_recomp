@@ -3,46 +3,50 @@
  */
 #include "frontend/keymap.h"
 
-v2_host_controls v2_keymap_control(SDL_Scancode scancode, SDL_Keycode key)
+/* What each slot of each action gives on the keyboard. */
+static const v2_host_controls k_actions[V2_ACTIONS][V2_BINDING_SLOTS] = {
+    [V2_ACTION_JUMP] = {V2_HOST_KEYPAD(8), V2_HOST_KEYPAD(8)},
+    [V2_ACTION_DOWN] = {V2_HOST_KEYPAD(2), V2_HOST_KEYPAD(2)},
+    [V2_ACTION_LEFT] = {V2_HOST_KEYPAD(4), V2_HOST_KEYPAD(4)},
+    [V2_ACTION_RIGHT] = {V2_HOST_KEYPAD(6), V2_HOST_KEYPAD(6)},
+    [V2_ACTION_ATTACK] = {V2_HOST_ATTACK, V2_HOST_ATTACK_2},
+    [V2_ACTION_MAGIC] = {V2_HOST_MAGIC, V2_HOST_MAGIC},
+    [V2_ACTION_EQUIPMENT] = {V2_HOST_EQUIPMENT, V2_HOST_EQUIPMENT},
+};
+
+v2_host_controls v2_keymap_control(const v2_bindings *b, SDL_Scancode scancode)
 {
-    if (key == SDLK_UNKNOWN && scancode >= SDL_SCANCODE_A && scancode <= SDL_SCANCODE_Z) {
-        key = SDLK_A + (SDL_Keycode)(scancode - SDL_SCANCODE_A);
+    v2_host_controls held = 0;
+    v2_action action;
+    unsigned slot;
+
+    if (v2_bindings_find_key(b, (unsigned)scancode, &action, &slot)) {
+        held = k_actions[action][slot];
+    } else {
+        switch (scancode) {
+        case SDL_SCANCODE_KP_1:
+            held = V2_HOST_KEYPAD(1);
+            break;
+        case SDL_SCANCODE_KP_3:
+            held = V2_HOST_KEYPAD(3);
+            break;
+        case SDL_SCANCODE_KP_5:
+            held = V2_HOST_KEYPAD(5);
+            break;
+        case SDL_SCANCODE_KP_7:
+            held = V2_HOST_KEYPAD(7);
+            break;
+        case SDL_SCANCODE_KP_9:
+            held = V2_HOST_KEYPAD(9);
+            break;
+        default:
+            break;
+        }
     }
-    if (key == SDLK_X) {
-        return V2_HOST_KEY_X;
+    if (scancode == SDL_SCANCODE_RETURN || scancode == SDL_SCANCODE_KP_ENTER) {
+        held |= V2_HOST_ENTER;
+    } else if (scancode == SDL_SCANCODE_SPACE) {
+        held |= V2_HOST_SPACE;
     }
-    if (key == SDLK_Z) {
-        return V2_HOST_KEY_Z;
-    }
-    switch (scancode) {
-    case SDL_SCANCODE_UP:
-    case SDL_SCANCODE_KP_8:
-        return V2_HOST_KEYPAD(8);
-    case SDL_SCANCODE_DOWN:
-    case SDL_SCANCODE_KP_2:
-        return V2_HOST_KEYPAD(2);
-    case SDL_SCANCODE_LEFT:
-    case SDL_SCANCODE_KP_4:
-        return V2_HOST_KEYPAD(4);
-    case SDL_SCANCODE_RIGHT:
-    case SDL_SCANCODE_KP_6:
-        return V2_HOST_KEYPAD(6);
-    case SDL_SCANCODE_KP_1:
-        return V2_HOST_KEYPAD(1);
-    case SDL_SCANCODE_KP_3:
-        return V2_HOST_KEYPAD(3);
-    case SDL_SCANCODE_KP_5:
-        return V2_HOST_KEYPAD(5);
-    case SDL_SCANCODE_KP_7:
-        return V2_HOST_KEYPAD(7);
-    case SDL_SCANCODE_KP_9:
-        return V2_HOST_KEYPAD(9);
-    case SDL_SCANCODE_RETURN:
-    case SDL_SCANCODE_KP_ENTER:
-        return V2_HOST_ENTER;
-    case SDL_SCANCODE_SPACE:
-        return V2_HOST_SPACE;
-    default:
-        return 0;
-    }
+    return held;
 }

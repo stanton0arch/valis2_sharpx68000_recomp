@@ -4,6 +4,7 @@
  * frontend/savestates.h, frontend/menu.h, frontend/controls.h,
  * frontend/blank.h, frontend/artwork.h).
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,6 +14,7 @@
 #include "frontend/blank.h"
 #include "frontend/controls.h"
 #include "frontend/games.h"
+#include "frontend/keymap.h"
 #include "frontend/menu.h"
 #include "frontend/savestates.h"
 #include "frontend/settings.h"
@@ -24,7 +26,7 @@ static void test_settings(void)
 {
     v2_settings s;
     v2_settings back;
-    char text[1024];
+    char text[4096];
     size_t length;
 
     v2_settings_default(&s);
@@ -40,8 +42,16 @@ static void test_settings(void)
     s.savestates = true;
     s.volume = 40;
     s.fullscreen = true;
+    v2_bindings_set_key(&s.controls, V2_ACTION_JUMP, 0, SDL_SCANCODE_K);
+    v2_bindings_set_button(&s.controls, V2_ACTION_ATTACK, 1, V2_PAD_LB);
+    v2_bindings_clear(&s.controls, V2_BINDING_KEYBOARD, V2_ACTION_MAGIC, 0);
     length = v2_settings_format(&s, text, sizeof text);
     CHECK(length > 0 && length < sizeof text);
+    CHECK(strstr(text, "keys_jump = \"14 96\"") != NULL);
+    CHECK(strstr(text, "keys_down = \"default\"") != NULL);
+    CHECK(strstr(text, "keys_magic = \"0 0\"") != NULL);
+    CHECK(strstr(text, "buttons_attack = \"b lb\"") != NULL);
+    CHECK(strstr(text, "buttons_jump = \"default\"") != NULL);
     CHECK(strstr(text, "subtitles") == NULL && strstr(text, "pause_inactive") == NULL);
     CHECK(strstr(text, "full_equipment") == NULL); /* a cheat of each game now */
     CHECK(strstr(text, "gameplay = \"classic\"") != NULL);
@@ -61,13 +71,31 @@ static void test_settings(void)
                                   "colour = \"blue\"\n"
                                   "gameplay = \"fast\"\n"
                                   "full_equipment = \"on\"\n"
-                                  "skip_opening = \"on\"\n";
+                                  "skip_opening = \"on\"\n"
+                                  "keys_jump = \"999 0\"\n"
+                                  "keys_down = \"41 0\"\n" /* Esc */
+                                  "keys_left = \"4\"\n"
+                                  "buttons_magic = \"q\"\n"
+                                  "buttons_attack = \"rt rt rt\"\n";
+        v2_settings defaults;
 
         v2_settings_default(&back);
         v2_settings_parse(&back, bad, sizeof bad - 1);
         CHECK_STR(back.language, "en");
         CHECK(back.volume == 100 && !back.fullscreen && back.skip_opening);
         CHECK(back.enhanced_gameplay);
+        v2_settings_default(&defaults);
+        CHECK(v2_bindings_equal(&back.controls, &defaults.controls));
+    }
+    /* A key chosen twice: kept where it was chosen, the defaults give it up. */
+    {
+        static const char twice[] = "keys_jump = \"44 0\"\n"; /* Space */
+
+        v2_settings_default(&back);
+        v2_settings_parse(&back, twice, sizeof twice - 1);
+        CHECK(back.controls.keys[V2_ACTION_JUMP][0] == SDL_SCANCODE_SPACE);
+        CHECK(back.controls.keys[V2_ACTION_ATTACK][0] == 0 &&
+              back.controls.keys[V2_ACTION_ATTACK][1] == SDL_SCANCODE_X);
     }
     /* A file of an earlier version, without the gameplay: the enhanced one. */
     {
@@ -314,8 +342,8 @@ static v2_menu_event press(v2_menu *m, v2_menu_key key, unsigned times)
 /* True when a line of the menu as text holds the words. */
 static bool menu_shows(const v2_menu *m, const char *words)
 {
-    char lines[12][V2_MENU_COLUMNS + 1];
-    const size_t count = v2_menu_text(m, lines, 12);
+    char lines[16][V2_MENU_COLUMNS + 1];
+    const size_t count = v2_menu_text(m, lines, 16);
 
     for (size_t i = 0; i < count; ++i) {
         if (strstr(lines[i], words) != NULL) {
@@ -372,12 +400,13 @@ static void test_menu_start(void)
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_QUIT); /* no question */
     CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_NONE);    /* nowhere to go back to */
 
-    /* The program's settings: the volume and the display only. */
+    /* The program's settings: the volume, the display, the controls. */
     v2_menu_open(&m, false, NULL);
     press(&m, V2_MENU_DOWN, 2);
     CHECK(menu_shows(&m, "> Settings"));
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
     CHECK(menu_shows(&m, "SETTINGS") && menu_shows(&m, "> Volume") && menu_shows(&m, "Display"));
+    CHECK(menu_shows(&m, "  Controls"));
     CHECK(!menu_shows(&m, "Gameplay") && !menu_shows(&m, "Language") && !menu_shows(&m, "Opening"));
     v2_menu_press(&m, V2_MENU_RIGHT);
     CHECK(s.volume == 100); /* no further */
@@ -543,6 +572,8 @@ static void test_menu_over_game(void)
     CHECK(v2_menu_press(&m, V2_MENU_RIGHT) == V2_MENU_EVENT_SETTINGS);
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(menu_shows(&m, "> Display"));
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Controls"));
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* back */
     CHECK(m.cursor == 1);                                            /* on "Settings" again */
@@ -846,101 +877,495 @@ static uint8_t pressed(unsigned bits)
 
 enum { X68_KEYPAD_2 = 0x4C, X68_KEYPAD_4 = 0x47, X68_KEYPAD_6 = 0x49, X68_KEYPAD_8 = 0x44 };
 
+/* A gamepad's buttons (bits 1 << v2_pad_button), its directions none. */
+static v2_host_controls pad(const v2_bindings *b, unsigned buttons)
+{
+    return v2_pad_controls(b, buttons, false, false, false, false);
+}
+
+#define BUTTON(p) (1u << (p))
+
+/* The key Enter as the keyboard gives it by default: the equipment screen, and Enter itself. */
+#define HOST_RETURN (V2_HOST_EQUIPMENT | V2_HOST_ENTER)
+
 static void test_controls_by_phase(void)
 {
+    v2_bindings b;
     v2_game_inputs in;
 
+    v2_bindings_default(&b);
     /* The action, on the keyboard: the keypad, attack, magic, Enter the equipment screen. */
-    v2_controls_map(V2_PHASE_ACT, V2_HOST_KEYPAD(8) | V2_HOST_KEYPAD(4) | V2_HOST_SPACE, &in);
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_KEYPAD(8) | V2_HOST_KEYPAD(4) | V2_HOST_ATTACK, &in);
     CHECK(in.keys[X68_KEYPAD_8] && in.keys[X68_KEYPAD_4] && in.keys[V2_X68_KEY_SPACE]);
     CHECK(keys_held(&in) == 3 && in.joystick == V2_JOY_IDLE);
-    v2_controls_map(V2_PHASE_ACT, V2_HOST_ENTER | V2_HOST_KEY_Z | V2_HOST_KEY_X, &in);
+    v2_controls_map(V2_PHASE_ACT, HOST_RETURN | V2_HOST_MAGIC | V2_HOST_ATTACK_2, &in);
     CHECK(in.keys[V2_X68_KEY_F1] && in.keys[V2_X68_KEY_Z] && in.keys[V2_X68_KEY_X]);
     CHECK(keys_held(&in) == 3); /* not RETURN, the magic key */
+    v2_controls_map(V2_PHASE_ACT, V2_HOST_ENTER | V2_HOST_SPACE, &in);
+    CHECK(keys_held(&in) == 0); /* the keys themselves: the scenes' */
     /* On a gamepad: A or LT jump (up), up too; B or RT attack, X or Y magic; Start F1. */
-    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_A | V2_HOST_PAD_RIGHT, &in);
+    v2_controls_map(V2_PHASE_ACT, pad(&b, BUTTON(V2_PAD_A)) | V2_HOST_PAD_RIGHT, &in);
     CHECK(in.joystick == pressed(V2_JOY_UP | V2_JOY_RIGHT) && keys_held(&in) == 0);
-    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_LT, &in);
+    v2_controls_map(V2_PHASE_ACT, pad(&b, BUTTON(V2_PAD_LT)), &in);
     CHECK(in.joystick == pressed(V2_JOY_UP));
-    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_UP, &in);
+    v2_controls_map(V2_PHASE_ACT, v2_pad_controls(&b, 0, true, false, false, false), &in);
     CHECK(in.joystick == pressed(V2_JOY_UP));
-    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_A | V2_HOST_PAD_DOWN, &in);
+    v2_controls_map(V2_PHASE_ACT, v2_pad_controls(&b, BUTTON(V2_PAD_A), false, true, false, false),
+                    &in);
     CHECK(in.joystick == V2_JOY_IDLE); /* up and down cancel each other */
-    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_B, &in);
+    v2_controls_map(V2_PHASE_ACT, pad(&b, BUTTON(V2_PAD_B)), &in);
     CHECK(in.joystick == pressed(V2_JOY_A));
-    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_RT | V2_HOST_PAD_Y, &in);
+    v2_controls_map(V2_PHASE_ACT, pad(&b, BUTTON(V2_PAD_RT) | BUTTON(V2_PAD_Y)), &in);
     CHECK(in.joystick == pressed(V2_JOY_A | V2_JOY_B));
-    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_X, &in);
+    v2_controls_map(V2_PHASE_ACT, pad(&b, BUTTON(V2_PAD_X)), &in);
     CHECK(in.joystick == pressed(V2_JOY_B));
-    v2_controls_map(V2_PHASE_ACT, V2_HOST_PAD_START, &in);
+    v2_controls_map(V2_PHASE_ACT, pad(&b, BUTTON(V2_PAD_START)), &in);
     CHECK(in.keys[V2_X68_KEY_F1] && keys_held(&in) == 1 && in.joystick == V2_JOY_IDLE);
+    v2_controls_map(
+        V2_PHASE_ACT,
+        pad(&b, BUTTON(V2_PAD_LB) | BUTTON(V2_PAD_RB) | BUTTON(V2_PAD_LS) | BUTTON(V2_PAD_RS)),
+        &in);
+    CHECK(keys_held(&in) == 0 && in.joystick == V2_JOY_IDLE); /* no action's by default */
 
-    /* The game's menus: Space or A choose, Z, Enter, B or Start go back (the magic key). */
-    v2_controls_map(V2_PHASE_MENU, V2_HOST_ENTER | V2_HOST_KEYPAD(2), &in);
+    /* The game's menus: attack or A choose, magic, Enter, B or Start go back (the magic key). */
+    v2_controls_map(V2_PHASE_MENU, HOST_RETURN | V2_HOST_KEYPAD(2), &in);
     CHECK(in.keys[V2_X68_KEY_RETURN] && in.keys[X68_KEYPAD_2] && keys_held(&in) == 2);
-    v2_controls_map(V2_PHASE_MENU, V2_HOST_PAD_A | V2_HOST_PAD_UP, &in);
+    v2_controls_map(V2_PHASE_MENU, pad(&b, BUTTON(V2_PAD_A)) | V2_HOST_PAD_UP, &in);
     CHECK(in.joystick == pressed(V2_JOY_A | V2_JOY_UP));
-    v2_controls_map(V2_PHASE_MENU, V2_HOST_PAD_START, &in);
+    v2_controls_map(V2_PHASE_MENU, pad(&b, BUTTON(V2_PAD_START)), &in);
     CHECK(in.joystick == pressed(V2_JOY_B) && keys_held(&in) == 0);
-    v2_controls_map(V2_PHASE_NEW_GAME, V2_HOST_PAD_B | V2_HOST_SPACE, &in);
+    v2_controls_map(V2_PHASE_NEW_GAME, pad(&b, BUTTON(V2_PAD_B)) | V2_HOST_ATTACK, &in);
     CHECK(in.joystick == pressed(V2_JOY_B) && in.keys[V2_X68_KEY_SPACE]);
-    v2_controls_map(V2_PHASE_NONE, V2_HOST_KEY_Z, &in);
+    v2_controls_map(V2_PHASE_NONE, V2_HOST_MAGIC, &in);
     CHECK(in.keys[V2_X68_KEY_Z] && keys_held(&in) == 1);
 
     /* The opening: Enter, A or Start skip it; nothing else goes through. */
-    v2_controls_map(
-        V2_PHASE_OPENING,
-        V2_HOST_ENTER | V2_HOST_SPACE | V2_HOST_KEYPAD(8) | V2_HOST_PAD_B | V2_HOST_PAD_UP, &in);
+    v2_controls_map(V2_PHASE_OPENING,
+                    HOST_RETURN | V2_HOST_SPACE | V2_HOST_ATTACK | V2_HOST_KEYPAD(8) |
+                        pad(&b, BUTTON(V2_PAD_B)) | V2_HOST_PAD_UP,
+                    &in);
     CHECK(in.keys[V2_X68_KEY_RETURN] && keys_held(&in) == 1 && in.joystick == V2_JOY_IDLE);
-    v2_controls_map(V2_PHASE_OPENING, V2_HOST_PAD_A, &in);
+    v2_controls_map(V2_PHASE_OPENING, pad(&b, BUTTON(V2_PAD_A)), &in);
     CHECK(in.joystick == pressed(V2_JOY_B));
-    v2_controls_map(V2_PHASE_OPENING, V2_HOST_PAD_START, &in);
+    v2_controls_map(V2_PHASE_OPENING, pad(&b, BUTTON(V2_PAD_START)), &in);
     CHECK(in.joystick == pressed(V2_JOY_B));
     /* A cutscene: Enter, B or Start skip it (the magic key); Z or A do nothing. */
-    v2_controls_map(V2_PHASE_CUTSCENE, V2_HOST_PAD_A | V2_HOST_KEY_Z, &in);
+    v2_controls_map(V2_PHASE_CUTSCENE, pad(&b, BUTTON(V2_PAD_A)) | V2_HOST_MAGIC, &in);
     CHECK(keys_held(&in) == 0 && in.joystick == V2_JOY_IDLE);
-    v2_controls_map(V2_PHASE_CUTSCENE, V2_HOST_PAD_B, &in);
+    v2_controls_map(V2_PHASE_CUTSCENE, pad(&b, BUTTON(V2_PAD_B)), &in);
     CHECK(in.joystick == pressed(V2_JOY_B));
-    v2_controls_map(V2_PHASE_CUTSCENE, V2_HOST_ENTER | V2_HOST_PAD_START, &in);
+    v2_controls_map(V2_PHASE_CUTSCENE, HOST_RETURN | pad(&b, BUTTON(V2_PAD_START)), &in);
     CHECK(in.keys[V2_X68_KEY_RETURN] && in.joystick == pressed(V2_JOY_B));
     /* A visual scene: Enter, B or Start leave it (trigger A); Space or A go on (trigger B). */
-    v2_controls_map(V2_PHASE_VISUAL, V2_HOST_ENTER | V2_HOST_SPACE | V2_HOST_KEY_X, &in);
+    v2_controls_map(V2_PHASE_VISUAL, HOST_RETURN | V2_HOST_SPACE | V2_HOST_ATTACK_2, &in);
     CHECK(in.keys[V2_X68_KEY_RETURN] && in.keys[V2_X68_KEY_SPACE] && keys_held(&in) == 2);
-    v2_controls_map(V2_PHASE_VISUAL, V2_HOST_PAD_B, &in);
+    v2_controls_map(V2_PHASE_VISUAL, pad(&b, BUTTON(V2_PAD_B)), &in);
     CHECK(in.joystick == pressed(V2_JOY_A));
-    v2_controls_map(V2_PHASE_VISUAL, V2_HOST_PAD_START, &in);
+    v2_controls_map(V2_PHASE_VISUAL, pad(&b, BUTTON(V2_PAD_START)), &in);
     CHECK(in.joystick == pressed(V2_JOY_A));
-    v2_controls_map(V2_PHASE_VISUAL, V2_HOST_PAD_A | V2_HOST_PAD_LEFT, &in);
+    v2_controls_map(V2_PHASE_VISUAL, pad(&b, BUTTON(V2_PAD_A)) | V2_HOST_PAD_LEFT, &in);
     CHECK(in.joystick == pressed(V2_JOY_B));
+
+    /*
+     * Buttons chosen: the jump on B (A then free), magic on LB too; in the action only, the
+     * game's menus and scenes keep the gamepad's own buttons.
+     */
+    v2_bindings_set_button(&b, V2_ACTION_JUMP, 0, V2_PAD_B);
+    v2_bindings_set_button(&b, V2_ACTION_MAGIC, 1, V2_PAD_LB);
+    v2_controls_map(V2_PHASE_ACT, pad(&b, BUTTON(V2_PAD_B)), &in);
+    CHECK(in.joystick == pressed(V2_JOY_UP));
+    v2_controls_map(V2_PHASE_ACT, pad(&b, BUTTON(V2_PAD_A) | BUTTON(V2_PAD_Y)), &in);
+    CHECK(in.joystick == V2_JOY_IDLE); /* A: nothing; Y: magic no longer */
+    v2_controls_map(V2_PHASE_ACT, pad(&b, BUTTON(V2_PAD_LB)), &in);
+    CHECK(in.joystick == pressed(V2_JOY_B));
+    v2_controls_map(V2_PHASE_MENU, pad(&b, BUTTON(V2_PAD_B)), &in);
+    CHECK(in.joystick == pressed(V2_JOY_B)); /* back */
+    v2_controls_map(V2_PHASE_MENU, pad(&b, BUTTON(V2_PAD_A)), &in);
+    CHECK(in.joystick == pressed(V2_JOY_A)); /* choose */
+    v2_controls_map(V2_PHASE_MENU, pad(&b, BUTTON(V2_PAD_LB)), &in);
+    CHECK(in.joystick == V2_JOY_IDLE);
+    /* A direction on a button: never held back, as the D-pad. */
+    v2_bindings_set_button(&b, V2_ACTION_LEFT, 0, V2_PAD_RB);
+    v2_controls_map(V2_PHASE_ACT, pad(&b, BUTTON(V2_PAD_RB)), &in);
+    CHECK(in.joystick == pressed(V2_JOY_LEFT));
+    CHECK((pad(&b, BUTTON(V2_PAD_RB)) & ~(v2_host_controls)V2_HOST_DIRECTIONS) == 0);
 }
 
 static void test_controls_held_back(void)
 {
+    v2_bindings b;
     v2_game_inputs in;
     v2_controls c;
 
+    v2_bindings_default(&b);
     v2_controls_init(&c);
     CHECK(!v2_controls_update(&c, V2_PHASE_NONE, 0, &in));
     /* A direction held as the phase changes keeps going. */
     CHECK(v2_controls_update(&c, V2_PHASE_ACT, V2_HOST_KEYPAD(6), &in));
     CHECK(in.keys[X68_KEYPAD_6]);
-    v2_controls_update(&c, V2_PHASE_ACT, V2_HOST_KEYPAD(6) | V2_HOST_ENTER, &in);
+    v2_controls_update(&c, V2_PHASE_ACT, V2_HOST_KEYPAD(6) | HOST_RETURN, &in);
     CHECK(in.keys[V2_X68_KEY_F1]);
     /* Enter opened the equipment screen: held, it does not leave it. */
-    CHECK(v2_controls_update(&c, V2_PHASE_MENU, V2_HOST_KEYPAD(6) | V2_HOST_ENTER, &in));
+    CHECK(v2_controls_update(&c, V2_PHASE_MENU, V2_HOST_KEYPAD(6) | HOST_RETURN, &in));
     CHECK(!in.keys[V2_X68_KEY_RETURN] && in.keys[X68_KEYPAD_6]);
-    CHECK(!v2_controls_update(&c, V2_PHASE_MENU, V2_HOST_ENTER, &in));
+    CHECK(!v2_controls_update(&c, V2_PHASE_MENU, HOST_RETURN, &in));
     CHECK(!in.keys[V2_X68_KEY_RETURN]);
     v2_controls_update(&c, V2_PHASE_MENU, 0, &in);
-    v2_controls_update(&c, V2_PHASE_MENU, V2_HOST_ENTER, &in);
+    v2_controls_update(&c, V2_PHASE_MENU, HOST_RETURN, &in);
     CHECK(in.keys[V2_X68_KEY_RETURN]); /* pressed again */
     /* The program's menu closing: what the gamepad holds waits, but its directions. */
-    v2_controls_hold_back(&c, V2_HOST_PAD_B | V2_HOST_PAD_LEFT);
-    v2_controls_update(&c, V2_PHASE_MENU, V2_HOST_PAD_B | V2_HOST_PAD_LEFT, &in);
+    v2_controls_hold_back(&c, pad(&b, BUTTON(V2_PAD_B)) | V2_HOST_PAD_LEFT);
+    v2_controls_update(&c, V2_PHASE_MENU, pad(&b, BUTTON(V2_PAD_B)) | V2_HOST_PAD_LEFT, &in);
     CHECK(in.joystick == pressed(V2_JOY_LEFT));
     v2_controls_update(&c, V2_PHASE_MENU, 0, &in);
-    v2_controls_update(&c, V2_PHASE_MENU, V2_HOST_PAD_B, &in);
+    v2_controls_update(&c, V2_PHASE_MENU, pad(&b, BUTTON(V2_PAD_B)), &in);
     CHECK(in.joystick == pressed(V2_JOY_B));
+}
+
+/*
+ * The controls as version 0.44.0 gave them, before Yuko's keys and buttons
+ * could be chosen: with the defaults, the game must be given the same.
+ */
+enum {
+    OLD_ENTER = 1u << 9,
+    OLD_SPACE = 1u << 10,
+    OLD_KEY_X = 1u << 11,
+    OLD_KEY_Z = 1u << 12,
+    OLD_PAD_UP = 1u << 13,
+    OLD_PAD_DOWN = 1u << 14,
+    OLD_PAD_LEFT = 1u << 15,
+    OLD_PAD_RIGHT = 1u << 16,
+    OLD_PAD_A = 1u << 17,
+    OLD_PAD_B = 1u << 18,
+    OLD_PAD_X = 1u << 19,
+    OLD_PAD_Y = 1u << 20,
+    OLD_PAD_LT = 1u << 21,
+    OLD_PAD_RT = 1u << 22,
+    OLD_PAD_START = 1u << 23,
+    OLD_DIRECTIONS = 0x1FFu | OLD_PAD_UP | OLD_PAD_DOWN | OLD_PAD_LEFT | OLD_PAD_RIGHT
+};
+
+/* A key as 0.44.0 read it: x and z, where the layout has the letters. */
+static uint32_t old_key(unsigned scancode, unsigned x, unsigned z)
+{
+    if (scancode == x) {
+        return OLD_KEY_X;
+    }
+    if (scancode == z) {
+        return OLD_KEY_Z;
+    }
+    switch (scancode) {
+    case SDL_SCANCODE_UP:
+    case SDL_SCANCODE_KP_8:
+        return 1u << 7;
+    case SDL_SCANCODE_DOWN:
+    case SDL_SCANCODE_KP_2:
+        return 1u << 1;
+    case SDL_SCANCODE_LEFT:
+    case SDL_SCANCODE_KP_4:
+        return 1u << 3;
+    case SDL_SCANCODE_RIGHT:
+    case SDL_SCANCODE_KP_6:
+        return 1u << 5;
+    case SDL_SCANCODE_KP_1:
+        return 1u << 0;
+    case SDL_SCANCODE_KP_3:
+        return 1u << 2;
+    case SDL_SCANCODE_KP_5:
+        return 1u << 4;
+    case SDL_SCANCODE_KP_7:
+        return 1u << 6;
+    case SDL_SCANCODE_KP_9:
+        return 1u << 8;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER:
+        return OLD_ENTER;
+    case SDL_SCANCODE_SPACE:
+        return OLD_SPACE;
+    default:
+        return 0;
+    }
+}
+
+/* A gamepad as 0.44.0 read it (the shoulder buttons and the sticks pressed: the program's or none).
+ */
+static uint32_t old_pad(unsigned buttons, unsigned directions)
+{
+    static const uint32_t k_old[V2_PAD_BUTTONS] = {
+        [V2_PAD_A] = OLD_PAD_A,         [V2_PAD_B] = OLD_PAD_B,   [V2_PAD_X] = OLD_PAD_X,
+        [V2_PAD_Y] = OLD_PAD_Y,         [V2_PAD_LT] = OLD_PAD_LT, [V2_PAD_RT] = OLD_PAD_RT,
+        [V2_PAD_START] = OLD_PAD_START,
+    };
+    uint32_t held = 0;
+
+    for (unsigned p = 0; p < V2_PAD_BUTTONS; ++p) {
+        held |= (buttons & BUTTON(p)) != 0 ? k_old[p] : 0;
+    }
+    held |= (directions & 1u) != 0 ? OLD_PAD_UP : 0;
+    held |= (directions & 2u) != 0 ? OLD_PAD_DOWN : 0;
+    held |= (directions & 4u) != 0 ? OLD_PAD_LEFT : 0;
+    held |= (directions & 8u) != 0 ? OLD_PAD_RIGHT : 0;
+    return held;
+}
+
+static uint8_t old_joystick(uint32_t held, bool directions, bool up, bool trigger_a, bool trigger_b)
+{
+    if (!directions) {
+        return v2_joy_port_byte(false, false, false, false, 0, 0, trigger_a, trigger_b);
+    }
+    return v2_joy_port_byte((held & OLD_PAD_UP) != 0 || up, (held & OLD_PAD_DOWN) != 0,
+                            (held & OLD_PAD_LEFT) != 0, (held & OLD_PAD_RIGHT) != 0, 0, 0,
+                            trigger_a, trigger_b);
+}
+
+static void old_map(v2_phase phase, uint32_t held, v2_game_inputs *out)
+{
+    static const uint8_t k_keypad[9] = {0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49, 0x43, 0x44, 0x45};
+    const bool enter = (held & OLD_ENTER) != 0;
+    const bool start = (held & OLD_PAD_START) != 0;
+    const bool keyboard = phase == V2_PHASE_ACT || phase == V2_PHASE_NONE ||
+                          phase == V2_PHASE_NEW_GAME || phase == V2_PHASE_MENU;
+
+    memset(out->keys, 0, sizeof out->keys);
+    if (keyboard) {
+        for (unsigned d = 0; d < 9; ++d) {
+            out->keys[k_keypad[d]] = (held & (1u << d)) != 0;
+        }
+        out->keys[V2_X68_KEY_SPACE] = (held & OLD_SPACE) != 0;
+        out->keys[V2_X68_KEY_X] = (held & OLD_KEY_X) != 0;
+        out->keys[V2_X68_KEY_Z] = (held & OLD_KEY_Z) != 0;
+    }
+    switch (phase) {
+    case V2_PHASE_ACT:
+        out->keys[V2_X68_KEY_F1] = enter || start;
+        out->joystick = old_joystick(held, true, (held & (OLD_PAD_A | OLD_PAD_LT)) != 0,
+                                     (held & (OLD_PAD_B | OLD_PAD_RT)) != 0,
+                                     (held & (OLD_PAD_X | OLD_PAD_Y)) != 0);
+        break;
+    case V2_PHASE_OPENING:
+        out->keys[V2_X68_KEY_RETURN] = enter;
+        out->joystick = old_joystick(held, false, false, false, (held & OLD_PAD_A) != 0 || start);
+        break;
+    case V2_PHASE_CUTSCENE:
+        out->keys[V2_X68_KEY_RETURN] = enter;
+        out->joystick = old_joystick(held, false, false, false, (held & OLD_PAD_B) != 0 || start);
+        break;
+    case V2_PHASE_VISUAL:
+        out->keys[V2_X68_KEY_RETURN] = enter;
+        out->keys[V2_X68_KEY_SPACE] = (held & OLD_SPACE) != 0;
+        out->joystick = old_joystick(held, false, false, (held & OLD_PAD_B) != 0 || start,
+                                     (held & OLD_PAD_A) != 0);
+        break;
+    default:
+        out->keys[V2_X68_KEY_RETURN] = enter;
+        out->joystick = old_joystick(held, true, false, (held & (OLD_PAD_A | OLD_PAD_RT)) != 0,
+                                     (held & (OLD_PAD_B | OLD_PAD_X | OLD_PAD_Y)) != 0 || start);
+        break;
+    }
+}
+
+static bool same_inputs(const v2_game_inputs *a, const v2_game_inputs *b)
+{
+    return memcmp(a->keys, b->keys, sizeof a->keys) == 0 && a->joystick == b->joystick;
+}
+
+/* The phases the controls are given for. */
+static const v2_phase k_phases[] = {V2_PHASE_NONE,     V2_PHASE_OPENING, V2_PHASE_CUTSCENE,
+                                    V2_PHASE_NEW_GAME, V2_PHASE_MENU,    V2_PHASE_ACT,
+                                    V2_PHASE_VISUAL};
+
+static void test_controls_as_before(void)
+{
+    /* QWERTY, AZERTY (Z where QWERTY has W), QWERTZ (Z where it has Y). */
+    static const unsigned k_layouts[][2] = {{SDL_SCANCODE_X, SDL_SCANCODE_Z},
+                                            {SDL_SCANCODE_X, SDL_SCANCODE_W},
+                                            {SDL_SCANCODE_X, SDL_SCANCODE_Y}};
+    unsigned differ = 0;
+    unsigned compared = 0;
+    v2_bindings b;
+    v2_game_inputs now;
+    v2_game_inputs before;
+
+    for (size_t l = 0; l < SDL_arraysize(k_layouts); ++l) {
+        const unsigned x = k_layouts[l][0];
+        const unsigned z = k_layouts[l][1];
+        const unsigned keys[6] = {
+            SDL_SCANCODE_UP, SDL_SCANCODE_KP_7, SDL_SCANCODE_SPACE, SDL_SCANCODE_RETURN, x, z};
+
+        v2_bindings_default(&b);
+        v2_bindings_set_layout(&b, x, z);
+        for (size_t p = 0; p < SDL_arraysize(k_phases); ++p) {
+            /* Every key alone. */
+            for (unsigned sc = 0; sc < SDL_SCANCODE_COUNT; ++sc) {
+                v2_controls_map(k_phases[p], v2_keymap_control(&b, (SDL_Scancode)sc), &now);
+                old_map(k_phases[p], old_key(sc, x, z), &before);
+                differ += same_inputs(&now, &before) ? 0u : 1u;
+                ++compared;
+            }
+            /* Keys together, held back when the phase changes or not. */
+            for (unsigned first = 0; first < 64; ++first) {
+                for (unsigned then = 0; then < 64; ++then) {
+                    v2_host_controls held_first = 0;
+                    v2_host_controls held_then = 0;
+                    uint32_t old_first = 0;
+                    uint32_t old_then = 0;
+                    uint32_t old_waiting;
+                    v2_controls c;
+
+                    for (unsigned k = 0; k < 6; ++k) {
+                        if (first & (1u << k)) {
+                            held_first |= v2_keymap_control(&b, (SDL_Scancode)keys[k]);
+                            old_first |= old_key(keys[k], x, z);
+                        }
+                        if (then & (1u << k)) {
+                            held_then |= v2_keymap_control(&b, (SDL_Scancode)keys[k]);
+                            old_then |= old_key(keys[k], x, z);
+                        }
+                    }
+                    v2_controls_init(&c);
+                    c.phase = k_phases[p];
+                    v2_controls_hold_back(&c, held_first);
+                    v2_controls_update(&c, k_phases[p], held_then, &now);
+                    old_waiting = old_first & ~(uint32_t)OLD_DIRECTIONS & old_then;
+                    old_map(k_phases[p], old_then & ~old_waiting, &before);
+                    differ += same_inputs(&now, &before) ? 0u : 1u;
+                    ++compared;
+                }
+            }
+        }
+    }
+    /* The gamepads: every set of buttons with every set of directions, in every phase. */
+    v2_bindings_default(&b);
+    for (size_t p = 0; p < SDL_arraysize(k_phases); ++p) {
+        for (unsigned buttons = 0; buttons < BUTTON(V2_PAD_BUTTONS); buttons += 2u) {
+            for (unsigned directions = 0; directions < 16; ++directions) {
+                v2_controls_map(k_phases[p],
+                                v2_pad_controls(&b, buttons, (directions & 1u) != 0,
+                                                (directions & 2u) != 0, (directions & 4u) != 0,
+                                                (directions & 8u) != 0),
+                                &now);
+                old_map(k_phases[p], old_pad(buttons, directions), &before);
+                differ += same_inputs(&now, &before) ? 0u : 1u;
+                ++compared;
+            }
+        }
+        /* Held back: A, B, Y, LT, Start, LB and up, at the menu's closing, then held or let go. */
+        for (unsigned first = 0; first < 128; ++first) {
+            for (unsigned then = 0; then < 128; ++then) {
+                static const unsigned k_buttons[6] = {V2_PAD_A,  V2_PAD_B,     V2_PAD_Y,
+                                                      V2_PAD_LT, V2_PAD_START, V2_PAD_LB};
+                unsigned buttons_first = 0;
+                unsigned buttons_then = 0;
+                uint32_t old_waiting;
+                v2_controls c;
+
+                for (unsigned k = 0; k < 6; ++k) {
+                    buttons_first |= (first & (1u << k)) != 0 ? BUTTON(k_buttons[k]) : 0u;
+                    buttons_then |= (then & (1u << k)) != 0 ? BUTTON(k_buttons[k]) : 0u;
+                }
+                v2_controls_init(&c);
+                c.phase = k_phases[p];
+                v2_controls_hold_back(&c, v2_pad_controls(&b, buttons_first, (first & 64u) != 0,
+                                                          false, false, false));
+                v2_controls_update(
+                    &c, k_phases[p],
+                    v2_pad_controls(&b, buttons_then, (then & 64u) != 0, false, false, false),
+                    &now);
+                old_waiting = old_pad(buttons_first, first >> 6) & ~(uint32_t)OLD_DIRECTIONS &
+                              old_pad(buttons_then, then >> 6);
+                old_map(k_phases[p], old_pad(buttons_then, then >> 6) & ~old_waiting, &before);
+                differ += same_inputs(&now, &before) ? 0u : 1u;
+                ++compared;
+            }
+        }
+    }
+    CHECK(compared > 200000u);
+    CHECK(differ == 0);
+}
+
+static void test_bindings(void)
+{
+    v2_bindings b;
+    v2_bindings azerty;
+    v2_binding_change change;
+    v2_action action;
+    unsigned slot;
+
+    /* The defaults: today's keys and buttons. */
+    v2_bindings_default(&b);
+    CHECK(b.keys[V2_ACTION_JUMP][0] == SDL_SCANCODE_UP &&
+          b.keys[V2_ACTION_JUMP][1] == SDL_SCANCODE_KP_8);
+    CHECK(b.keys[V2_ACTION_ATTACK][0] == SDL_SCANCODE_SPACE &&
+          b.keys[V2_ACTION_ATTACK][1] == SDL_SCANCODE_X);
+    CHECK(b.keys[V2_ACTION_MAGIC][0] == SDL_SCANCODE_Z && b.keys[V2_ACTION_MAGIC][1] == 0);
+    CHECK(b.keys[V2_ACTION_EQUIPMENT][0] == SDL_SCANCODE_RETURN &&
+          b.keys[V2_ACTION_EQUIPMENT][1] == SDL_SCANCODE_KP_ENTER);
+    CHECK(b.buttons[V2_ACTION_JUMP][0] == V2_PAD_A && b.buttons[V2_ACTION_JUMP][1] == V2_PAD_LT);
+    CHECK(b.buttons[V2_ACTION_ATTACK][0] == V2_PAD_B &&
+          b.buttons[V2_ACTION_ATTACK][1] == V2_PAD_RT);
+    CHECK(b.buttons[V2_ACTION_MAGIC][0] == V2_PAD_X && b.buttons[V2_ACTION_MAGIC][1] == V2_PAD_Y);
+    CHECK(b.buttons[V2_ACTION_EQUIPMENT][0] == V2_PAD_START);
+    CHECK(v2_bindings_empty(&b, V2_BINDING_GAMEPAD, V2_ACTION_DOWN));
+    CHECK_STR(v2_action_name(V2_ACTION_EQUIPMENT), "Equipment");
+    CHECK_STR(v2_pad_button_name(V2_PAD_START), "Start");
+    CHECK_STR(v2_pad_button_name(V2_PAD_NONE), "-");
+    CHECK(v2_bindings_find_key(&b, SDL_SCANCODE_KP_ENTER, &action, &slot) &&
+          action == V2_ACTION_EQUIPMENT && slot == 1);
+    CHECK(!v2_bindings_find_key(&b, SDL_SCANCODE_W, &action, &slot));
+    CHECK(v2_bindings_find_button(&b, V2_PAD_Y, &action, &slot) && action == V2_ACTION_MAGIC);
+    CHECK(!v2_bindings_find_button(&b, V2_PAD_LB, &action, &slot));
+    CHECK(v2_bindings_key_refused(SDL_SCANCODE_ESCAPE) &&
+          v2_bindings_key_refused(SDL_SCANCODE_LGUI));
+    CHECK(!v2_bindings_key_refused(SDL_SCANCODE_TAB));
+    CHECK(v2_bindings_button_use(V2_PAD_RB) != NULL && v2_bindings_button_use(V2_PAD_A) == NULL);
+
+    /* The layout moves the defaults of X and Z only. */
+    v2_bindings_set_layout(&b, SDL_SCANCODE_X, SDL_SCANCODE_W);
+    CHECK(b.keys[V2_ACTION_MAGIC][0] == SDL_SCANCODE_W);
+    azerty = b;
+
+    /* A key taken from another action; that one keeps the rest, chosen as it is now. */
+    change = v2_bindings_set_key(&b, V2_ACTION_MAGIC, 1, SDL_SCANCODE_SPACE);
+    CHECK(change.changed && change.taken && change.taken_from == V2_ACTION_ATTACK);
+    CHECK(!change.left_empty);
+    CHECK(b.keys[V2_ACTION_ATTACK][0] == 0 && b.keys[V2_ACTION_ATTACK][1] == SDL_SCANCODE_X);
+    CHECK(b.keys_chosen[V2_ACTION_ATTACK] && b.keys_chosen[V2_ACTION_MAGIC]);
+    CHECK(!v2_bindings_equal(&b, &azerty));
+    /* Chosen keys do not follow the layout any more. */
+    v2_bindings_set_layout(&b, SDL_SCANCODE_X, SDL_SCANCODE_Z);
+    CHECK(b.keys[V2_ACTION_MAGIC][0] == SDL_SCANCODE_W);
+    CHECK(b.keys[V2_ACTION_ATTACK][1] == SDL_SCANCODE_X);
+    v2_bindings_set_layout(&b, SDL_SCANCODE_X, SDL_SCANCODE_W);
+    /* Its last key taken: the action is left without one. */
+    change = v2_bindings_set_key(&b, V2_ACTION_JUMP, 0, SDL_SCANCODE_X);
+    CHECK(change.changed && change.taken_from == V2_ACTION_ATTACK && change.left_empty);
+    CHECK(v2_bindings_empty(&b, V2_BINDING_KEYBOARD, V2_ACTION_ATTACK));
+    /* Moved within an action: from one slot to the other. */
+    change = v2_bindings_set_key(&b, V2_ACTION_JUMP, 1, SDL_SCANCODE_X);
+    CHECK(change.changed && change.taken && change.taken_from == V2_ACTION_JUMP);
+    CHECK(b.keys[V2_ACTION_JUMP][0] == 0 && b.keys[V2_ACTION_JUMP][1] == SDL_SCANCODE_X);
+    /* Nothing for a key refused, or the one the slot has. */
+    CHECK(!v2_bindings_set_key(&b, V2_ACTION_JUMP, 0, SDL_SCANCODE_ESCAPE).changed);
+    CHECK(!v2_bindings_set_key(&b, V2_ACTION_JUMP, 1, SDL_SCANCODE_X).changed);
+    CHECK(!v2_bindings_set_key(&b, V2_ACTIONS, 0, SDL_SCANCODE_K).changed);
+
+    /* Buttons. */
+    change = v2_bindings_set_button(&b, V2_ACTION_ATTACK, 0, V2_PAD_A);
+    CHECK(change.changed && change.taken_from == V2_ACTION_JUMP && !change.left_empty);
+    CHECK(b.buttons[V2_ACTION_JUMP][0] == V2_PAD_NONE && b.buttons[V2_ACTION_JUMP][1] == V2_PAD_LT);
+    change = v2_bindings_set_button(&b, V2_ACTION_DOWN, 0, V2_PAD_LB);
+    CHECK(change.changed && !change.taken);
+    CHECK(!v2_bindings_set_button(&b, V2_ACTION_DOWN, 1, V2_PAD_NONE).changed);
+    CHECK(v2_bindings_clear(&b, V2_BINDING_GAMEPAD, V2_ACTION_DOWN, 0));
+    CHECK(!v2_bindings_clear(&b, V2_BINDING_GAMEPAD, V2_ACTION_DOWN, 0));
+    CHECK(v2_bindings_clear(&b, V2_BINDING_KEYBOARD, V2_ACTION_EQUIPMENT, 1));
+    CHECK(b.keys[V2_ACTION_EQUIPMENT][0] == SDL_SCANCODE_RETURN &&
+          b.keys_chosen[V2_ACTION_EQUIPMENT]);
+
+    /* All back to their defaults, the layout kept. */
+    v2_bindings_reset(&b);
+    CHECK(v2_bindings_equal(&b, &azerty));
+    CHECK(b.keys[V2_ACTION_MAGIC][0] == SDL_SCANCODE_W);
 }
 
 static void test_blank(void)
@@ -1495,6 +1920,215 @@ static void test_menu_savestates(void)
     free(pixels);
 }
 
+/* Names of a few keys, as the host would give them; none for the others. */
+static void fake_key_name(unsigned scancode, char *out, size_t capacity)
+{
+    const char *name = "";
+
+    switch (scancode) {
+    case SDL_SCANCODE_UP:
+        name = "Up";
+        break;
+    case SDL_SCANCODE_KP_8:
+        name = "Keypad 8";
+        break;
+    case SDL_SCANCODE_SPACE:
+        name = "Space";
+        break;
+    case SDL_SCANCODE_TAB:
+        name = "Tab";
+        break;
+    case SDL_SCANCODE_ESCAPE:
+        name = "Escape";
+        break;
+    case SDL_SCANCODE_RETURN:
+        name = "Enter";
+        break;
+    default:
+        break;
+    }
+    snprintf(out, capacity, "%s", name);
+}
+
+static const char *fake_key_use(unsigned scancode)
+{
+    return scancode == SDL_SCANCODE_TAB ? "no longer runs the game fast" : NULL;
+}
+
+static void test_menu_controls(void)
+{
+    v2_settings s;
+    v2_menu m;
+    v2_game game;
+    v2_menu_place place;
+    uint8_t *cgrom = calloc(1, V2_CGROM_IMAGE_SIZE);
+    uint32_t *pixels = calloc((size_t)V2_MENU_WIDTH * V2_MENU_HEIGHT, sizeof *pixels);
+
+    v2_settings_default(&s);
+    v2_menu_init(&m, &s, "1.0");
+    v2_menu_set_key_names(&m, fake_key_name, fake_key_use);
+    v2_menu_set_artwork(&m, 907, 1068);
+    v2_game_default(&game);
+
+    /* From the start menu's settings: "Controls" under the display. */
+    v2_menu_open(&m, false, NULL);
+    press(&m, V2_MENU_DOWN, 2);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    press(&m, V2_MENU_DOWN, 2);
+    CHECK(menu_shows(&m, "> Controls"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "CONTROLS") && menu_shows(&m, "KEYBOARD") && menu_shows(&m, "GAMEPAD"));
+    CHECK(menu_shows(&m, "> Jump      [Up]           Keypad 8      A      LT"));
+    CHECK(menu_shows(&m, "  Attack     Space         Key 27        B      RT"));
+    CHECK(menu_shows(&m, "  Down       Key 81        Key 90        -      -"));
+    CHECK(menu_shows(&m, "Reset to defaults") && menu_shows(&m, "Enter / A: change"));
+    CHECK(!v2_menu_artwork_place(&m, &place));
+    /* Through the cells: four columns, the lines round. */
+    press(&m, V2_MENU_RIGHT, 5);
+    CHECK(m.controls_column == 3 &&
+          menu_shows(&m, "> Jump       Up            Keypad 8      A     [LT]"));
+    press(&m, V2_MENU_LEFT, 5);
+    CHECK(m.controls_column == 0);
+    v2_menu_press(&m, V2_MENU_UP);
+    CHECK(menu_shows(&m, "> Back") && menu_shows(&m, "Enter / A: choose"));
+    v2_menu_press(&m, V2_MENU_DOWN);
+
+    /* A key given: Space, taken from the attack. */
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(v2_menu_waiting(&m) == V2_MENU_WAIT_KEY && menu_shows(&m, "[...]"));
+    CHECK(menu_shows(&m, "Esc: keep the key it has"));
+    CHECK(v2_menu_take_key(&m, SDL_SCANCODE_SPACE) == V2_MENU_EVENT_CONTROLS);
+    CHECK(v2_menu_waiting(&m) == V2_MENU_WAIT_NONE);
+    CHECK(s.controls.keys[V2_ACTION_JUMP][0] == SDL_SCANCODE_SPACE);
+    CHECK(s.controls.keys[V2_ACTION_ATTACK][0] == 0);
+    CHECK(menu_shows(&m, "Space: taken from Attack"));
+    /* The same key again: nothing; a key the program keeps: refused. */
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_take_key(&m, SDL_SCANCODE_SPACE) == V2_MENU_EVENT_NONE);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_take_key(&m, SDL_SCANCODE_ESCAPE) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "Escape cannot be given to Yuko"));
+    /* A key of the program's: it loses its use. */
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_take_key(&m, SDL_SCANCODE_TAB) == V2_MENU_EVENT_CONTROLS);
+    CHECK(menu_shows(&m, "Tab no longer runs the game fast"));
+    /* Given up: by the host, or by a key of the menu. */
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    v2_menu_stop_waiting(&m);
+    CHECK(v2_menu_waiting(&m) == V2_MENU_WAIT_NONE &&
+          s.controls.keys[V2_ACTION_JUMP][1] == SDL_SCANCODE_TAB);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_press(&m, V2_MENU_DOWN) == V2_MENU_EVENT_NONE && m.cursor == 0);
+    CHECK(v2_menu_waiting(&m) == V2_MENU_WAIT_NONE);
+    /* A button awaited takes no key. */
+    press(&m, V2_MENU_RIGHT, 1);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_waiting(&m) == V2_MENU_WAIT_BUTTON && menu_shows(&m, "Back: keep the button"));
+    CHECK(v2_menu_take_key(&m, SDL_SCANCODE_K) == V2_MENU_EVENT_NONE);
+    CHECK(v2_menu_waiting(&m) == V2_MENU_WAIT_NONE);
+    /* Buttons: the D-pad refused; LB taken from the savestates. */
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_take_button(&m, V2_PAD_NONE) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "The D-pad and the left stick always move Yuko"));
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_take_button(&m, V2_PAD_LB) == V2_MENU_EVENT_CONTROLS);
+    CHECK(s.controls.buttons[V2_ACTION_JUMP][0] == V2_PAD_LB);
+    CHECK(menu_shows(&m, "LB no longer opens the savestates"));
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_take_button(&m, V2_PAD_X) == V2_MENU_EVENT_CONTROLS);
+    CHECK(menu_shows(&m, "X: taken from Magic") &&
+          s.controls.buttons[V2_ACTION_MAGIC][0] == V2_PAD_NONE);
+
+    /* Emptied cells: the keyboard tells when an action has no key left. */
+    press(&m, V2_MENU_LEFT, 3);
+    CHECK(v2_menu_press(&m, V2_MENU_DELETE) == V2_MENU_EVENT_CONTROLS);
+    CHECK(!menu_shows(&m, "no key left"));
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK(v2_menu_press(&m, V2_MENU_DELETE) == V2_MENU_EVENT_CONTROLS);
+    CHECK(menu_shows(&m, "Jump: no key left on the keyboard"));
+    CHECK(v2_menu_press(&m, V2_MENU_DELETE) == V2_MENU_EVENT_NONE); /* already empty */
+    /* Magic's last button: told; a direction's: the D-pad moves Yuko anyway. */
+    press(&m, V2_MENU_DOWN, 5);
+    press(&m, V2_MENU_RIGHT, 2);
+    CHECK(menu_shows(&m, "> Magic"));
+    CHECK(v2_menu_press(&m, V2_MENU_DELETE) == V2_MENU_EVENT_CONTROLS);
+    CHECK(menu_shows(&m, "Magic: no button left on the gamepad"));
+
+    /* Drawn: the panel, the cell chosen framed, nothing of the artwork. */
+    if (cgrom != NULL && pixels != NULL) {
+        memset(cgrom + V2_CGROM_HALF16 + 'S' * 16, 0xFF, 16);
+        v2_menu_draw(&m, cgrom, pixels);
+        CHECK(pixels[0] == 0xFF000000u);
+        CHECK(count_color(pixels, 0xF0141C2Cu) > 100000u);  /* the panel */
+        CHECK(count_color(pixels, 0xFF2C4A86u) > 1000u);    /* the bar of the line chosen */
+        CHECK(count_color(pixels, 0xFFFFD866u) > 2u * 56u); /* the cell's frame, the title */
+        v2_menu_press(&m, V2_MENU_CONFIRM);
+        v2_menu_draw(&m, cgrom, pixels); /* waiting */
+        v2_menu_stop_waiting(&m);
+    }
+
+    /* Reset to defaults, after a question ("No" first). */
+    press(&m, V2_MENU_DOWN, 2);
+    CHECK(menu_shows(&m, "> Reset to defaults"));
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(menu_shows(&m, "RESET THE CONTROLS") && menu_shows(&m, "> No"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "> Reset to defaults"));
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_CONTROLS);
+    CHECK(menu_shows(&m, "CONTROLS") && menu_shows(&m, "> Reset to defaults"));
+    CHECK(menu_shows(&m, "The default keys and buttons are back"));
+    {
+        v2_bindings defaults;
+
+        v2_bindings_default(&defaults);
+        CHECK(v2_bindings_equal(&s.controls, &defaults));
+    }
+    /* Back: to "Controls" in the settings, then to "Settings". */
+    CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "SETTINGS") && menu_shows(&m, "> Controls"));
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(m.cursor == 3 && menu_shows(&m, "> Settings"));
+
+    /* Over a game: the same page, under the display; the menu opened again waits for nothing. */
+    v2_menu_open(&m, true, &game);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    press(&m, V2_MENU_DOWN, 3);
+    CHECK(menu_shows(&m, "> Controls"));
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(menu_shows(&m, "CONTROLS"));
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(v2_menu_waiting(&m) == V2_MENU_WAIT_KEY);
+    v2_menu_open(&m, true, &game);
+    CHECK(v2_menu_waiting(&m) == V2_MENU_WAIT_NONE && menu_shows(&m, "PAUSE"));
+    v2_menu_press(&m, V2_MENU_DOWN);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    press(&m, V2_MENU_DOWN, 3);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(menu_shows(&m, "SETTINGS") && menu_shows(&m, "> Controls"));
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(menu_shows(&m, "PAUSE") && menu_shows(&m, "> Settings"));
+
+    /* The savestates' keys an action takes are not shown on their grid. */
+    make_slots();
+    game.savestates = true;
+    v2_menu_set_slots(&m, g_slots);
+    v2_menu_open(&m, true, &game);
+    v2_menu_show_slots(&m, true, true);
+    CHECK(menu_shows(&m, "L / LB: load"));
+    v2_menu_set_shortcuts(&m, "L", "");
+    CHECK(menu_shows(&m, "L: load") && !menu_shows(&m, "LB"));
+    v2_menu_press(&m, V2_MENU_LOAD_MODE);
+    CHECK(menu_shows(&m, "SAVESTATES: LOAD") && !menu_shows(&m, ": save"));
+    v2_menu_set_slots(&m, NULL);
+    free(cgrom);
+    free(pixels);
+}
+
 void test_app(void)
 {
     test_settings();
@@ -1513,4 +2147,7 @@ void test_app(void)
     test_blank();
     test_controls_by_phase();
     test_controls_held_back();
+    test_controls_as_before();
+    test_bindings();
+    test_menu_controls();
 }

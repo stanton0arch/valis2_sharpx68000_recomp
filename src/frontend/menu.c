@@ -23,7 +23,9 @@ typedef enum page_id {
     PAGE_GAME_SAVESTATES,   /* over a game: to save or to load */
     PAGE_SLOTS,             /* the thumbnails of the slots (v2_menu.slots_save) */
     PAGE_SLOT_REPLACE,      /* the question before a savestate is replaced */
-    PAGE_SLOT_DELETE        /* the question before a savestate is deleted */
+    PAGE_SLOT_DELETE,       /* the question before a savestate is deleted */
+    PAGE_CONTROLS,          /* the keys and buttons of Yuko's actions (from the settings) */
+    PAGE_CONTROLS_RESET     /* the question before they are all back to their defaults */
 } page_id;
 
 typedef enum item_id {
@@ -53,7 +55,8 @@ typedef enum item_id {
     ITEM_TUTORIAL,
     ITEM_SAVESTATES,
     ITEM_SAVE,
-    ITEM_LOAD
+    ITEM_LOAD,
+    ITEM_CONTROLS
 } item_id;
 
 static const char *const k_labels[] = {
@@ -84,6 +87,7 @@ static const char *const k_labels[] = {
     [ITEM_SAVESTATES] = "Savestates",
     [ITEM_SAVE] = "Save",
     [ITEM_LOAD] = "Load",
+    [ITEM_CONTROLS] = "Controls",
 };
 
 typedef struct page_def {
@@ -105,6 +109,8 @@ static const page_def k_pages[] = {
     [PAGE_SLOTS] = {"SAVESTATES", NULL},                       /* (page_title: its mode) */
     [PAGE_SLOT_REPLACE] = {"REPLACE", "It cannot be undone."}, /* (page_title: its number) */
     [PAGE_SLOT_DELETE] = {"DELETE", "It cannot be undone."},
+    [PAGE_CONTROLS] = {"CONTROLS", NULL},
+    [PAGE_CONTROLS_RESET] = {"RESET THE CONTROLS", "The default keys and buttons again."},
 };
 
 enum { ITEMS_MAX = 10 };
@@ -119,6 +125,14 @@ enum {
     TUTORIAL_TEXT_W = TUTORIAL_W - 32,
     TUTORIAL_TEXT_Y = TUTORIAL_Y + 38,
     TUTORIAL_TEXT_H = TUTORIAL_Y + TUTORIAL_H - 8 - TUTORIAL_TEXT_Y
+};
+
+/* The page of the controls: a line an action, then two of its own; four columns. */
+enum {
+    CONTROLS_COLUMNS = 2 * V2_BINDING_SLOTS, /* the keyboard's slots, then the gamepad's */
+    CONTROLS_RESET_ROW = V2_ACTIONS,
+    CONTROLS_BACK_ROW = V2_ACTIONS + 1,
+    CONTROLS_ROWS = V2_ACTIONS + 2
 };
 
 /* Over a game with a tutorial. */
@@ -175,6 +189,7 @@ static unsigned items_of(const v2_menu *m, page_id page, item_id out[ITEMS_MAX])
     case PAGE_SETTINGS:
         out[n++] = ITEM_VOLUME;
         out[n++] = ITEM_DISPLAY;
+        out[n++] = ITEM_CONTROLS;
         out[n++] = ITEM_BACK;
         break;
     case PAGE_GAME:
@@ -198,6 +213,7 @@ static unsigned items_of(const v2_menu *m, page_id page, item_id out[ITEMS_MAX])
         }
         out[n++] = ITEM_VOLUME;
         out[n++] = ITEM_DISPLAY;
+        out[n++] = ITEM_CONTROLS;
         out[n++] = ITEM_BACK;
         break;
     case PAGE_GAME_CHEATS:
@@ -216,9 +232,12 @@ static unsigned items_of(const v2_menu *m, page_id page, item_id out[ITEMS_MAX])
         break; /* the thumbnails */
     case PAGE_SLOT_REPLACE:
     case PAGE_SLOT_DELETE:
+    case PAGE_CONTROLS_RESET:
         out[n++] = ITEM_NO;
         out[n++] = ITEM_YES;
         break;
+    case PAGE_CONTROLS:
+        break; /* its own lines */
     }
     return n;
 }
@@ -254,6 +273,7 @@ void v2_menu_init(v2_menu *m, v2_settings *settings, const char *version)
     m->settings = settings;
     m->version = version;
     v2_game_default(&m->new_game);
+    v2_menu_set_shortcuts(m, "L / LB", "S / RB");
 }
 
 void v2_menu_add_language(v2_menu *m, const char *code, const char *name)
@@ -304,6 +324,7 @@ void v2_menu_open(v2_menu *m, bool in_game, v2_game *game)
     m->back_cursor = 0;
     m->message[0] = '\0';
     m->slots_quick = false;
+    m->waiting = V2_MENU_WAIT_NONE;
 }
 
 void v2_menu_set_message(v2_menu *m, const char *message)
@@ -437,6 +458,15 @@ static void go_back(v2_menu *m)
     case PAGE_GAME_SAVESTATES:
         m->page = PAGE_GAME;
         m->cursor = cursor_of(m, PAGE_GAME, ITEM_SAVESTATES);
+        return;
+    case PAGE_CONTROLS:
+        m->page = m->in_game ? PAGE_GAME_SETTINGS : PAGE_SETTINGS;
+        m->cursor = cursor_of(m, (page_id)m->page, ITEM_CONTROLS);
+        m->waiting = V2_MENU_WAIT_NONE;
+        return;
+    case PAGE_CONTROLS_RESET:
+        m->page = PAGE_CONTROLS;
+        m->cursor = CONTROLS_RESET_ROW;
         return;
     default:
         m->page = m->in_game ? PAGE_GAME : PAGE_START;
@@ -659,6 +689,13 @@ static v2_menu_event choose(v2_menu *m, item_id item)
     case ITEM_LOAD:
         open_slots(m, item == ITEM_SAVE, false);
         return V2_MENU_EVENT_NONE;
+    case ITEM_CONTROLS:
+        /* (not go_to: the root's line to come back to is kept; back finds this one again) */
+        m->page = PAGE_CONTROLS;
+        m->cursor = 0;
+        m->controls_column = 0;
+        m->waiting = V2_MENU_WAIT_NONE;
+        return V2_MENU_EVENT_NONE;
     case ITEM_END_GAME:
         return V2_MENU_EVENT_END_GAME;
     case ITEM_LAUNCH:
@@ -677,6 +714,12 @@ static v2_menu_event choose(v2_menu *m, item_id item)
 
             m->page = PAGE_SLOTS; /* the slots given again, as they are then */
             return replace ? V2_MENU_EVENT_SAVE_STATE : V2_MENU_EVENT_DELETE_STATE;
+        }
+        if (m->page == PAGE_CONTROLS_RESET) {
+            v2_bindings_reset(&m->settings->controls);
+            go_back(m);
+            v2_menu_set_message(m, "The default keys and buttons are back");
+            return V2_MENU_EVENT_CONTROLS;
         }
         m->page = PAGE_CONTINUE; /* the games given again, without this one */
         return m->chosen < m->game_count ? V2_MENU_EVENT_DELETE_GAME : V2_MENU_EVENT_NONE;
@@ -927,11 +970,226 @@ static v2_menu_event press_tutorial(v2_menu *m, v2_menu_key key)
     return V2_MENU_EVENT_NONE;
 }
 
+/* The action of the line chosen on the page of the controls, its device, its slot. */
+static v2_binding_device controls_device(const v2_menu *m)
+{
+    return m->controls_column < V2_BINDING_SLOTS ? V2_BINDING_KEYBOARD : V2_BINDING_GAMEPAD;
+}
+
+static unsigned controls_slot(const v2_menu *m)
+{
+    return m->controls_column % V2_BINDING_SLOTS;
+}
+
+/* A key's name, "-" for none. */
+static void key_name(const v2_menu *m, unsigned scancode, char *out, size_t capacity)
+{
+    out[0] = '\0';
+    if (scancode == 0) {
+        snprintf(out, capacity, "-");
+        return;
+    }
+    if (m->key_name != NULL) {
+        m->key_name(scancode, out, capacity);
+    }
+    if (out[0] == '\0') {
+        snprintf(out, capacity, "Key %u", scancode);
+    }
+}
+
+/* What a cell of the page of the controls holds. */
+static void cell_name(const v2_menu *m, unsigned action, unsigned column, char *out,
+                      size_t capacity)
+{
+    const v2_bindings *b = &m->settings->controls;
+
+    if (column < V2_BINDING_SLOTS) {
+        key_name(m, b->keys[action][column], out, capacity);
+    } else {
+        snprintf(out, capacity, "%s",
+                 v2_pad_button_name(b->buttons[action][column - V2_BINDING_SLOTS]));
+    }
+}
+
+/*
+ * The page of the controls: up and down choose a line, left and right a
+ * column; the confirm key waits for a cell's key or button, resets them all
+ * (after a question) or goes back; the delete key empties a cell.
+ */
+static v2_menu_event press_controls(v2_menu *m, v2_menu_key key)
+{
+    const bool on_action = m->cursor < V2_ACTIONS;
+
+    switch (key) {
+    case V2_MENU_UP:
+    case V2_MENU_DOWN:
+        m->cursor = step(m->cursor, CONTROLS_ROWS, key == V2_MENU_UP ? -1 : 1);
+        break;
+    case V2_MENU_LEFT:
+        if (on_action && m->controls_column > 0) {
+            --m->controls_column;
+        }
+        break;
+    case V2_MENU_RIGHT:
+        if (on_action && m->controls_column + 1u < CONTROLS_COLUMNS) {
+            ++m->controls_column;
+        }
+        break;
+    case V2_MENU_CONFIRM:
+        if (on_action) {
+            m->waiting =
+                controls_device(m) == V2_BINDING_KEYBOARD ? V2_MENU_WAIT_KEY : V2_MENU_WAIT_BUTTON;
+        } else if (m->cursor == CONTROLS_RESET_ROW) {
+            m->page = PAGE_CONTROLS_RESET;
+            m->cursor = 0; /* "No" */
+        } else {
+            go_back(m);
+        }
+        break;
+    case V2_MENU_DELETE:
+        if (on_action) {
+            const v2_action action = (v2_action)m->cursor;
+            const v2_binding_device device = controls_device(m);
+
+            if (!v2_bindings_clear(&m->settings->controls, device, action, controls_slot(m))) {
+                break;
+            }
+            /* (the D-pad and the left stick move Yuko whatever the gamepad's directions) */
+            if (v2_bindings_empty(&m->settings->controls, device, action)) {
+                if (device == V2_BINDING_KEYBOARD) {
+                    snprintf(m->message, sizeof m->message, "%s: no key left on the keyboard",
+                             v2_action_name(action));
+                } else if (action >= V2_ACTION_ATTACK) {
+                    snprintf(m->message, sizeof m->message, "%s: no button left on the gamepad",
+                             v2_action_name(action));
+                }
+            }
+            return V2_MENU_EVENT_CONTROLS;
+        }
+        break;
+    case V2_MENU_BACK:
+        go_back(m);
+        break;
+    case V2_MENU_LOAD_MODE:
+    case V2_MENU_SAVE_MODE:
+        break;
+    }
+    return V2_MENU_EVENT_NONE;
+}
+
+/* The message once a key or a button is given: where it was taken from, what it no longer does. */
+static void given_message(v2_menu *m, const char *name, v2_binding_change change,
+                          v2_binding_device device, const char *use)
+{
+    if (change.taken && change.taken_from != (v2_action)m->cursor) {
+        snprintf(m->message, sizeof m->message, "%s: taken from %s%s", name,
+                 v2_action_name(change.taken_from),
+                 !change.left_empty              ? ""
+                 : device == V2_BINDING_KEYBOARD ? ", which has no key now"
+                                                 : ", which has no button now");
+    } else if (use != NULL) {
+        snprintf(m->message, sizeof m->message, "%s %s", name, use);
+    }
+}
+
+v2_menu_wait v2_menu_waiting(const v2_menu *m)
+{
+    return m->page == PAGE_CONTROLS ? m->waiting : V2_MENU_WAIT_NONE;
+}
+
+void v2_menu_stop_waiting(v2_menu *m)
+{
+    m->waiting = V2_MENU_WAIT_NONE;
+}
+
+v2_menu_event v2_menu_take_key(v2_menu *m, unsigned scancode)
+{
+    v2_binding_change change;
+    char name[48];
+
+    if (v2_menu_waiting(m) != V2_MENU_WAIT_KEY || m->cursor >= V2_ACTIONS) {
+        m->waiting = V2_MENU_WAIT_NONE;
+        return V2_MENU_EVENT_NONE;
+    }
+    m->waiting = V2_MENU_WAIT_NONE;
+    m->message[0] = '\0';
+    key_name(m, scancode, name, sizeof name);
+    if (v2_bindings_key_refused(scancode)) {
+        snprintf(m->message, sizeof m->message, "%s cannot be given to Yuko", name);
+        return V2_MENU_EVENT_NONE;
+    }
+    change = v2_bindings_set_key(&m->settings->controls, (v2_action)m->cursor, controls_slot(m),
+                                 scancode);
+    if (!change.changed) {
+        return V2_MENU_EVENT_NONE;
+    }
+    given_message(m, name, change, V2_BINDING_KEYBOARD,
+                  m->key_use != NULL ? m->key_use(scancode) : NULL);
+    return V2_MENU_EVENT_CONTROLS;
+}
+
+v2_menu_event v2_menu_take_button(v2_menu *m, unsigned button)
+{
+    v2_binding_change change;
+
+    if (v2_menu_waiting(m) != V2_MENU_WAIT_BUTTON || m->cursor >= V2_ACTIONS) {
+        m->waiting = V2_MENU_WAIT_NONE;
+        return V2_MENU_EVENT_NONE;
+    }
+    m->waiting = V2_MENU_WAIT_NONE;
+    m->message[0] = '\0';
+    if (button == V2_PAD_NONE || button >= V2_PAD_BUTTONS) {
+        v2_menu_set_message(m, "The D-pad and the left stick always move Yuko");
+        return V2_MENU_EVENT_NONE;
+    }
+    change = v2_bindings_set_button(&m->settings->controls, (v2_action)m->cursor, controls_slot(m),
+                                    button);
+    if (!change.changed) {
+        return V2_MENU_EVENT_NONE;
+    }
+    given_message(m, v2_pad_button_name(button), change, V2_BINDING_GAMEPAD,
+                  v2_bindings_button_use(button));
+    return V2_MENU_EVENT_CONTROLS;
+}
+
+void v2_menu_set_key_names(v2_menu *m, void (*name)(unsigned scancode, char *out, size_t capacity),
+                           const char *(*use)(unsigned scancode))
+{
+    m->key_name = name;
+    m->key_use = use;
+}
+
+void v2_menu_set_shortcuts(v2_menu *m, const char *load, const char *save)
+{
+    static const char *const k_verbs[2] = {"load", "save"};
+
+    for (unsigned saving = 0; saving < 2; ++saving) {
+        /* The grid that loads shows the keys to save, and the other way round. */
+        const char *other = saving != 0 ? load : save;
+
+        if (other != NULL && other[0] != '\0') {
+            snprintf(m->slots_help[saving], sizeof m->slots_help[saving],
+                     "Enter / A: %s  Del / Y: delete  %s: %s  Esc / B: back", k_verbs[saving],
+                     other, k_verbs[1u - saving]);
+        } else {
+            snprintf(m->slots_help[saving], sizeof m->slots_help[saving],
+                     "Enter / A: %s    Del / Y: delete    Esc / B: back", k_verbs[saving]);
+        }
+    }
+}
+
 v2_menu_event v2_menu_press(v2_menu *m, v2_menu_key key)
 {
     item_id item;
 
     m->message[0] = '\0';
+    if (m->waiting != V2_MENU_WAIT_NONE) {
+        m->waiting = V2_MENU_WAIT_NONE; /* (the host gives the key awaited otherwise) */
+        return V2_MENU_EVENT_NONE;
+    }
+    if (m->page == PAGE_CONTROLS) {
+        return press_controls(m, key);
+    }
     if (key == V2_MENU_LOAD_MODE || key == V2_MENU_SAVE_MODE) {
         /* The grid of the slots from any page over a game that has them. */
         if (!has_slots(m)) {
@@ -1237,8 +1495,16 @@ static const char *help_line(const v2_menu *m)
     case PAGE_CONTINUE:
         return "Enter / A: continue    Del / Y: delete    Esc / B: back";
     case PAGE_SLOTS:
-        return m->slots_save ? "Enter / A: save  Del / Y: delete  L / LB: load  Esc / B: back"
-                             : "Enter / A: load  Del / Y: delete  S / RB: save  Esc / B: back";
+        return m->slots_help[m->slots_save ? 1 : 0];
+    case PAGE_CONTROLS:
+        if (m->waiting != V2_MENU_WAIT_NONE) {
+            return m->waiting == V2_MENU_WAIT_KEY ? "Esc: keep the key it has"
+                                                  : "Back: keep the button it has";
+        }
+        if (m->cursor < V2_ACTIONS) {
+            return "Enter / A: change    Del / Y: remove    Esc / B: back";
+        }
+        return "Enter / A: choose    Esc / B: back";
     case PAGE_TUTORIAL:
         if (m->tutorial_page == V2_TUTORIAL_CONTENTS) {
             return "Up / Down: topic    Enter / A: read    Esc / B: back";
@@ -1751,6 +2017,112 @@ static void draw_slots(const v2_menu *m, const canvas *c)
     }
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * The controls
+ */
+
+/* The page of the controls, in the menu's dots: the panel is the tutorial's. */
+enum {
+    CONTROLS_LABEL_X = TUTORIAL_X + 24,
+    CONTROLS_HEAD_Y = TUTORIAL_Y + 38,
+    CONTROLS_TOP = TUTORIAL_Y + 66, /* the first action's line */
+    CONTROLS_ROW = 20,
+    CONTROLS_GAP = 10, /* between the actions and the lines below them */
+    CONTROLS_NOTE_Y = CONTROLS_TOP + CONTROLS_ROWS * CONTROLS_ROW + CONTROLS_GAP + 20,
+    CONTROLS_MESSAGE_Y = CONTROLS_NOTE_Y + 26
+};
+
+static const int k_cell_x[CONTROLS_COLUMNS] = {128, 240, 360, 424};
+static const int k_cell_w[CONTROLS_COLUMNS] = {104, 104, 56, 56};
+
+/* A line's top on the page of the controls. */
+static int controls_row_y(unsigned row)
+{
+    return CONTROLS_TOP + (int)row * CONTROLS_ROW + (row >= V2_ACTIONS ? CONTROLS_GAP : 0);
+}
+
+/* A text cut, at its end, to fit in a width. */
+static void fit(const canvas *c, char *text, int width)
+{
+    size_t length = strlen(text);
+
+    while (length > 0 && text_width(c, text) > width) {
+        do {
+            --length; /* back to the start of a character */
+        } while (length > 0 && ((unsigned char)text[length] & 0xC0u) == 0x80u);
+        text[length] = '\0';
+    }
+}
+
+static void draw_controls(const v2_menu *m, const canvas *c)
+{
+    const int left = TUTORIAL_X + 8;
+    const int width = TUTORIAL_W - 16;
+    const int keyboard_x = k_cell_x[0];
+    const int keyboard_w = k_cell_x[1] + k_cell_w[1] - keyboard_x;
+    const int pad_x = k_cell_x[2];
+    const int pad_w = k_cell_x[3] + k_cell_w[3] - pad_x;
+    char name[48];
+
+    frame_box(c, TUTORIAL_X, TUTORIAL_Y, TUTORIAL_W, TUTORIAL_H);
+    draw_centered(c, TUTORIAL_X, TUTORIAL_W, TUTORIAL_Y + 9, page_of(m)->title, COLOR_TITLE);
+    draw_centered(c, keyboard_x, keyboard_w, CONTROLS_HEAD_Y, "KEYBOARD", COLOR_DIM);
+    draw_centered(c, pad_x, pad_w, CONTROLS_HEAD_Y, "GAMEPAD", COLOR_DIM);
+    fill(c, left, CONTROLS_HEAD_Y + 20, width, 1, COLOR_BORDER);
+    for (unsigned a = 0; a < V2_ACTIONS; ++a) {
+        const int y = controls_row_y(a);
+        const bool chosen_row = a == m->cursor;
+
+        if (chosen_row) {
+            fill(c, left, y - 2, width, CONTROLS_ROW, COLOR_BAR);
+        }
+        draw_text(c, CONTROLS_LABEL_X, y, v2_action_name((v2_action)a),
+                  chosen_row ? COLOR_CHOSEN : COLOR_TEXT, 1);
+        for (unsigned column = 0; column < CONTROLS_COLUMNS; ++column) {
+            const bool chosen = chosen_row && column == m->controls_column;
+            const bool waiting = chosen && m->waiting != V2_MENU_WAIT_NONE;
+            uint32_t color = chosen ? COLOR_CHOSEN : COLOR_VALUE;
+
+            cell_name(m, a, column, name, sizeof name);
+            if (waiting) {
+                snprintf(name, sizeof name, "...");
+                color = COLOR_TITLE;
+            } else if (strcmp(name, "-") == 0) {
+                color = COLOR_DIM;
+            }
+            fit(c, name, k_cell_w[column] - 8);
+            if (chosen) {
+                fill(c, k_cell_x[column], y - 2, k_cell_w[column], CONTROLS_ROW, COLOR_PANEL);
+                outline(c, k_cell_x[column], y - 2, k_cell_w[column], CONTROLS_ROW, 1, COLOR_TITLE);
+            }
+            draw_centered(c, k_cell_x[column], k_cell_w[column], y, name, color);
+        }
+    }
+    fill(c, left, controls_row_y(CONTROLS_RESET_ROW) - CONTROLS_GAP / 2 - 2, width, 1,
+         COLOR_BORDER);
+    for (unsigned row = CONTROLS_RESET_ROW; row < CONTROLS_ROWS; ++row) {
+        const int y = controls_row_y(row);
+        const bool chosen = row == m->cursor;
+
+        if (chosen) {
+            fill(c, left, y - 2, width, CONTROLS_ROW, COLOR_BAR);
+        }
+        draw_centered(c, TUTORIAL_X, TUTORIAL_W, y,
+                      row == CONTROLS_RESET_ROW ? "Reset to defaults" : k_labels[ITEM_BACK],
+                      chosen ? COLOR_CHOSEN : COLOR_TEXT);
+    }
+    draw_centered(c, TUTORIAL_X, TUTORIAL_W, CONTROLS_NOTE_Y,
+                  "The D-pad and the left stick move Yuko too.", COLOR_DIM);
+    if (m->waiting != V2_MENU_WAIT_NONE && m->cursor < V2_ACTIONS) {
+        snprintf(name, sizeof name, "%s: press %s", v2_action_name((v2_action)m->cursor),
+                 m->waiting == V2_MENU_WAIT_KEY ? "a key" : "a button");
+        draw_centered(c, TUTORIAL_X, TUTORIAL_W, CONTROLS_MESSAGE_Y, name, COLOR_TITLE);
+    } else if (m->message[0] != '\0') {
+        draw_centered(c, TUTORIAL_X, TUTORIAL_W, CONTROLS_MESSAGE_Y, m->message, COLOR_NOTE);
+    }
+    draw_centered(c, 0, V2_MENU_WIDTH, V2_MENU_HEIGHT - 32, help_line(m), COLOR_DIM);
+}
+
 /* The page's title shown in its panel: all but the start menu's first page (the artwork's). */
 static bool titled(const v2_menu *m)
 {
@@ -1790,8 +2162,8 @@ bool v2_menu_artwork_place(const v2_menu *m, v2_menu_place *place)
     int height;
     int width;
 
-    if (m->in_game || m->page == PAGE_CONTINUE || m->artwork_width <= 0 ||
-        m->artwork_height <= 0) {
+    if (m->in_game || m->page == PAGE_CONTINUE || m->page == PAGE_CONTROLS ||
+        m->artwork_width <= 0 || m->artwork_height <= 0) {
         return false;
     }
     height = START_FOOT - FOOT_GAP - panel_height(panel_rows(m, longest_form(m))) - PANEL_GAP -
@@ -1843,6 +2215,10 @@ void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
     }
     if (m->page == PAGE_TUTORIAL && has_tutorial(m)) {
         draw_tutorial(m, &c);
+        return;
+    }
+    if (m->page == PAGE_CONTROLS) {
+        draw_controls(m, &c);
         return;
     }
     if (!m->in_game) {
@@ -2058,6 +2434,56 @@ static size_t tutorial_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1],
     return count;
 }
 
+/*
+ * The page of the controls as text: its title, the columns' heads, a line an
+ * action (the cell chosen in brackets, "..." while it waits), its own lines,
+ * the message, the keys.
+ */
+static size_t controls_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t capacity)
+{
+    static const unsigned k_widths[CONTROLS_COLUMNS] = {12, 12, 5, 5};
+    size_t count = 0;
+
+    snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", page_of(m)->title);
+    if (count < capacity) {
+        snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%-12s%-28s%s", "", "KEYBOARD", "GAMEPAD");
+    }
+    for (unsigned a = 0; a < V2_ACTIONS && count < capacity; ++a) {
+        char line[V2_MENU_COLUMNS + 1];
+        size_t length;
+
+        length = (size_t)snprintf(line, sizeof line, "%s %-10s", a == m->cursor ? ">" : " ",
+                                  v2_action_name((v2_action)a));
+        for (unsigned column = 0; column < CONTROLS_COLUMNS && length < sizeof line; ++column) {
+            const bool chosen = a == m->cursor && column == m->controls_column;
+            char raw[48];
+            char name[16];
+            char cell[20];
+            int n;
+
+            cell_name(m, a, column, raw, sizeof raw);
+            ascii_copy(name, k_widths[column] + 1u,
+                       chosen && m->waiting != V2_MENU_WAIT_NONE ? "..." : raw);
+            snprintf(cell, sizeof cell, chosen ? "[%s]" : " %s ", name);
+            n = snprintf(line + length, sizeof line - length, "%-*s", (int)k_widths[column] + 2,
+                         cell);
+            length += n > 0 ? (size_t)n : 0;
+        }
+        snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", line);
+    }
+    for (unsigned row = CONTROLS_RESET_ROW; row < CONTROLS_ROWS && count < capacity; ++row) {
+        snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s %s", row == m->cursor ? ">" : " ",
+                 row == CONTROLS_RESET_ROW ? "Reset to defaults" : k_labels[ITEM_BACK]);
+    }
+    if (m->message[0] != '\0' && count < capacity) {
+        snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", m->message);
+    }
+    if (count < capacity) {
+        snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", help_line(m));
+    }
+    return count;
+}
+
 size_t v2_menu_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t capacity)
 {
     const page_def *page = page_of(m);
@@ -2071,6 +2497,9 @@ size_t v2_menu_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t 
     }
     if (m->page == PAGE_TUTORIAL && has_tutorial(m)) {
         return capacity >= 2 ? tutorial_text(m, lines, capacity) : 0;
+    }
+    if (m->page == PAGE_CONTROLS) {
+        return controls_text(m, lines, capacity);
     }
     snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", page_title(m, title, sizeof title));
     if (page->question != NULL && count < capacity) {

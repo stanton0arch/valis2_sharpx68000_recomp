@@ -18,7 +18,7 @@ music of the game's title screen plays once (it stops when a game starts):
   New game         a game of its own settings and cheats (below)
   Continue          one of the games made before (none yet: greyed)
   Music mode        the game's own music mode
-  Settings          the volume and the display, for every game
+  Settings          the volume, the display and the controls, for every game
   Quit
 
 New game: each game keeps its own settings, its own cheats and its own saves.
@@ -83,6 +83,7 @@ subject chosen, Esc or B goes back.
 
   Volume            0 to 100 %
   Display           window or fullscreen (also F11, or Alt+Enter)
+  Controls          the keys and buttons of Yuko's actions (below)
 
 Nothing is waited for that only stood for the slowness of the machine: the
 game loads at once, never asks for a disk, and runs on at full speed through
@@ -114,6 +115,23 @@ Gamepads (any of them; buttons named as on an Xbox pad):
   Start             the equipment screen
   Back              the menu
   LB, RB            the savestates: load one, save (a game made with them)
+
+These are the defaults. Settings > Controls (from the start menu, or from the
+menu during a game) gives Yuko's seven actions (jump, down, left, right,
+attack, magic, the equipment screen) other keys and buttons, two keys and two
+buttons each, for every game. The arrows choose a cell; Enter or A, then the
+key or the button to give it (Esc or Back: no change); Del or Y empties it;
+"Reset to defaults" brings the keys and buttons above back. A key or button
+given to an action leaves the one that had it. Esc, Back and the D-pad cannot
+be given; the D-pad and the left stick always move Yuko, and the keypad's 1,
+3, 7, 9 keep their diagonals unless an action takes them. Backspace, Tab,
+F11, L, S, LB or RB given to an action no longer does what is listed above
+(Esc always opens the menu, Alt+Enter always switches to fullscreen). The
+windows of the game (the equipment screen, the new game, the save, the music
+mode) follow the keys chosen: the attack's choose, those of magic and of the
+equipment screen go back; on a gamepad they keep their buttons (A or RT
+choose; B, X, Y or Start go back), as do the opening, the cutscenes and the
+visual scenes, with Enter and Space on the keyboard.
 
 The jumps, with the Enhanced gameplay: Yuko leaves the ground as soon as
 up (or A, LT) is pressed, and rises and falls under a gravity, as high and

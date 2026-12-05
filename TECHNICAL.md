@@ -635,7 +635,9 @@ either way (and when the window is
 closed) the game is kept: its picture and what the menu shows of it are
 written. The game also waits while its window is in the background. The
 program keeps its own settings from one launch to the next
-(`save/settings.dat`, not meant to be edited). The menu is drawn with the
+(`save/settings.dat`, not meant to be edited): the volume, the display, the
+keys and buttons of Yuko's actions (Settings > Controls, see below), the
+choices of the last new game. The menu is drawn with the
 character ROM image's 16-dot fonts (as plain text without them), and the
 letters of Latin-1 from the ISO 8859-1 bitmap font, put in half-width cells of
 its own copy of the character ROM (`$A1`-`$FF`). Keys in the menu: the arrows
@@ -976,7 +978,7 @@ Outputs, next to the executable unless given on the command line:
 | `valis2.log` (`valis2_dev.log`) | the session: programs loaded, DOS calls, first use of each IOCS call, anything not handled, statistics, every I/O register accessed |
 | `valis2_trace.tsv` | `valis2_dev` only: instructions the interpreter executed, one per line (`MODULE<TAB>ADDRESS`), numbered as in the `valis2_disasm` listings; accumulated over sessions (with native code, it shows what still ran interpreted) |
 | `save/diskN.sectors` | `valis2_dev`: sectors the game wrote to disk N (its saves); the image files are never modified |
-| `save/settings.dat` | `valis2` only: the program's settings, and the choices of the last new game |
+| `save/settings.dat` | `valis2` only: the program's settings (the keys and buttons of Yuko's actions among them), and the choices of the last new game |
 | `save/games/NNNN/` | `valis2` only: a game of its menu, its `game.txt`, its `diskN.sectors`, its `state.dat` (the state it is taken up again from), its `thumbnail.bmp`, its savestates (`savestateN.dat`, `.bmp`, `.txt`, slots 1 to 5) |
 
 The keyboard and the gamepads are no longer the X68000's keyboard and
@@ -985,7 +987,8 @@ it as the X68000 keys and joystick it reads, by the part of the game under way
 (`src/frontend/controls.h`; the rewritten routines note that part, see
 `phase.c` above). Every gamepad SDL knows plays (Xbox, PlayStation, Switch
 pads and many others, plugged in at any time; a joystick it cannot map is named
-in the log); their buttons are named here as on an Xbox pad:
+in the log); their buttons are named here as on an Xbox pad. By default (the
+keys and buttons of Yuko's actions can be changed, see below):
 
 | | Keyboard | Gamepad |
 |---|---|---|
@@ -1011,7 +1014,39 @@ part of the game changes, or as the menu closes, gives nothing until let go
 always go through. The game's own pause (Esc), its 15/31 kHz switch (HELP: the
 game keeps its 31 kHz modes), the music mode key of the opening (F5, the menu
 has the music mode) and its developer keys (the menu has their functions) are
-no longer reachable. The title bar of `valis2_dev` shows the running program,
+no longer reachable.
+
+Yuko's seven actions (jump, down, left, right, attack, magic, the equipment
+screen) take two keys and two gamepad buttons each, chosen in Settings >
+Controls, from the start menu or over a game, at any time
+(`src/frontend/bindings.h`, the page drawn by `menu.c`); they are kept in
+`save/settings.dat` with the volume and the display, the same for every game.
+A cell is chosen with the arrows, then Enter or A waits for a key (a key cell)
+or a button (a button cell), Esc or Back keeping what it had; Del or Y empties
+it; "Reset to defaults" brings back the table above after a question. The keys
+are kept by their place on the keyboard (scan codes) and shown by the name the
+host layout gives them; an action left at its defaults takes X and Z where the
+layout prints them. A key or button given to an action leaves the one that had
+it, the menu telling which; Esc, the Windows keys, Back, Guide and the D-pad
+cannot be taken. The keypad's 1, 3, 5, 7 and 9 keep their diagonals while no
+action takes them, and the D-pad and the left stick always move Yuko. A key of
+the program (Backspace, Tab, F11, L, S) or a shoulder button (LB, RB) given to
+an action loses its use, the menu telling it; Esc always opens the menu and
+Alt+Enter always switches the display. The keys are given to the game where
+the defaults were (`src/frontend/keymap.h`, `controls.h`): an action's key
+gives what its default gave, so the game's windows (new game, equipment
+screen, save, developer menu) and the music mode follow them on the keyboard,
+the attack's keys choosing, those of magic and of the equipment screen going
+back. On the gamepad, those windows keep their buttons (the D-pad, A or RT to
+choose, B, X, Y or Start to go back), and the opening, the cutscenes and the
+visual scenes keep Enter, Space and their buttons; the program's menu keeps
+its keys. With the defaults, the game is given exactly what it was given
+before the bindings (a test compares every key alone, the game's keys held
+together, every set of gamepad buttons and directions, held back or not, in
+every part of the game, on QWERTY, AZERTY and QWERTZ layouts). Recordings hold the X68000 keys given to
+the game: the bindings change nothing in a replay, and nothing in a state.
+
+The title bar of `valis2_dev` shows the running program,
 the frame number, the frame rate and the speed; its `--press` still gives
 X68000 keys by scan code.
 

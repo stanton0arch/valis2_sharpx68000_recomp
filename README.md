@@ -33,7 +33,8 @@ floppy disks.
 - **Instant loading**: no disk swaps, no loading times, no waiting on black
   screens.
 - **Keyboard and gamepads**: simple controls, and any gamepad SDL supports
-  (Xbox, PlayStation, Switch and others), plugged in at any time.
+  (Xbox, PlayStation, Switch and others), plugged in at any time. The keys and
+  buttons of the heroine's actions can be changed in the settings.
 - **Enhanced gameplay**, optional (Classic keeps the original game's play):
   - jumps with gravity, control in the air and no crouch before take-off;
   - a camera that looks ahead (135 dots instead of 64) and further down;

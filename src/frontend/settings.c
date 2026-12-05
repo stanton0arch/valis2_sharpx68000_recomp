@@ -22,6 +22,7 @@ void v2_settings_default(v2_settings *s)
     s->skip_opening = false;
     s->volume = 100;
     s->fullscreen = false;
+    v2_bindings_default(&s->controls);
 }
 
 /* The value of a key: its one quoted line, or NULL. */
@@ -30,6 +31,12 @@ static const char *value_of(const v2_lang_file *f, const char *key)
     const v2_lang_entry *e = v2_lang_file_find(f, key);
 
     return e != NULL && e->line_count == 1 ? e->lines[0] : NULL;
+}
+
+/* value_of for the controls (bindings.h). */
+static const char *control_value(void *context, const char *key)
+{
+    return value_of((const v2_lang_file *)context, key);
 }
 
 static bool parse_switch(const char *value, bool *out)
@@ -90,11 +97,13 @@ void v2_settings_parse(v2_settings *s, const char *text, size_t size)
     if (parse_switch(value_of(&f, "fullscreen"), &flag)) {
         s->fullscreen = flag;
     }
+    v2_bindings_parse(&s->controls, control_value, &f);
     v2_lang_file_free(&f);
 }
 
 size_t v2_settings_format(const v2_settings *s, char *out, size_t capacity)
 {
+    size_t written;
     const int length = snprintf(out, capacity,
                                 "# Valis II: settings kept by the program (chosen in its menu).\n"
                                 "\n"
@@ -106,7 +115,9 @@ size_t v2_settings_format(const v2_settings *s, char *out, size_t capacity)
                                 "\n"
                                 "# Every game's.\n"
                                 "volume = \"%u\"\n"
-                                "fullscreen = \"%s\"\n",
+                                "fullscreen = \"%s\"\n"
+                                "\n"
+                                "# The keys and buttons of Yuko's actions (keys by their place).\n",
                                 s->enhanced_gameplay ? "enhanced" : "classic", s->language,
                                 s->skip_opening ? "on" : "off", s->savestates ? "on" : "off",
                                 s->volume, s->fullscreen ? "on" : "off");
@@ -114,7 +125,11 @@ size_t v2_settings_format(const v2_settings *s, char *out, size_t capacity)
     if (length < 0 || capacity == 0) {
         return 0;
     }
-    return (size_t)length < capacity ? (size_t)length : capacity - 1;
+    written = (size_t)length < capacity ? (size_t)length : capacity - 1;
+    if (written + 1 < capacity) {
+        written += v2_bindings_format(&s->controls, out + written, capacity - written);
+    }
+    return written;
 }
 
 bool v2_settings_load(v2_settings *s, const char *path)
@@ -133,7 +148,7 @@ bool v2_settings_load(v2_settings *s, const char *path)
 
 bool v2_settings_save(const v2_settings *s, const char *path)
 {
-    char text[1024];
+    char text[4096];
     const size_t length = v2_settings_format(s, text, sizeof text);
     char dir[1024];
 
@@ -145,7 +160,8 @@ bool v2_settings_save(const v2_settings *s, const char *path)
 
 bool v2_settings_equal(const v2_settings *a, const v2_settings *b)
 {
-    return a->enhanced_gameplay == b->enhanced_gameplay &&
-           strcmp(a->language, b->language) == 0 && a->skip_opening == b->skip_opening &&
-           a->savestates == b->savestates && a->volume == b->volume && a->fullscreen == b->fullscreen;
+    return a->enhanced_gameplay == b->enhanced_gameplay && strcmp(a->language, b->language) == 0 &&
+           a->skip_opening == b->skip_opening && a->savestates == b->savestates &&
+           a->volume == b->volume && a->fullscreen == b->fullscreen &&
+           v2_bindings_equal(&a->controls, &b->controls);
 }

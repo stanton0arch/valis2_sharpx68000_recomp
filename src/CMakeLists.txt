@@ -221,11 +221,12 @@ add_library(v2_input STATIC
     input/input.c)
 target_link_libraries(v2_input PUBLIC v2_base PRIVATE v2_options)
 
-# The program's menu, its settings, its tutorial, the host's controls given to the game by phase,
-# the frames with nothing to see or hear, and the start menu's picture made smaller: no SDL call
-# (tested without a display).
+# The program's menu, its settings, its tutorial, the keys and buttons of Yuko's actions, the host's
+# controls given to the game by phase, the frames with nothing to see or hear, and the start menu's
+# picture made smaller: SDL types only, no SDL call (tested without a display).
 add_library(v2_app STATIC
     frontend/artwork.c
+    frontend/bindings.c
     frontend/blank.c
     frontend/controls.c
     frontend/games.c
@@ -233,7 +234,8 @@ add_library(v2_app STATIC
     frontend/savestates.c
     frontend/settings.c
     frontend/tutorial.c)
-target_link_libraries(v2_app PUBLIC v2_input v2_font v2_lang v2_valis2 v2_base PRIVATE v2_options)
+target_link_libraries(v2_app PUBLIC v2_input v2_font v2_lang v2_valis2 v2_base SDL3::Headers
+    PRIVATE v2_options)
 
 # The keys of the host keyboard the game is played with: SDL types only, no SDL call (tested
 # without a display).

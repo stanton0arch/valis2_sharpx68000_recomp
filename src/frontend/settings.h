@@ -1,8 +1,9 @@
 /*
  * The program's own settings, kept from one launch to the next in a file
  * beside the games (never meant to be edited: a value it does not understand
- * is the default again): those of every game (the volume, fullscreen), and
- * the choices of the last new game, which the page "New game" starts from.
+ * is the default again): those of every game (the volume, fullscreen, the
+ * keys and buttons of Yuko's actions), and the choices of the last new game,
+ * which the page "New game" starts from.
  *
  * What belongs to one game (its gameplay, language, opening, savestates, cheats) is kept
  * with that game (frontend/games.h).
@@ -12,6 +13,8 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+
+#include "frontend/bindings.h"
 
 enum {
     V2_SETTINGS_CODE = 16, /* a language code and its terminator */
@@ -29,6 +32,7 @@ typedef struct v2_settings {
     /* Every game's. */
     unsigned volume; /* percent, a multiple of V2_SETTINGS_VOLUME_STEP */
     bool fullscreen;
+    v2_bindings controls; /* the keys and buttons of Yuko's actions (the host layout set apart) */
 } v2_settings;
 
 void v2_settings_default(v2_settings *s);

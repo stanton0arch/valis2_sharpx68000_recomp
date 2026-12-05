@@ -32,6 +32,13 @@
  * where a slot is saved to, loaded or deleted. Two keys of their own open the
  * grid at once, to load or to save (v2_menu_show_slots), and switch it from
  * one to the other.
+ *
+ * Its settings, from the start menu and over a game, have a page "Controls":
+ * the keys and buttons of Yuko's actions (frontend/bindings.h), a line an
+ * action, two keys of the keyboard and two buttons of a gamepad in four
+ * columns. The confirm key on a cell waits for the key or the button to give
+ * it (v2_menu_waiting): the host hands it over (v2_menu_take_key,
+ * v2_menu_take_button) or gives up (v2_menu_stop_waiting).
  */
 #ifndef V2_FRONTEND_MENU_H
 #define V2_FRONTEND_MENU_H
@@ -82,8 +89,16 @@ typedef enum v2_menu_event {
     V2_MENU_EVENT_GAMEPLAY,      /* the gameplay of the game under way changed (v2_menu.game) */
     V2_MENU_EVENT_SAVE_STATE,    /* the game saved in the slot v2_menu.slot (replaced: confirmed) */
     V2_MENU_EVENT_LOAD_STATE,    /* the game taken up again from the slot v2_menu.slot */
-    V2_MENU_EVENT_DELETE_STATE   /* the slot v2_menu.slot emptied (confirmed) */
+    V2_MENU_EVENT_DELETE_STATE,  /* the slot v2_menu.slot emptied (confirmed) */
+    V2_MENU_EVENT_CONTROLS       /* a key or a button of Yuko's actions changed (the settings') */
 } v2_menu_event;
+
+/* What the page of the controls waits for. */
+typedef enum v2_menu_wait {
+    V2_MENU_WAIT_NONE,
+    V2_MENU_WAIT_KEY,   /* a key of the keyboard */
+    V2_MENU_WAIT_BUTTON /* a button of a gamepad */
+} v2_menu_wait;
 
 typedef struct v2_menu_language {
     char code[V2_SETTINGS_CODE];
@@ -139,6 +154,12 @@ typedef struct v2_menu {
     unsigned slot;               /* the slot chosen, from 0 (slot 1) */
     bool slots_save;             /* the grid saves in a slot (else it loads one) */
     bool slots_quick;            /* it was opened by its own key: back returns to the game */
+    char slots_help[2][V2_MENU_COLUMNS + 1]; /* the grid's keys: when it loads, when it saves */
+    unsigned controls_column; /* the page of the controls: 0-1 the keyboard's, 2-3 the gamepad's */
+    v2_menu_wait waiting;     /* a key or a button awaited for the cell chosen */
+    /* A key's name (NULL: "Key 44"), what the program does with it (NULL: nothing). */
+    void (*key_name)(unsigned scancode, char *out, size_t capacity);
+    const char *(*key_use)(unsigned scancode);
 } v2_menu;
 
 void v2_menu_init(v2_menu *m, v2_settings *settings, const char *version);
@@ -171,6 +192,29 @@ bool v2_menu_has_slots(const v2_menu *m);
 void v2_menu_show_slots(v2_menu *m, bool save, bool quick);
 /* A key: what was chosen (V2_MENU_EVENT_NONE: the menu goes on). */
 v2_menu_event v2_menu_press(v2_menu *m, v2_menu_key key);
+
+/*
+ * The names of the keys of the keyboard and what the program does with them
+ * (either NULL: none known); the page of the controls shows them.
+ */
+void v2_menu_set_key_names(v2_menu *m, void (*name)(unsigned scancode, char *out, size_t capacity),
+                           const char *(*use)(unsigned scancode));
+/*
+ * The keys that open the grid of the savestates, to load and to save ("L / LB";
+ * "" or NULL: none any more), shown on the grid.
+ */
+void v2_menu_set_shortcuts(v2_menu *m, const char *load, const char *save);
+/* What the page of the controls waits for. */
+v2_menu_wait v2_menu_waiting(const v2_menu *m);
+/*
+ * The key (a scancode) or the button (v2_pad_button; V2_PAD_NONE: one no
+ * action may take, as the D-pad) awaited, given to the cell chosen:
+ * V2_MENU_EVENT_CONTROLS when it changed something. Either ends the wait.
+ */
+v2_menu_event v2_menu_take_key(v2_menu *m, unsigned scancode);
+v2_menu_event v2_menu_take_button(v2_menu *m, unsigned button);
+/* The wait given up: the cell keeps what it had. */
+void v2_menu_stop_waiting(v2_menu *m);
 
 /* The stage the game starts at for an act (1 to V2_MENU_ACTS). */
 unsigned v2_menu_act_stage(unsigned act);

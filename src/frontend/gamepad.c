@@ -139,61 +139,88 @@ bool v2_gamepads_event(v2_gamepads *g, const SDL_Event *event)
     }
 }
 
-/* The controls held on one gamepad. */
-static v2_host_controls pad_controls(SDL_Gamepad *pad)
+v2_pad_button v2_gamepad_button(SDL_GamepadButton button)
 {
-    static const struct {
-        SDL_GamepadButton button;
-        v2_host_controls control;
-    } buttons[] = {
-        {SDL_GAMEPAD_BUTTON_DPAD_UP, V2_HOST_PAD_UP},
-        {SDL_GAMEPAD_BUTTON_DPAD_DOWN, V2_HOST_PAD_DOWN},
-        {SDL_GAMEPAD_BUTTON_DPAD_LEFT, V2_HOST_PAD_LEFT},
-        {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, V2_HOST_PAD_RIGHT},
-        {SDL_GAMEPAD_BUTTON_SOUTH, V2_HOST_PAD_A},
-        {SDL_GAMEPAD_BUTTON_EAST, V2_HOST_PAD_B},
-        {SDL_GAMEPAD_BUTTON_WEST, V2_HOST_PAD_X},
-        {SDL_GAMEPAD_BUTTON_NORTH, V2_HOST_PAD_Y},
-        {SDL_GAMEPAD_BUTTON_START, V2_HOST_PAD_START},
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_SOUTH:
+        return V2_PAD_A;
+    case SDL_GAMEPAD_BUTTON_EAST:
+        return V2_PAD_B;
+    case SDL_GAMEPAD_BUTTON_WEST:
+        return V2_PAD_X;
+    case SDL_GAMEPAD_BUTTON_NORTH:
+        return V2_PAD_Y;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+        return V2_PAD_LB;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+        return V2_PAD_RB;
+    case SDL_GAMEPAD_BUTTON_START:
+        return V2_PAD_START;
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK:
+        return V2_PAD_LS;
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
+        return V2_PAD_RS;
+    default:
+        return V2_PAD_NONE;
+    }
+}
+
+/* The controls held on one gamepad. */
+static v2_host_controls pad_controls(SDL_Gamepad *pad, const v2_bindings *b)
+{
+    static const SDL_GamepadButton buttons[] = {
+        SDL_GAMEPAD_BUTTON_SOUTH,         SDL_GAMEPAD_BUTTON_EAST,
+        SDL_GAMEPAD_BUTTON_WEST,          SDL_GAMEPAD_BUTTON_NORTH,
+        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+        SDL_GAMEPAD_BUTTON_START,         SDL_GAMEPAD_BUTTON_LEFT_STICK,
+        SDL_GAMEPAD_BUTTON_RIGHT_STICK,
     };
-    v2_host_controls held = 0;
+    unsigned held = 0;
     const int x = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
     const int y = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
 
     for (size_t i = 0; i < SDL_arraysize(buttons); ++i) {
-        if (SDL_GetGamepadButton(pad, buttons[i].button)) {
-            held |= buttons[i].control;
+        if (SDL_GetGamepadButton(pad, buttons[i])) {
+            held |= 1u << v2_gamepad_button(buttons[i]);
         }
     }
-    if (y <= -V2_JOY_AXIS_THRESHOLD) {
-        held |= V2_HOST_PAD_UP;
-    } else if (y >= V2_JOY_AXIS_THRESHOLD) {
-        held |= V2_HOST_PAD_DOWN;
-    }
-    if (x <= -V2_JOY_AXIS_THRESHOLD) {
-        held |= V2_HOST_PAD_LEFT;
-    } else if (x >= V2_JOY_AXIS_THRESHOLD) {
-        held |= V2_HOST_PAD_RIGHT;
-    }
     if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) >= TRIGGER_THRESHOLD) {
-        held |= V2_HOST_PAD_LT;
+        held |= 1u << V2_PAD_LT;
     }
     if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) >= TRIGGER_THRESHOLD) {
-        held |= V2_HOST_PAD_RT;
+        held |= 1u << V2_PAD_RT;
     }
-    return held;
+    return v2_pad_controls(
+        b, held,
+        SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP) || y <= -V2_JOY_AXIS_THRESHOLD,
+        SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN) || y >= V2_JOY_AXIS_THRESHOLD,
+        SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || x <= -V2_JOY_AXIS_THRESHOLD,
+        SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || x >= V2_JOY_AXIS_THRESHOLD);
 }
 
-v2_host_controls v2_gamepads_controls(const v2_gamepads *g)
+v2_host_controls v2_gamepads_controls(const v2_gamepads *g, const v2_bindings *b)
 {
     v2_host_controls held = 0;
 
     for (int i = 0; i < V2_GAMEPAD_MAX; ++i) {
         if (g->pad[i] != NULL) {
-            held |= pad_controls(g->pad[i]);
+            held |= pad_controls(g->pad[i], b);
         }
     }
     return held;
+}
+
+bool v2_gamepads_trigger(const v2_gamepads *g, bool right)
+{
+    for (int i = 0; i < V2_GAMEPAD_MAX; ++i) {
+        if (g->pad[i] != NULL &&
+            SDL_GetGamepadAxis(g->pad[i], right ? SDL_GAMEPAD_AXIS_RIGHT_TRIGGER
+                                                : SDL_GAMEPAD_AXIS_LEFT_TRIGGER) >=
+                TRIGGER_THRESHOLD) {
+            return true;
+        }
+    }
+    return false;
 }
 
 unsigned v2_gamepads_count(const v2_gamepads *g)

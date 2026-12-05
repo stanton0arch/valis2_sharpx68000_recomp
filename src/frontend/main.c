@@ -818,7 +818,8 @@ typedef struct session {
     bool full_equipment_logged;
     bool applied_keys[128];
     uint8_t applied_port[2];
-    v2_gamepads *gamepads; /* NULL without a window */
+    v2_gamepads *gamepads;       /* NULL without a window */
+    const v2_bindings *bindings; /* the keys and buttons of Yuko's actions (NULL without a window) */
     v2_input_log record; /* --record */
     v2_input_log replay; /* --replay */
     bool recording;
@@ -985,7 +986,7 @@ static v2_host_controls host_controls(const session *s)
         held |= s->key_controls[i];
     }
     if (s->gamepads != NULL) {
-        held |= v2_gamepads_controls(s->gamepads);
+        held |= v2_gamepads_controls(s->gamepads, s->bindings);
     }
     return held;
 }
@@ -2486,17 +2487,16 @@ static bool run_frame(session *s, bool draw)
 /*
  * A host key pressed or released; the game gets it before the next frame (by
  * the phase of the game). Each host key keeps the control of its press until
- * its release (the layout may change in between).
+ * its release (the keys of the actions may change in between).
  */
 static void set_host_key(session *s, SDL_Scancode scancode, bool down)
 {
-    if (down) {
-        const v2_host_controls control =
-            v2_keymap_control(scancode, SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, true));
+    if (down && s->bindings != NULL) {
+        const v2_host_controls control = v2_keymap_control(s->bindings, scancode);
 
         if (control != 0) {
-            V2_LOGD("input", "host scancode %d gives control $%06X", (int)scancode,
-                    (unsigned)control);
+            V2_LOGD("input", "host scancode %d gives control $%06llX", (int)scancode,
+                    (unsigned long long)control);
         }
         s->key_controls[scancode] = control;
         return;
@@ -2595,6 +2595,7 @@ typedef struct app {
     bool skip_blank;     /* the game's black silent frames run at full speed (blank.h) */
     Uint64 game_start_ns;
     int stick_x, stick_y; /* the left stick's direction in the menu (-1, 0, 1) */
+    bool trigger[2];      /* the gamepads' left and right triggers pressed */
     uint64_t checks_failed; /* replay checkpoints that differed, in all the games */
 } app;
 
@@ -2606,6 +2607,140 @@ static void settings_keep(app *a)
     if (!v2_settings_save(&a->settings, a->settings_path)) {
         V2_LOGW(LOG_TAG, "cannot write the settings to %s", a->settings_path);
     }
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The keys and buttons of Yuko's actions
+ */
+
+/* A key's name, as the host layout prints it. */
+static void key_name_of(unsigned scancode, char *out, size_t capacity)
+{
+    const char *name = NULL;
+
+    if (scancode == SDL_SCANCODE_RETURN) {
+        name = "Enter";
+    } else if (scancode == SDL_SCANCODE_KP_ENTER) {
+        name = "Keypad Enter";
+    } else {
+        const SDL_Keycode key = SDL_GetKeyFromScancode((SDL_Scancode)scancode, SDL_KMOD_NONE, false);
+
+        name = key != SDLK_UNKNOWN ? SDL_GetKeyName(key) : NULL;
+    }
+    if (name == NULL || name[0] == '\0') {
+        name = SDL_GetScancodeName((SDL_Scancode)scancode);
+    }
+    SDL_strlcpy(out, name != NULL ? name : "", capacity);
+}
+
+/* What the program does with a key an action may take away from it (NULL: nothing). */
+static const char *key_use_of(unsigned scancode)
+{
+    SDL_Keycode key;
+
+    switch (scancode) {
+    case SDL_SCANCODE_BACKSPACE:
+        return "no longer opens the menu (Esc does)";
+    case SDL_SCANCODE_TAB:
+        return "no longer runs the game fast";
+    default:
+        break;
+    }
+    key = SDL_GetKeyFromScancode((SDL_Scancode)scancode, SDL_KMOD_NONE, true);
+    if (key == SDLK_F11) {
+        return "no longer switches to fullscreen";
+    }
+    if (key == SDLK_L || key == SDLK_S) {
+        return "no longer opens the savestates";
+    }
+    return NULL;
+}
+
+/* A key an action takes (it is not the program's any more). */
+static bool key_bound(const app *a, SDL_Scancode scancode)
+{
+    v2_action action;
+    unsigned slot;
+
+    return v2_bindings_find_key(&a->settings.controls, (unsigned)scancode, &action, &slot);
+}
+
+static bool button_bound(const app *a, v2_pad_button button)
+{
+    v2_action action;
+    unsigned slot;
+
+    return v2_bindings_find_button(&a->settings.controls, button, &action, &slot);
+}
+
+/* The keys and the button that open the savestates' grid, those no action takes ("L / LB"). */
+static void shortcut_names(const app *a, SDL_Keycode key, v2_pad_button button, char *out,
+                           size_t capacity)
+{
+    const SDL_Scancode scancode = SDL_GetScancodeFromKey(key, NULL);
+    const bool key_free = scancode == SDL_SCANCODE_UNKNOWN || !key_bound(a, scancode);
+    const bool button_free = !button_bound(a, button);
+    const char *letter = key == SDLK_L ? "L" : "S";
+
+    SDL_snprintf(out, capacity, "%s%s%s", key_free ? letter : "",
+                 key_free && button_free ? " / " : "",
+                 button_free ? v2_pad_button_name(button) : "");
+}
+
+/* The menu told which keys open the savestates' grid. */
+static void shortcuts_refresh(app *a)
+{
+    char load[16];
+    char save[16];
+
+    shortcut_names(a, SDLK_L, V2_PAD_LB, load, sizeof load);
+    shortcut_names(a, SDLK_S, V2_PAD_RB, save, sizeof save);
+    v2_menu_set_shortcuts(&a->menu, load, save);
+}
+
+/*
+ * The keys printed X and Z found again on the host layout (the defaults of
+ * the attack and magic); true when they moved.
+ */
+static bool controls_layout(app *a)
+{
+    v2_bindings *b = &a->settings.controls;
+    const unsigned x = b->layout_x;
+    const unsigned z = b->layout_z;
+
+    v2_bindings_set_layout(b, (unsigned)SDL_GetScancodeFromKey(SDLK_X, NULL),
+                           (unsigned)SDL_GetScancodeFromKey(SDLK_Z, NULL));
+    shortcuts_refresh(a);
+    return b->layout_x != x || b->layout_z != z;
+}
+
+/* Yuko's keys and buttons in the log. */
+static void log_controls(const app *a, const char *why)
+{
+    const v2_bindings *b = &a->settings.controls;
+    char line[768];
+    size_t length = 0;
+
+    line[0] = '\0';
+    for (unsigned action = 0; action < V2_ACTIONS && length + 1 < sizeof line; ++action) {
+        char names[2][48];
+
+        for (unsigned slot = 0; slot < V2_BINDING_SLOTS; ++slot) {
+            if (b->keys[action][slot] != 0) {
+                key_name_of(b->keys[action][slot], names[slot], sizeof names[slot]);
+            } else {
+                SDL_strlcpy(names[slot], "-", sizeof names[slot]);
+            }
+        }
+        length += (size_t)SDL_snprintf(line + length, sizeof line - length, "%s%s %s, %s | %s, %s%s",
+                                       action == 0 ? "" : "; ", v2_action_name((v2_action)action),
+                                       names[0], names[1], v2_pad_button_name(b->buttons[action][0]),
+                                       v2_pad_button_name(b->buttons[action][1]),
+                                       b->keys_chosen[action] || b->buttons_chosen[action]
+                                           ? " (chosen)"
+                                           : "");
+    }
+    V2_LOGI("input", "controls %s: %s", why, line);
 }
 
 /* The settings that apply at once: the volume, fullscreen. */
@@ -3218,6 +3353,7 @@ static bool game_start(app *a, game_kind kind, const char *slot_path, bool *slot
         return false;
     }
     a->s->gamepads = &a->gamepads;
+    a->s->bindings = &a->settings.controls;
     a->s->audio = a->audio;
     if (a->audio == NULL && !a->s->wav_open && a->s->sound != NULL) {
         /* Nothing would hear or record it. */
@@ -3269,7 +3405,8 @@ static void menu_close(app *a)
     a->menu_open = false;
     if (a->playing) {
         /* The gamepads' buttons held go to the game once let go (the keys were let go). */
-        v2_controls_hold_back(&a->s->controls, v2_gamepads_controls(&a->gamepads));
+        v2_controls_hold_back(&a->s->controls,
+                              v2_gamepads_controls(&a->gamepads, &a->settings.controls));
     }
 }
 
@@ -3295,7 +3432,8 @@ static void menu_start(app *a, game_kind kind)
     if (game_start(a, kind, NULL, NULL)) {
         a->menu_open = false;
         /* The button that chose it, still held, goes to the game once let go. */
-        v2_controls_hold_back(&a->s->controls, v2_gamepads_controls(&a->gamepads));
+        v2_controls_hold_back(&a->s->controls,
+                              v2_gamepads_controls(&a->gamepads, &a->settings.controls));
     } else {
         v2_menu_set_message(&a->menu, "The game could not start: see valis2.log");
     }
@@ -3549,6 +3687,12 @@ static bool menu_event(app *a, v2_menu_event event)
         settings_apply(a);
         settings_keep(a);
         return true;
+    case V2_MENU_EVENT_CONTROLS:
+        /* At once: the keys held keep what they gave until let go (the menu let them go). */
+        settings_keep(a);
+        shortcuts_refresh(a);
+        log_controls(a, "changed");
+        return true;
     case V2_MENU_EVENT_GAMEPLAY:
         if (a->playing && a->run.enhanced_gameplay != a->game.enhanced_gameplay) {
             char how[64];
@@ -3667,16 +3811,30 @@ static bool app_key(app *a, const SDL_KeyboardEvent *k)
 {
     const bool down = k->type == SDL_EVENT_KEY_DOWN;
     session *s = a->s;
+    /* A key an action takes is no longer the program's (but Esc and Alt+Enter). */
+    const bool bound = k->scancode < SDL_SCANCODE_COUNT && key_bound(a, k->scancode);
 
+    if (a->menu_open && v2_menu_waiting(&a->menu) != V2_MENU_WAIT_NONE) {
+        /* The page of the controls waits: the key for its cell, or Esc to give up. */
+        if (down && !k->repeat) {
+            if (v2_menu_waiting(&a->menu) == V2_MENU_WAIT_KEY &&
+                k->scancode != SDL_SCANCODE_ESCAPE && k->scancode < SDL_SCANCODE_COUNT) {
+                return menu_event(a, v2_menu_take_key(&a->menu, (unsigned)k->scancode));
+            }
+            v2_menu_stop_waiting(&a->menu);
+        }
+        return true;
+    }
     if (down && !k->repeat) {
         V2_LOGD("input", "key down: %s (scancode %d, modifiers 0x%04x)", SDL_GetKeyName(k->key),
                 (int)k->scancode, (unsigned)k->mod);
-        if (k->key == SDLK_F11 || (k->key == SDLK_RETURN && (k->mod & SDL_KMOD_ALT) != 0)) {
+        if ((k->key == SDLK_F11 && !bound) ||
+            (k->key == SDLK_RETURN && (k->mod & SDL_KMOD_ALT) != 0)) {
             v2_display_toggle_fullscreen(a->display);
             return true;
         }
         /* L and S: the savestates, to load or to save (never given to the game). */
-        if ((k->key == SDLK_L || k->key == SDLK_S) &&
+        if ((k->key == SDLK_L || k->key == SDLK_S) && !bound &&
             (k->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0 && game_has_slots(a)) {
             return slots_key(a, k->key == SDLK_S);
         }
@@ -3693,13 +3851,13 @@ static bool app_key(app *a, const SDL_KeyboardEvent *k)
     if (!a->playing) {
         return true;
     }
-    if (k->scancode == SDL_SCANCODE_ESCAPE || k->scancode == SDL_SCANCODE_BACKSPACE) {
+    if (k->scancode == SDL_SCANCODE_ESCAPE || (k->scancode == SDL_SCANCODE_BACKSPACE && !bound)) {
         if (down && !k->repeat) {
             menu_show(a, true);
         }
         return true;
     }
-    if (k->scancode == SDL_SCANCODE_TAB) {
+    if (k->scancode == SDL_SCANCODE_TAB && !bound) {
         s->fast = down;
         return true;
     }
@@ -3724,11 +3882,32 @@ static bool app_event(app *a, const SDL_Event *event)
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         return app_key(a, &event->key);
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        /* LB and RB: the savestates, to load or to save (never given to the game). */
-        if (event->gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER ||
-            event->gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) {
-            return slots_key(a, event->gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
+        const Uint8 button = event->gbutton.button;
+        const v2_pad_button pad = v2_gamepad_button((SDL_GamepadButton)button);
+
+        if (a->menu_open && v2_menu_waiting(&a->menu) != V2_MENU_WAIT_NONE) {
+            /* The page of the controls waits: the button for its cell, or Back to give up. */
+            if (v2_menu_waiting(&a->menu) == V2_MENU_WAIT_BUTTON &&
+                button != SDL_GAMEPAD_BUTTON_BACK) {
+                if (button == SDL_GAMEPAD_BUTTON_DPAD_UP || button == SDL_GAMEPAD_BUTTON_DPAD_DOWN ||
+                    button == SDL_GAMEPAD_BUTTON_DPAD_LEFT ||
+                    button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
+                    return menu_event(a, v2_menu_take_button(&a->menu, V2_PAD_NONE));
+                }
+                if (pad != V2_PAD_NONE) {
+                    return menu_event(a, v2_menu_take_button(&a->menu, pad));
+                }
+                return true; /* (the guide button, the paddles: not for an action) */
+            }
+            v2_menu_stop_waiting(&a->menu);
+            return true;
+        }
+        /* LB and RB: the savestates, to load or to save (never given to the game), unless taken. */
+        if ((button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER ||
+             button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) &&
+            !button_bound(a, pad)) {
+            return slots_key(a, button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
         }
         if (a->menu_open) {
             if (pad_menu_key_of(event->gbutton.button, &key)) {
@@ -3738,9 +3917,35 @@ static bool app_event(app *a, const SDL_Event *event)
             menu_show(a, true);
         }
         return true;
+    }
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        if (event->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ||
+            event->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
+            /* A trigger pressed: the button awaited by the page of the controls. */
+            const bool right = event->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+            const bool pressed = v2_gamepads_trigger(&a->gamepads, right);
+            const bool now = pressed && !a->trigger[right];
+
+            a->trigger[right] = pressed;
+            if (now && a->menu_open && v2_menu_waiting(&a->menu) == V2_MENU_WAIT_BUTTON) {
+                return menu_event(a, v2_menu_take_button(&a->menu, right ? V2_PAD_RT : V2_PAD_LT));
+            }
+            if (now && a->menu_open && v2_menu_waiting(&a->menu) == V2_MENU_WAIT_KEY) {
+                v2_menu_stop_waiting(&a->menu);
+            }
+            return true;
+        }
         if (a->menu_open && stick_menu_key(a, event->gaxis.axis, event->gaxis.value, &key)) {
+            if (v2_menu_waiting(&a->menu) != V2_MENU_WAIT_NONE) {
+                return true; /* the stick moves nothing while a key or a button is awaited */
+            }
             return menu_event(a, v2_menu_press(&a->menu, key));
+        }
+        return true;
+    case SDL_EVENT_KEYMAP_CHANGED:
+        if (controls_layout(a)) {
+            log_keyboard_layout();
+            log_controls(a, "on the new layout");
         }
         return true;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -4129,6 +4334,9 @@ static int run_with_window(const options *opt, session *s)
         return 1;
     }
     log_keyboard_layout();
+    v2_menu_set_key_names(&a.menu, key_name_of, key_use_of);
+    controls_layout(&a);
+    log_controls(&a, "read");
     v2_gamepads_open(&a.gamepads);
     if (a.base.sound) {
         a.audio = v2_audio_open(V2_SOUND_RATE, V2_SOUND_CHANNELS, (float)a.base.volume / 100.0f);
