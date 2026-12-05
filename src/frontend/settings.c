@@ -74,6 +74,9 @@ void v2_settings_parse(v2_settings *s, const char *text, size_t size)
     if (parse_switch(value_of(&f, "skip_opening"), &flag)) {
         s->skip_opening = flag;
     }
+    if (parse_switch(value_of(&f, "savestates"), &flag)) {
+        s->savestates = flag;
+    }
     value = value_of(&f, "volume");
     if (value != NULL) {
         char *end = NULL;
@@ -99,13 +102,14 @@ size_t v2_settings_format(const v2_settings *s, char *out, size_t capacity)
                                 "gameplay = \"%s\"\n"
                                 "language = \"%s\"\n"
                                 "skip_opening = \"%s\"\n"
+                                "savestates = \"%s\"\n"
                                 "\n"
                                 "# Every game's.\n"
                                 "volume = \"%u\"\n"
                                 "fullscreen = \"%s\"\n",
                                 s->enhanced_gameplay ? "enhanced" : "classic", s->language,
-                                s->skip_opening ? "on" : "off", s->volume,
-                                s->fullscreen ? "on" : "off");
+                                s->skip_opening ? "on" : "off", s->savestates ? "on" : "off",
+                                s->volume, s->fullscreen ? "on" : "off");
 
     if (length < 0 || capacity == 0) {
         return 0;
@@ -143,5 +147,5 @@ bool v2_settings_equal(const v2_settings *a, const v2_settings *b)
 {
     return a->enhanced_gameplay == b->enhanced_gameplay &&
            strcmp(a->language, b->language) == 0 && a->skip_opening == b->skip_opening &&
-           a->volume == b->volume && a->fullscreen == b->fullscreen;
+           a->savestates == b->savestates && a->volume == b->volume && a->fullscreen == b->fullscreen;
 }

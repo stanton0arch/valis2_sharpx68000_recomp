@@ -10,7 +10,8 @@
  *  - state.dat: the state of the game it is taken up again from (the
  *    program's own file, see frontend/main.c), none before the action;
  *  - thumbnail.bmp: the picture of the game as it was left (that of its
- *    state when it has one).
+ *    state when it has one);
+ *  - its savestates, when it was made with them (frontend/savestates.h).
  *
  * Nothing here knows of the host or of the machine: the program hands over
  * the picture and the facts.
@@ -42,6 +43,7 @@ typedef struct v2_game {
     bool enhanced_gameplay;          /* Yuko's enhanced jumps, else the game's own */
     char language[V2_SETTINGS_CODE]; /* of the texts and subtitles */
     bool skip_opening;
+    bool savestates;     /* its savestates: chosen as it is made, a page over it */
     bool cheats;         /* the cheats of the game: chosen as it is made, a page over it */
     unsigned start_act;  /* 1 to V2_GAME_ACTS: the act it starts at (with the cheats) */
     bool full_equipment; /* every weapon, suit and magic at the start (with the cheats) */
@@ -52,7 +54,10 @@ typedef struct v2_game {
     unsigned stage;        /* the scene of the action it was left in (1 to 21), 0 none yet */
 } v2_game;
 
-/* A game of the default settings: enhanced, the default language, the opening, no cheats. */
+/*
+ * A game of the default settings: enhanced, the default language, the
+ * opening, no savestates, no cheats.
+ */
 void v2_game_default(v2_game *g);
 
 /* game.txt: what it lacks or cannot use keeps its default (the number is the directory's). */
@@ -103,5 +108,8 @@ void v2_thumbnail_from_picture(const uint32_t *picture, int width, int height, i
 /* Its file, in the game's directory (thumbnail.bmp). */
 bool v2_thumbnail_write(const char *root, unsigned number, const uint32_t *thumbnail);
 bool v2_thumbnail_read(const char *root, unsigned number, uint32_t *thumbnail);
+/* A thumbnail's file at a path (written through a file of its own, renamed). */
+bool v2_thumbnail_write_file(const char *path, const uint32_t *thumbnail);
+bool v2_thumbnail_read_file(const char *path, uint32_t *thumbnail);
 
 #endif

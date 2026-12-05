@@ -25,6 +25,13 @@
  * tutorial (frontend/tutorial.h) under "Resume": its contents, then a page a
  * topic, left and right going from one page to the next, up and down
  * scrolling a page, with the pictures and numbers of the game under way.
+ *
+ * Over a game made with its savestates (frontend/savestates.h), when it is
+ * given its slots (v2_menu_set_slots), the menu shows "Savestates" under the
+ * tutorial: a page to save or to load, then the slots' thumbnails in a grid,
+ * where a slot is saved to, loaded or deleted. Two keys of their own open the
+ * grid at once, to load or to save (v2_menu_show_slots), and switch it from
+ * one to the other.
  */
 #ifndef V2_FRONTEND_MENU_H
 #define V2_FRONTEND_MENU_H
@@ -34,6 +41,7 @@
 #include <stdint.h>
 
 #include "frontend/games.h"
+#include "frontend/savestates.h"
 #include "frontend/settings.h"
 #include "frontend/tutorial.h"
 
@@ -54,7 +62,9 @@ typedef enum v2_menu_key {
     V2_MENU_RIGHT,
     V2_MENU_CONFIRM,
     V2_MENU_BACK,
-    V2_MENU_DELETE /* a game to continue deleted (after a question) */
+    V2_MENU_DELETE,    /* a game to continue, or a savestate, deleted (after a question) */
+    V2_MENU_LOAD_MODE, /* over a game with savestates: their grid, to load one */
+    V2_MENU_SAVE_MODE  /* over a game with savestates: their grid, to save in a slot */
 } v2_menu_key;
 
 typedef enum v2_menu_event {
@@ -69,7 +79,10 @@ typedef enum v2_menu_event {
     V2_MENU_EVENT_END_GAME,      /* the game left (kept): the start menu */
     V2_MENU_EVENT_QUIT,          /* (a game under way kept) */
     V2_MENU_EVENT_SETTINGS,      /* a setting of the program changed (the volume, the display) */
-    V2_MENU_EVENT_GAMEPLAY       /* the gameplay of the game under way changed (v2_menu.game) */
+    V2_MENU_EVENT_GAMEPLAY,      /* the gameplay of the game under way changed (v2_menu.game) */
+    V2_MENU_EVENT_SAVE_STATE,    /* the game saved in the slot v2_menu.slot (replaced: confirmed) */
+    V2_MENU_EVENT_LOAD_STATE,    /* the game taken up again from the slot v2_menu.slot */
+    V2_MENU_EVENT_DELETE_STATE   /* the slot v2_menu.slot emptied (confirmed) */
 } v2_menu_event;
 
 typedef struct v2_menu_language {
@@ -89,7 +102,15 @@ typedef struct v2_menu_place {
 typedef struct v2_menu_game {
     v2_game game;
     const uint32_t *thumbnail; /* V2_THUMBNAIL_WIDTH x V2_THUMBNAIL_HEIGHT, 0x00RRGGBB */
+    unsigned savestates;       /* how many of its slots hold a savestate */
 } v2_menu_game;
+
+/* A slot of the game under way: what it holds, whether it can be loaded, its thumbnail (or NULL). */
+typedef struct v2_menu_slot {
+    v2_savestate savestate; /* savestate.used false: empty */
+    bool usable;            /* its state is of a format this program reads */
+    const uint32_t *thumbnail;
+} v2_menu_slot;
 
 typedef struct v2_menu {
     v2_settings *settings; /* the program's, and the choices of the last new game */
@@ -114,6 +135,10 @@ typedef struct v2_menu {
     unsigned tutorial_page;      /* the page shown (v2_tutorial_page_id) */
     unsigned tutorial_topic;     /* the page chosen on the contents */
     int tutorial_scroll;         /* how far the page is scrolled, in dots */
+    const v2_menu_slot *slots;   /* over a game: its V2_SAVESTATE_SLOTS slots (NULL: none) */
+    unsigned slot;               /* the slot chosen, from 0 (slot 1) */
+    bool slots_save;             /* the grid saves in a slot (else it loads one) */
+    bool slots_quick;            /* it was opened by its own key: back returns to the game */
 } v2_menu;
 
 void v2_menu_init(v2_menu *m, v2_settings *settings, const char *version);
@@ -132,6 +157,18 @@ void v2_menu_set_artwork(v2_menu *m, int width, int height);
  * under way (NULL: nothing); the menu keeps the pointers.
  */
 void v2_menu_set_tutorial(v2_menu *m, const v2_tutorial *tutorial, const v2_facts *facts);
+/*
+ * The slots of the game under way (V2_SAVESTATE_SLOTS of them; NULL: none, the
+ * game has no savestates); the menu keeps the pointer.
+ */
+void v2_menu_set_slots(v2_menu *m, const v2_menu_slot *slots);
+/* Over a game with slots: true. */
+bool v2_menu_has_slots(const v2_menu *m);
+/*
+ * Over a game with slots, the grid shown at once: to save in a slot (else to
+ * load one); quick: back returns to the game rather than to the menu.
+ */
+void v2_menu_show_slots(v2_menu *m, bool save, bool quick);
 /* A key: what was chosen (V2_MENU_EVENT_NONE: the menu goes on). */
 v2_menu_event v2_menu_press(v2_menu *m, v2_menu_key key);
 

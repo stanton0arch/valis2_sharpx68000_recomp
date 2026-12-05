@@ -230,6 +230,7 @@ add_library(v2_app STATIC
     frontend/controls.c
     frontend/games.c
     frontend/menu.c
+    frontend/savestates.c
     frontend/settings.c
     frontend/tutorial.c)
 target_link_libraries(v2_app PUBLIC v2_input v2_font v2_lang v2_valis2 v2_base PRIVATE v2_options)

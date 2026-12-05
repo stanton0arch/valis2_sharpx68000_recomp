@@ -19,7 +19,11 @@ typedef enum page_id {
     PAGE_GAME,     /* over a game */
     PAGE_GAME_SETTINGS,
     PAGE_GAME_CHEATS,
-    PAGE_TUTORIAL /* over a game: its pages (v2_menu.tutorial_page) */
+    PAGE_TUTORIAL,          /* over a game: its pages (v2_menu.tutorial_page) */
+    PAGE_GAME_SAVESTATES,   /* over a game: to save or to load */
+    PAGE_SLOTS,             /* the thumbnails of the slots (v2_menu.slots_save) */
+    PAGE_SLOT_REPLACE,      /* the question before a savestate is replaced */
+    PAGE_SLOT_DELETE        /* the question before a savestate is deleted */
 } page_id;
 
 typedef enum item_id {
@@ -34,6 +38,7 @@ typedef enum item_id {
     ITEM_GAMEPLAY, /* the choices, from here to ITEM_DISPLAY */
     ITEM_LANGUAGE,
     ITEM_OPENING,
+    ITEM_SAVESTATES_ON,
     ITEM_CHEATS_ON,
     ITEM_ACT,
     ITEM_FULL_EQUIPMENT,
@@ -45,7 +50,10 @@ typedef enum item_id {
     ITEM_END_SCENE,
     ITEM_NO,
     ITEM_YES,
-    ITEM_TUTORIAL
+    ITEM_TUTORIAL,
+    ITEM_SAVESTATES,
+    ITEM_SAVE,
+    ITEM_LOAD
 } item_id;
 
 static const char *const k_labels[] = {
@@ -60,6 +68,7 @@ static const char *const k_labels[] = {
     [ITEM_GAMEPLAY] = "Gameplay",
     [ITEM_LANGUAGE] = "Language",
     [ITEM_OPENING] = "Opening",
+    [ITEM_SAVESTATES_ON] = "Savestates",
     [ITEM_CHEATS_ON] = "Cheats",
     [ITEM_ACT] = "  Start at act",
     [ITEM_FULL_EQUIPMENT] = "  Full equipment",
@@ -72,6 +81,9 @@ static const char *const k_labels[] = {
     [ITEM_NO] = "No",
     [ITEM_YES] = "Yes",
     [ITEM_TUTORIAL] = "Tutorial",
+    [ITEM_SAVESTATES] = "Savestates",
+    [ITEM_SAVE] = "Save",
+    [ITEM_LOAD] = "Load",
 };
 
 typedef struct page_def {
@@ -89,6 +101,10 @@ static const page_def k_pages[] = {
     [PAGE_GAME_SETTINGS] = {"SETTINGS", NULL},
     [PAGE_GAME_CHEATS] = {"CHEATS", NULL},
     [PAGE_TUTORIAL] = {"TUTORIAL", NULL},
+    [PAGE_GAME_SAVESTATES] = {"SAVESTATES", NULL},
+    [PAGE_SLOTS] = {"SAVESTATES", NULL},                       /* (page_title: its mode) */
+    [PAGE_SLOT_REPLACE] = {"REPLACE", "It cannot be undone."}, /* (page_title: its number) */
+    [PAGE_SLOT_DELETE] = {"DELETE", "It cannot be undone."},
 };
 
 enum { ITEMS_MAX = 10 };
@@ -111,6 +127,19 @@ static bool has_tutorial(const v2_menu *m)
     return m->in_game && m->game != NULL && m->tutorial != NULL && m->tutorial->loaded;
 }
 
+/* Over a game with savestates, given its slots. */
+static bool has_slots(const v2_menu *m)
+{
+    return m->in_game && m->game != NULL && m->game->savestates && m->slots != NULL;
+}
+
+/* A page of the savestates. */
+static bool slots_page(unsigned page)
+{
+    return page == PAGE_GAME_SAVESTATES || page == PAGE_SLOTS || page == PAGE_SLOT_REPLACE ||
+           page == PAGE_SLOT_DELETE;
+}
+
 /* The lines of a page, as things stand (the cheats of a game, its own lines of a new game). */
 static unsigned items_of(const v2_menu *m, page_id page, item_id out[ITEMS_MAX])
 {
@@ -128,6 +157,7 @@ static unsigned items_of(const v2_menu *m, page_id page, item_id out[ITEMS_MAX])
         out[n++] = ITEM_GAMEPLAY;
         out[n++] = ITEM_LANGUAGE;
         out[n++] = ITEM_OPENING;
+        out[n++] = ITEM_SAVESTATES_ON;
         out[n++] = ITEM_CHEATS_ON;
         if (m->new_game.cheats) {
             out[n++] = ITEM_ACT;
@@ -152,6 +182,9 @@ static unsigned items_of(const v2_menu *m, page_id page, item_id out[ITEMS_MAX])
         if (has_tutorial(m)) {
             out[n++] = ITEM_TUTORIAL;
         }
+        if (has_slots(m)) {
+            out[n++] = ITEM_SAVESTATES;
+        }
         out[n++] = ITEM_SETTINGS;
         if (m->game != NULL && m->game->cheats) {
             out[n++] = ITEM_CHEATS;
@@ -174,8 +207,34 @@ static unsigned items_of(const v2_menu *m, page_id page, item_id out[ITEMS_MAX])
         break;
     case PAGE_TUTORIAL:
         break; /* its own pages */
+    case PAGE_GAME_SAVESTATES:
+        out[n++] = ITEM_SAVE;
+        out[n++] = ITEM_LOAD;
+        out[n++] = ITEM_BACK;
+        break;
+    case PAGE_SLOTS:
+        break; /* the thumbnails */
+    case PAGE_SLOT_REPLACE:
+    case PAGE_SLOT_DELETE:
+        out[n++] = ITEM_NO;
+        out[n++] = ITEM_YES;
+        break;
     }
     return n;
+}
+
+/* The line of a page that is an item (0 when it has none). */
+static unsigned cursor_of(const v2_menu *m, page_id page, item_id item)
+{
+    item_id items[ITEMS_MAX];
+    const unsigned count = items_of(m, page, items);
+
+    for (unsigned i = 0; i < count; ++i) {
+        if (items[i] == item) {
+            return i;
+        }
+    }
+    return 0;
 }
 
 /* A line that cannot be chosen: "Continue" without a game. */
@@ -244,6 +303,7 @@ void v2_menu_open(v2_menu *m, bool in_game, v2_game *game)
     m->cursor = 0;
     m->back_cursor = 0;
     m->message[0] = '\0';
+    m->slots_quick = false;
 }
 
 void v2_menu_set_message(v2_menu *m, const char *message)
@@ -272,6 +332,76 @@ void v2_menu_set_tutorial(v2_menu *m, const v2_tutorial *tutorial, const v2_fact
     }
 }
 
+void v2_menu_set_slots(v2_menu *m, const v2_menu_slot *slots)
+{
+    m->slots = slots;
+    if (m->slot >= V2_SAVESTATE_SLOTS) {
+        m->slot = 0;
+    }
+    if (slots_page(m->page) && !has_slots(m)) {
+        m->page = m->in_game ? PAGE_GAME : PAGE_START;
+        m->cursor = 0;
+    }
+}
+
+bool v2_menu_has_slots(const v2_menu *m)
+{
+    return has_slots(m);
+}
+
+/* A slot that can be loaded. */
+static bool slot_loadable(const v2_menu *m, unsigned slot)
+{
+    return slot < V2_SAVESTATE_SLOTS && m->slots[slot].savestate.used && m->slots[slot].usable;
+}
+
+/*
+ * The slot the grid starts at: to save, the first empty one, else the one
+ * made first; to load, the one made last that can be loaded.
+ */
+static unsigned first_slot(const v2_menu *m, bool save)
+{
+    unsigned best = V2_SAVESTATE_SLOTS;
+
+    for (unsigned i = 0; i < V2_SAVESTATE_SLOTS; ++i) {
+        const v2_savestate *s = &m->slots[i].savestate;
+
+        if (save) {
+            if (!s->used) {
+                return i;
+            }
+            if (best == V2_SAVESTATE_SLOTS || s->made < m->slots[best].savestate.made) {
+                best = i;
+            }
+        } else if (slot_loadable(m, i) &&
+                   (best == V2_SAVESTATE_SLOTS || s->made > m->slots[best].savestate.made)) {
+            best = i;
+        }
+    }
+    return best < V2_SAVESTATE_SLOTS ? best : 0;
+}
+
+/* The grid of the slots, to save in one or to load one. */
+static void open_slots(v2_menu *m, bool save, bool quick)
+{
+    if (!slots_page(m->page)) {
+        m->back_cursor = m->cursor;
+    }
+    m->page = PAGE_SLOTS;
+    m->cursor = 0;
+    m->slots_save = save;
+    m->slots_quick = quick;
+    m->slot = first_slot(m, save);
+}
+
+void v2_menu_show_slots(v2_menu *m, bool save, bool quick)
+{
+    if (has_slots(m)) {
+        m->message[0] = '\0';
+        open_slots(m, save, quick);
+    }
+}
+
 static const page_def *page_of(const v2_menu *m)
 {
     return &k_pages[m->page];
@@ -286,15 +416,50 @@ static item_id item_at(const v2_menu *m)
     return m->cursor < count ? items[m->cursor] : ITEM_BACK;
 }
 
-/* The page a page goes back to: the games' thumbnails for the question, else the menu's root. */
+/*
+ * The page a page goes back to: the thumbnails for their questions, the page
+ * of the savestates for their grid, else the menu's root.
+ */
 static void go_back(v2_menu *m)
 {
-    if (m->page == PAGE_DELETE) {
+    switch (m->page) {
+    case PAGE_DELETE:
         m->page = PAGE_CONTINUE;
         return;
+    case PAGE_SLOT_REPLACE:
+    case PAGE_SLOT_DELETE:
+        m->page = PAGE_SLOTS;
+        return;
+    case PAGE_SLOTS:
+        m->page = PAGE_GAME_SAVESTATES;
+        m->cursor = cursor_of(m, PAGE_GAME_SAVESTATES, m->slots_save ? ITEM_SAVE : ITEM_LOAD);
+        return;
+    case PAGE_GAME_SAVESTATES:
+        m->page = PAGE_GAME;
+        m->cursor = cursor_of(m, PAGE_GAME, ITEM_SAVESTATES);
+        return;
+    default:
+        m->page = m->in_game ? PAGE_GAME : PAGE_START;
+        m->cursor = m->back_cursor;
+        return;
     }
-    m->page = m->in_game ? PAGE_GAME : PAGE_START;
-    m->cursor = m->back_cursor;
+}
+
+/* The title of the page shown: some say what they are about. */
+static const char *page_title(const v2_menu *m, char *out, size_t capacity)
+{
+    switch (m->page) {
+    case PAGE_SLOTS:
+        return m->slots_save ? "SAVESTATES: SAVE" : "SAVESTATES: LOAD";
+    case PAGE_SLOT_REPLACE:
+        snprintf(out, capacity, "REPLACE SAVESTATE %u", m->slot + 1u);
+        return out;
+    case PAGE_SLOT_DELETE:
+        snprintf(out, capacity, "DELETE SAVESTATE %u", m->slot + 1u);
+        return out;
+    default:
+        return page_of(m)->title;
+    }
 }
 
 static void go_to(v2_menu *m, page_id page, unsigned cursor)
@@ -355,6 +520,7 @@ static void new_game_choices(v2_menu *m)
     m->new_game.enhanced_gameplay = s->enhanced_gameplay;
     snprintf(m->new_game.language, sizeof m->new_game.language, "%s", s->language);
     m->new_game.skip_opening = s->skip_opening;
+    m->new_game.savestates = s->savestates;
 }
 
 /* A choice changed (direction -1 or +1; wrap: the confirm key, which goes round). */
@@ -379,6 +545,9 @@ static v2_menu_event change(v2_menu *m, item_id item, int direction, bool wrap)
         return V2_MENU_EVENT_NONE;
     case ITEM_OPENING:
         g->skip_opening = !g->skip_opening;
+        return V2_MENU_EVENT_NONE;
+    case ITEM_SAVESTATES_ON:
+        g->savestates = !g->savestates;
         return V2_MENU_EVENT_NONE;
     case ITEM_CHEATS_ON:
         g->cheats = !g->cheats;
@@ -427,6 +596,8 @@ static const char *value_of(const v2_menu *m, item_id item, char *out, size_t ca
         return language_name(m, g->language);
     case ITEM_OPENING:
         return g->skip_opening ? "Skipped" : "Played";
+    case ITEM_SAVESTATES_ON:
+        return g->savestates ? "Yes" : "No";
     case ITEM_CHEATS_ON:
         return g->cheats ? "Yes" : "No";
     case ITEM_ACT:
@@ -481,6 +652,13 @@ static v2_menu_event choose(v2_menu *m, item_id item)
     case ITEM_CHEATS:
         go_to(m, PAGE_GAME_CHEATS, 0);
         return V2_MENU_EVENT_NONE;
+    case ITEM_SAVESTATES:
+        go_to(m, PAGE_GAME_SAVESTATES, 0);
+        return V2_MENU_EVENT_NONE;
+    case ITEM_SAVE:
+    case ITEM_LOAD:
+        open_slots(m, item == ITEM_SAVE, false);
+        return V2_MENU_EVENT_NONE;
     case ITEM_END_GAME:
         return V2_MENU_EVENT_END_GAME;
     case ITEM_LAUNCH:
@@ -494,6 +672,12 @@ static v2_menu_event choose(v2_menu *m, item_id item)
         go_back(m);
         return V2_MENU_EVENT_NONE;
     case ITEM_YES:
+        if (m->page == PAGE_SLOT_REPLACE || m->page == PAGE_SLOT_DELETE) {
+            const bool replace = m->page == PAGE_SLOT_REPLACE;
+
+            m->page = PAGE_SLOTS; /* the slots given again, as they are then */
+            return replace ? V2_MENU_EVENT_SAVE_STATE : V2_MENU_EVENT_DELETE_STATE;
+        }
         m->page = PAGE_CONTINUE; /* the games given again, without this one */
         return m->chosen < m->game_count ? V2_MENU_EVENT_DELETE_GAME : V2_MENU_EVENT_NONE;
     default:
@@ -554,6 +738,78 @@ static v2_menu_event press_continue(v2_menu *m, v2_menu_key key)
         break;
     case V2_MENU_BACK:
         go_back(m);
+        break;
+    case V2_MENU_LOAD_MODE:
+    case V2_MENU_SAVE_MODE:
+        break;
+    }
+    return V2_MENU_EVENT_NONE;
+}
+
+/*
+ * The grid of the slots, 1 to 3 above, 4 and 5 below between them: the slot
+ * each arrow goes to from each slot.
+ */
+static const uint8_t k_slot_up[V2_SAVESTATE_SLOTS] = {0, 1, 2, 0, 2};
+static const uint8_t k_slot_down[V2_SAVESTATE_SLOTS] = {3, 3, 4, 3, 4};
+
+/*
+ * The page of the slots: the arrows through the grid; the confirm key saves
+ * (an empty slot at once, a used one after a question) or loads; the delete
+ * key empties a slot (after a question); the keys of the modes switch from
+ * one to the other; back returns to the game when the grid was opened by its
+ * own key.
+ */
+static v2_menu_event press_slots(v2_menu *m, v2_menu_key key)
+{
+    const v2_savestate *chosen = &m->slots[m->slot].savestate;
+
+    switch (key) {
+    case V2_MENU_LEFT:
+        if (m->slot > 0) {
+            --m->slot;
+        }
+        break;
+    case V2_MENU_RIGHT:
+        if (m->slot + 1u < V2_SAVESTATE_SLOTS) {
+            ++m->slot;
+        }
+        break;
+    case V2_MENU_UP:
+        m->slot = k_slot_up[m->slot];
+        break;
+    case V2_MENU_DOWN:
+        m->slot = k_slot_down[m->slot];
+        break;
+    case V2_MENU_CONFIRM:
+        if (m->slots_save) {
+            if (!chosen->used) {
+                return V2_MENU_EVENT_SAVE_STATE;
+            }
+            m->page = PAGE_SLOT_REPLACE;
+            m->cursor = 0; /* "No" */
+        } else if (slot_loadable(m, m->slot)) {
+            return V2_MENU_EVENT_LOAD_STATE;
+        } else {
+            v2_menu_set_message(m, chosen->used ? "Made by another version: it cannot be loaded"
+                                                : "This slot is empty");
+        }
+        break;
+    case V2_MENU_DELETE:
+        if (chosen->used) {
+            m->page = PAGE_SLOT_DELETE;
+            m->cursor = 0; /* "No" */
+        }
+        break;
+    case V2_MENU_BACK:
+        if (m->slots_quick) {
+            return V2_MENU_EVENT_RESUME;
+        }
+        go_back(m);
+        break;
+    case V2_MENU_LOAD_MODE:
+    case V2_MENU_SAVE_MODE:
+        open_slots(m, key == V2_MENU_SAVE_MODE, m->slots_quick);
         break;
     }
     return V2_MENU_EVENT_NONE;
@@ -664,6 +920,8 @@ static v2_menu_event press_tutorial(v2_menu *m, v2_menu_key key)
         }
         break;
     case V2_MENU_DELETE:
+    case V2_MENU_LOAD_MODE:
+    case V2_MENU_SAVE_MODE:
         break;
     }
     return V2_MENU_EVENT_NONE;
@@ -674,8 +932,26 @@ v2_menu_event v2_menu_press(v2_menu *m, v2_menu_key key)
     item_id item;
 
     m->message[0] = '\0';
+    if (key == V2_MENU_LOAD_MODE || key == V2_MENU_SAVE_MODE) {
+        /* The grid of the slots from any page over a game that has them. */
+        if (!has_slots(m)) {
+            return V2_MENU_EVENT_NONE;
+        }
+        if (m->page != PAGE_SLOTS) {
+            open_slots(m, key == V2_MENU_SAVE_MODE, slots_page(m->page) && m->slots_quick);
+            return V2_MENU_EVENT_NONE;
+        }
+    }
     if (m->page == PAGE_CONTINUE) {
         return press_continue(m, key);
+    }
+    if (m->page == PAGE_SLOTS) {
+        if (!has_slots(m)) {
+            m->page = m->in_game ? PAGE_GAME : PAGE_START;
+            m->cursor = 0;
+            return V2_MENU_EVENT_NONE;
+        }
+        return press_slots(m, key);
     }
     if (m->page == PAGE_TUTORIAL) {
         if (!has_tutorial(m)) {
@@ -709,6 +985,8 @@ v2_menu_event v2_menu_press(v2_menu *m, v2_menu_key key)
         }
         return V2_MENU_EVENT_NONE;
     case V2_MENU_DELETE:
+    case V2_MENU_LOAD_MODE:
+    case V2_MENU_SAVE_MODE:
         return V2_MENU_EVENT_NONE;
     }
     return V2_MENU_EVENT_NONE;
@@ -958,6 +1236,9 @@ static const char *help_line(const v2_menu *m)
         return "Enter / A: choose    Esc / B: back to the game";
     case PAGE_CONTINUE:
         return "Enter / A: continue    Del / Y: delete    Esc / B: back";
+    case PAGE_SLOTS:
+        return m->slots_save ? "Enter / A: save  Del / Y: delete  L / LB: load  Esc / B: back"
+                             : "Enter / A: load  Del / Y: delete  S / RB: save  Esc / B: back";
     case PAGE_TUTORIAL:
         if (m->tutorial_page == V2_TUTORIAL_CONTENTS) {
             return "Up / Down: topic    Enter / A: read    Esc / B: back";
@@ -1001,13 +1282,31 @@ static void draw_thumbnail(const canvas *c, int x, int y, const uint32_t *thumbn
     }
 }
 
+/*
+ * When the game chosen was played and left; how many savestates it has, when
+ * it has them (at most 64 columns: "Played less than a minute - left
+ * 2026-12-05 21:14 - 2 savestates").
+ */
+static void continue_time_line(const v2_menu_game *mg, char *out, size_t capacity)
+{
+    char time_line[80];
+
+    game_time_line(&mg->game, time_line, sizeof time_line);
+    if (mg->game.savestates) {
+        snprintf(out, capacity, "%s - %u savestate%s", time_line, mg->savestates,
+                 mg->savestates == 1 ? "" : "s");
+    } else {
+        snprintf(out, capacity, "%s", time_line);
+    }
+}
+
 /* The page of the thumbnails: six games a page, the one chosen framed, its details below. */
 static void draw_continue(const v2_menu *m, const canvas *c)
 {
     const unsigned page = m->chosen / GRID_PER_PAGE;
     const unsigned pages = (m->game_count + GRID_PER_PAGE - 1u) / GRID_PER_PAGE;
     const v2_game *chosen = m->chosen < m->game_count ? &m->games[m->chosen].game : NULL;
-    char line[96];
+    char line[128];
 
     draw_text(c, GRID_LEFT, 6, page_of(m)->title, COLOR_TITLE, 1);
     if (pages > 1) {
@@ -1050,7 +1349,7 @@ static void draw_continue(const v2_menu *m, const canvas *c)
         fill(c, GRID_LEFT, GRID_DETAILS - 4, V2_MENU_WIDTH - 2 * GRID_LEFT, 1, COLOR_BORDER);
         game_settings_line(m, chosen, line, sizeof line);
         draw_centered(c, 0, V2_MENU_WIDTH, GRID_DETAILS, line, COLOR_TEXT);
-        game_time_line(chosen, line, sizeof line);
+        continue_time_line(&m->games[m->chosen], line, sizeof line);
         draw_centered(c, 0, V2_MENU_WIDTH, GRID_DETAILS + 16, line, COLOR_DIM);
     }
     draw_centered(c, 0, V2_MENU_WIDTH, V2_MENU_HEIGHT - 18, help_line(m), COLOR_DIM);
@@ -1296,6 +1595,162 @@ static void draw_tutorial(const v2_menu *m, const canvas *c)
     draw_centered(c, 0, V2_MENU_WIDTH, V2_MENU_HEIGHT - 32, help_line(m), COLOR_DIM);
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * The slots of the savestates
+ */
+
+/* Where a slot's cell is: slots 1 to 3 in the top row, 4 and 5 below, between them. */
+static void slot_cell(unsigned slot, int *x, int *y)
+{
+    const int step = CELL_W + GRID_GAP;
+
+    if (slot < V2_MENU_GRID_COLUMNS) {
+        *x = GRID_LEFT + (int)slot * step;
+        *y = GRID_TOP;
+    } else {
+        *x = GRID_LEFT + step / 2 + (int)(slot - V2_MENU_GRID_COLUMNS) * step;
+        *y = GRID_TOP + GRID_ROW;
+    }
+}
+
+/* Dots darkened: the picture of a savestate that cannot be loaded. */
+static void darken(const canvas *c, int x, int y, int w, int h)
+{
+    for (int j = y < 0 ? 0 : y; j < y + h && j < V2_MENU_HEIGHT; ++j) {
+        for (int i = x < 0 ? 0 : x; i < x + w && i < V2_MENU_WIDTH; ++i) {
+            uint32_t *p = &c->pixels[(size_t)j * V2_MENU_WIDTH + (size_t)i];
+
+            *p = (*p & UINT32_C(0xFF000000)) | ((*p >> 2) & UINT32_C(0x003F3F3F));
+        }
+    }
+}
+
+/* The slot whose savestate was made last (V2_SAVESTATE_SLOTS: none). */
+static unsigned newest_slot(const v2_menu *m)
+{
+    unsigned best = V2_SAVESTATE_SLOTS;
+
+    for (unsigned i = 0; i < V2_SAVESTATE_SLOTS; ++i) {
+        const v2_savestate *s = &m->slots[i].savestate;
+
+        if (s->used && (best == V2_SAVESTATE_SLOTS || s->made > m->slots[best].savestate.made)) {
+            best = i;
+        }
+    }
+    return best;
+}
+
+/* What a slot's cell says of it: "2  ACT 2  SCENE 1", "3  EMPTY". */
+static void slot_label(const v2_menu *m, unsigned slot, char *out, size_t capacity)
+{
+    const v2_savestate *s = &m->slots[slot].savestate;
+    unsigned act;
+    unsigned scene;
+
+    if (!s->used) {
+        snprintf(out, capacity, "%u  EMPTY", slot + 1u);
+    } else if (v2_game_stage_act(s->stage, &act, &scene)) {
+        snprintf(out, capacity, "%u  ACT %u  SCENE %u", slot + 1u, act, scene);
+    } else {
+        snprintf(out, capacity, "%u", slot + 1u);
+    }
+}
+
+/* The details of the slot chosen: what it holds, then when and by what it was made. */
+static void slot_details(const v2_menu *m, char *first, char *second, size_t capacity)
+{
+    const v2_menu_slot *ms = &m->slots[m->slot];
+    const v2_savestate *s = &ms->savestate;
+    char duration[32];
+    char date[32];
+    unsigned act;
+    unsigned scene;
+
+    second[0] = '\0';
+    if (!s->used) {
+        snprintf(first, capacity, "Savestate %u: empty", m->slot + 1u);
+        return;
+    }
+    v2_game_format_duration(s->play_seconds, duration, sizeof duration);
+    if (v2_game_stage_act(s->stage, &act, &scene)) {
+        snprintf(first, capacity, "Savestate %u - act %u, scene %u - played %s", m->slot + 1u, act,
+                 scene, duration);
+    } else {
+        snprintf(first, capacity, "Savestate %u - played %s", m->slot + 1u, duration);
+    }
+    if (!ms->usable) {
+        snprintf(second, capacity, "Made by %s: this version cannot load it",
+                 s->version[0] != '\0' ? s->version : "another version");
+        return;
+    }
+    if (s->made > 0) {
+        v2_game_format_date(s->made, date, sizeof date);
+        snprintf(second, capacity, "Made %s%s%s", date, s->version[0] != '\0' ? " by " : "",
+                 s->version);
+    }
+}
+
+/*
+ * The page of the slots: their thumbnails (or "EMPTY"), the one chosen
+ * framed, the one made last marked; to load, those that cannot be loaded
+ * darkened; the details of the one chosen below, then the message or the keys.
+ */
+static void draw_slots(const v2_menu *m, const canvas *c)
+{
+    const unsigned newest = newest_slot(m);
+    char first[96];
+    char second[96];
+    char title[32];
+
+    draw_text(c, GRID_LEFT, 6, page_title(m, title, sizeof title), COLOR_TITLE, 1);
+    for (unsigned i = 0; i < V2_SAVESTATE_SLOTS; ++i) {
+        const v2_menu_slot *ms = &m->slots[i];
+        const bool used = ms->savestate.used;
+        const bool is_chosen = i == m->slot;
+        const bool dim = !m->slots_save && !slot_loadable(m, i);
+        int x;
+        int y;
+
+        slot_cell(i, &x, &y);
+        if (used && ms->thumbnail != NULL) {
+            draw_thumbnail(c, x + 1, y + 1, ms->thumbnail);
+        } else {
+            fill(c, x + 1, y + 1, THUMB_W, THUMB_H, COLOR_PANEL);
+            draw_centered(c, x, CELL_W, y + (CELL_H - GLYPH_HEIGHT) / 2,
+                          used ? "NO PICTURE" : "EMPTY", dim ? COLOR_DISABLED : COLOR_DIM);
+        }
+        if (dim && used) {
+            darken(c, x + 1, y + 1, THUMB_W, THUMB_H);
+        }
+        if (i == newest) {
+            fill(c, x + 1, y + 1, 4 * GLYPH + 4, GLYPH_HEIGHT, COLOR_TITLE);
+            draw_text(c, x + 3, y + 1, "LAST", COLOR_TAG_TEXT, 1);
+        }
+        if (is_chosen) {
+            outline(c, x - 2, y - 2, CELL_W + 4, CELL_H + 4, 3, COLOR_TITLE);
+        } else {
+            outline(c, x, y, CELL_W, CELL_H, 1, COLOR_BORDER);
+        }
+        slot_label(m, i, first, sizeof first);
+        draw_text(c, x + 1, y + CELL_H + 4, first,
+                  dim ? COLOR_DISABLED : (is_chosen ? COLOR_CHOSEN : COLOR_TEXT), 1);
+        if (used && ms->savestate.made > 0) {
+            v2_game_format_date(ms->savestate.made, second, sizeof second);
+            draw_text(c, x + 1, y + CELL_H + 20, second, dim ? COLOR_DISABLED : COLOR_VALUE, 1);
+        }
+    }
+    fill(c, GRID_LEFT, GRID_DETAILS - 4, V2_MENU_WIDTH - 2 * GRID_LEFT, 1, COLOR_BORDER);
+    slot_details(m, first, second, sizeof first);
+    draw_centered(c, 0, V2_MENU_WIDTH, GRID_DETAILS, first, COLOR_TEXT);
+    draw_centered(c, 0, V2_MENU_WIDTH, GRID_DETAILS + 16, second,
+                  m->slots[m->slot].usable ? COLOR_DIM : COLOR_NOTE);
+    if (m->message[0] != '\0') {
+        draw_centered(c, 0, V2_MENU_WIDTH, V2_MENU_HEIGHT - 18, m->message, COLOR_NOTE);
+    } else {
+        draw_centered(c, 0, V2_MENU_WIDTH, V2_MENU_HEIGHT - 18, help_line(m), COLOR_DIM);
+    }
+}
+
 /* The page's title shown in its panel: all but the start menu's first page (the artwork's). */
 static bool titled(const v2_menu *m)
 {
@@ -1370,6 +1825,7 @@ void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
     const int panel_w = PANEL_COLUMNS * GLYPH;
     const int panel_x = (V2_MENU_WIDTH - panel_w) / 2;
     const int panel_h = panel_height(panel_rows(m, count));
+    char title[32];
     int panel_y;
     int y;
 
@@ -1379,6 +1835,10 @@ void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
     }
     if (m->page == PAGE_CONTINUE) {
         draw_continue(m, &c);
+        return;
+    }
+    if (m->page == PAGE_SLOTS && has_slots(m)) {
+        draw_slots(m, &c);
         return;
     }
     if (m->page == PAGE_TUTORIAL && has_tutorial(m)) {
@@ -1411,7 +1871,7 @@ void v2_menu_draw(const v2_menu *m, const uint8_t *cgrom, uint32_t *pixels)
     frame_box(&c, panel_x, panel_y, panel_w, panel_h);
     y = panel_y + ROW / 2 + 1;
     if (titled(m)) {
-        draw_centered(&c, panel_x, panel_w, y, page->title, COLOR_TITLE);
+        draw_centered(&c, panel_x, panel_w, y, page_title(m, title, sizeof title), COLOR_TITLE);
         y += 2 * ROW;
     }
     if (page->question != NULL) {
@@ -1489,6 +1949,32 @@ static void ascii_copy(char *out, size_t capacity, const char *text)
     out[n] = '\0';
 }
 
+/* The page of the slots as text: a line a slot ("*" before the one made last), then the details. */
+static size_t slots_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t capacity,
+                         size_t count)
+{
+    const unsigned newest = newest_slot(m);
+    char first[96];
+    char second[96];
+
+    for (unsigned i = 0; i < V2_SAVESTATE_SLOTS && count < capacity; ++i) {
+        const bool dim = !m->slots_save && !slot_loadable(m, i);
+
+        slot_label(m, i, first, sizeof first);
+        snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s%s %s%s", i == m->slot ? ">" : " ",
+                 i == newest ? "*" : " ", first,
+                 dim && m->slots[i].savestate.used ? " (cannot be loaded)" : "");
+    }
+    slot_details(m, first, second, sizeof first);
+    if (count < capacity) {
+        ascii_copy(lines[count++], V2_MENU_COLUMNS + 1, first);
+    }
+    if (second[0] != '\0' && count < capacity) {
+        ascii_copy(lines[count++], V2_MENU_COLUMNS + 1, second);
+    }
+    return count;
+}
+
 /* The page of the thumbnails as text: a line a game, then the chosen one's details. */
 static size_t continue_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t capacity,
                             size_t count)
@@ -1507,6 +1993,10 @@ static size_t continue_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1],
     }
     if (m->chosen < m->game_count && count < capacity) {
         game_settings_line(m, &m->games[m->chosen].game, line, sizeof line);
+        ascii_copy(lines[count++], V2_MENU_COLUMNS + 1, line);
+    }
+    if (m->chosen < m->game_count && count < capacity) {
+        continue_time_line(&m->games[m->chosen], line, sizeof line);
         ascii_copy(lines[count++], V2_MENU_COLUMNS + 1, line);
     }
     return count;
@@ -1573,6 +2063,7 @@ size_t v2_menu_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t 
     const page_def *page = page_of(m);
     item_id items[ITEMS_MAX];
     const unsigned item_count = items_of(m, (page_id)m->page, items);
+    char title[32];
     size_t count = 0;
 
     if (capacity == 0) {
@@ -1581,12 +2072,15 @@ size_t v2_menu_text(const v2_menu *m, char lines[][V2_MENU_COLUMNS + 1], size_t 
     if (m->page == PAGE_TUTORIAL && has_tutorial(m)) {
         return capacity >= 2 ? tutorial_text(m, lines, capacity) : 0;
     }
-    snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", page->title);
+    snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", page_title(m, title, sizeof title));
     if (page->question != NULL && count < capacity) {
         snprintf(lines[count++], V2_MENU_COLUMNS + 1, "%s", page->question);
     }
     if (m->page == PAGE_CONTINUE) {
         count = continue_text(m, lines, capacity, count);
+    }
+    if (m->page == PAGE_SLOTS && has_slots(m)) {
+        count = slots_text(m, lines, capacity, count);
     }
     for (unsigned i = 0; i < item_count && count < capacity; ++i) {
         const item_id item = items[i];

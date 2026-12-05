@@ -556,9 +556,11 @@ Each game is made in its own page and keeps its own settings, cheats and saves
 (`src/frontend/games.h`): the gameplay (enhanced or classic, below; it may
 change during the game), the language (of the texts, and of the subtitles of
 the opening and the ending; it stays the game's), the opening played or
-skipped, and the cheats, no or yes (the game's own developer features: the act
-it starts at, the full equipment at its start). The page starts from the
-choices of the last new game, the cheats always at no. A game kept is a folder,
+skipped, its savestates, no or yes (below), and the cheats, no or yes (the
+game's own developer features: the act it starts at, the full equipment at its
+start). The page starts from the choices of the last new game (the savestates
+at no the very first time), the cheats always at no; a game made before the
+savestates has none. A game kept is a folder,
 `save/games/NNNN` (a number never given twice): `game.txt` (its settings, and
 what the menu shows of it: when it was made and left, how long it was played,
 the scene of the action it was left in), the sectors the game writes (its own
@@ -574,8 +576,9 @@ then starts from the beginning). `valis2_dev` keeps it, unless given
 
 The games to continue are shown six a page, the one left last first, with
 their pictures, where they were left (act and scene), their language and
-cheats, and the chosen one's settings and times; Enter or A takes one up again
-exactly where it was left, Del or Y deletes it after a question.
+cheats, and the chosen one's settings and times (and how many savestates it
+holds, when it has them); Enter or A takes one up again exactly where it was
+left, Del or Y deletes it after a question.
 
 A game is taken up again from a state of the game (`state.dat` in its folder):
 the whole emulation as it was at the start of the last frame of the action
@@ -596,10 +599,39 @@ from the end of the action before it; a game never in the action starts again.
 recorded after its frame are replayed and their checkpoints checked: a
 recording cut there and taken up again in another process meets them all).
 
+A game made with its savestates has five slots, kept in its folder
+(`src/frontend/savestates.h`): `savestateN.dat` (a state, as `state.dat`),
+`savestateN.bmp` (its picture, 256x192) and `savestateN.txt` (when it was made,
+the scene, how long the game had been played, the program and the format of
+its state); about 3.5 MB a slot. In the menu over the game, "Savestates" (under
+the tutorial) leads to Save or Load, then to the slots' pictures in a grid,
+slots 1 to 3 above, 4 and 5 below; the one made last is tagged. LB or L opens
+the grid at once to load, RB or S to save, from the game or anywhere in its
+menu, and switch it from one to the other; B or Esc goes back to where it was
+opened from. A slot is saved from the last state taken, the start of the frame
+of the action under way (at most 32 frames before; the state is about 3.4 MB,
+taken at each frame anyway): so only during the action, the menu saying so
+elsewhere (the opening, a cutscene, a visual scene, a window of the game). An
+empty slot is saved to at once, a used one after a question; the menu then
+closes. To load, Enter or A takes the game up again from the slot chosen
+without a question, the menu closed: the game under way is kept as it is left
+(its `state.dat`), its session ends and another starts from the slot (about 40
+ms), the path Continue takes; when the slot cannot be read, the game goes on
+from that `state.dat`, where it was, the menu telling it. A slot of a state
+format this program does not read is darkened and cannot be loaded. Del or Y
+empties a slot after a question. What the game saved itself (disk B's sectors)
+is not in a savestate: a savestate loaded undoes no save of the game made
+since. `valis2_dev`, which keeps no game, has none in its menu: its
+`--save-slot FRAME:FILE` writes the last state taken after a frame, its
+`--load-slot FRAME:FILE` (without a window) ends the session after a frame and
+starts another from a file in the same process, as a slot is loaded; with
+`--replay`, the checkpoints after the state's frame are met a second time.
+
 During a game, Esc or Backspace (Back on a gamepad) opens the menu over it, the
-game waiting behind: go on, the tutorial, its gameplay and the program's
-settings, its cheats when it has them (the heroine's health refilled, the scene
-ended), return to the main menu, quit; either way (and when the window is
+game waiting behind: go on, the tutorial, its savestates when it has them, its
+gameplay and the program's settings, its cheats when it has them (the
+heroine's health refilled, the scene ended), return to the main menu, quit;
+either way (and when the window is
 closed) the game is kept: its picture and what the menu shows of it are
 written. The game also waits while its window is in the background. The
 program keeps its own settings from one launch to the next
@@ -608,7 +640,8 @@ character ROM image's 16-dot fonts (as plain text without them), and the
 letters of Latin-1 from the ISO 8859-1 bitmap font, put in half-width cells of
 its own copy of the character ROM (`$A1`-`$FF`). Keys in the menu: the arrows
 (or the D-pad and the left stick), Enter, Space or A to choose, Esc,
-Backspace, B, Start or Back to go back, Del or Y to delete a game.
+Backspace, B, Start or Back to go back, Del or Y to delete a game or a
+savestate.
 
 The tutorial tells what the things of the game are for, never which keys do
 what: the status bar, the jewels, the magics, the weapons, the suits, the
@@ -944,7 +977,7 @@ Outputs, next to the executable unless given on the command line:
 | `valis2_trace.tsv` | `valis2_dev` only: instructions the interpreter executed, one per line (`MODULE<TAB>ADDRESS`), numbered as in the `valis2_disasm` listings; accumulated over sessions (with native code, it shows what still ran interpreted) |
 | `save/diskN.sectors` | `valis2_dev`: sectors the game wrote to disk N (its saves); the image files are never modified |
 | `save/settings.dat` | `valis2` only: the program's settings, and the choices of the last new game |
-| `save/games/NNNN/` | `valis2` only: a game of its menu, its `game.txt`, its `diskN.sectors`, its `state.dat` (the state it is taken up again from), its `thumbnail.bmp` |
+| `save/games/NNNN/` | `valis2` only: a game of its menu, its `game.txt`, its `diskN.sectors`, its `state.dat` (the state it is taken up again from), its `thumbnail.bmp`, its savestates (`savestateN.dat`, `.bmp`, `.txt`, slots 1 to 5) |
 
 The keyboard and the gamepads are no longer the X68000's keyboard and
 joysticks: a few keys and buttons play the game, and the program gives them to
@@ -967,7 +1000,8 @@ in the log); their buttons are named here as on an Xbox pad:
 | Cutscenes: skip them | Enter | B or Start |
 | Visual scenes: leave, go on at once | Enter, Space | B or Start, A |
 | The program's menu | Esc or Backspace | Back |
-| Fullscreen | F11 or Alt+Enter | RB |
+| Savestates (a game made with them): load one, save | L, S | LB, RB |
+| Fullscreen | F11 or Alt+Enter | |
 | As fast as possible (held) | Tab | |
 
 The letters follow the host keyboard layout (Z and X are where they are
@@ -1017,7 +1051,7 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `src/font/` | The character ROM image: BDF font reader, ROM layout, Shift-JIS codes |
 | `src/lang/` | Languages: the language files, Shift-JIS and UTF-8 conversions (a table of JIS X 0208 kept in the sources), the texts of the main program, the scripts of the scenes, the texts of the ending and the pictures a language replaces, the codes given to characters the game's set lacks |
 | `src/hle/` | The system software in C: IOCS and DOS calls, processes and memory, virtual floppy drives, boot, start options of the game's programs, execution trace |
-| `src/frontend/` | Host layer: entry point (the program with its window, its games, its menu), window, audio output, keyboard, gamepads, raw video memory view; the menu, the tutorial, the settings and the controls given to the game by phase (no SDL call) |
+| `src/frontend/` | Host layer: entry point (the program with its window, its games, its menu), window, audio output, keyboard, gamepads, raw video memory view; the menu, the tutorial, the settings, the games and their savestates kept, and the controls given to the game by phase (no SDL call) |
 | `tools/extract/` | The disk image extractor |
 | `tools/disasm/` | The program analyser and source generator, coverage of the analysis by execution traces |
 | `tools/reasm/` | The program rebuilder |

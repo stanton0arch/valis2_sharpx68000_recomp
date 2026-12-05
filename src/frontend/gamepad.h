@@ -6,8 +6,9 @@
  * (frontend/controls.h). The buttons are named after their place, as on an
  * Xbox pad: A at the bottom, B on the right, X on the left, Y at the top.
  *
- * Back (the program's menu) and the right shoulder button (fullscreen) are
- * the program's: their presses come as events (SDL_EVENT_GAMEPAD_BUTTON_DOWN).
+ * Back (the program's menu) and the shoulder buttons (the savestates, to load
+ * with the left one, to save with the right one) are the program's: their
+ * presses come as events (SDL_EVENT_GAMEPAD_BUTTON_DOWN).
  * A joystick SDL cannot read as a gamepad (no mapping of its buttons) is
  * named in the log and left aside.
  */

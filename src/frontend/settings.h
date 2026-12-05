@@ -4,7 +4,7 @@
  * is the default again): those of every game (the volume, fullscreen), and
  * the choices of the last new game, which the page "New game" starts from.
  *
- * What belongs to one game (its gameplay, language, opening, cheats) is kept
+ * What belongs to one game (its gameplay, language, opening, savestates, cheats) is kept
  * with that game (frontend/games.h).
  */
 #ifndef V2_FRONTEND_SETTINGS_H
@@ -25,6 +25,7 @@ typedef struct v2_settings {
     bool enhanced_gameplay;          /* Yuko's enhanced jumps (valis2/gameplay.h), else classic */
     char language[V2_SETTINGS_CODE]; /* the language of the texts, and of the subtitles */
     bool skip_opening;               /* the game started without its opening */
+    bool savestates;                 /* the game has its savestates (frontend/savestates.h) */
     /* Every game's. */
     unsigned volume; /* percent, a multiple of V2_SETTINGS_VOLUME_STEP */
     bool fullscreen;

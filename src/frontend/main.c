@@ -28,7 +28,8 @@
  *    a game (Esc or Backspace, or Back on a gamepad); it keeps its settings
  *    in a file beside the games, and each game made in its menu in a
  *    directory of its own (frontend/games.h: its settings, its cheats, its
- *    saves, its thumbnail);
+ *    saves, its thumbnail, its savestates when it was made with them:
+ *    frontend/savestates.h);
  *  - valis2_dev (V2_DEVELOPER): the same program, run by its command line
  *    (automated runs, recordings, diagnosis); a game starts at once, the
  *    menu opens over it (or first, with --menu) and nothing is kept.
@@ -61,6 +62,7 @@
 #include "frontend/keymap.h"
 #include "frontend/menu.h"
 #include "frontend/preview.h"
+#include "frontend/savestates.h"
 #include "frontend/settings.h"
 #include "frontend/tutorial.h"
 #include "game/patch.h"
@@ -193,6 +195,10 @@ typedef struct options {
     const char *state_in;  /* --state-in, or the state of a game of the menu taken up again */
     const char *state_out; /* --state-out */
     bool states;           /* states of the game taken at the safe points (a game kept, those two) */
+    uint64_t save_slot_frame;   /* --save-slot: the frame the last state is written at, */
+    const char *save_slot_path; /* to this file (NULL: none) */
+    uint64_t load_slot_frame;   /* --load-slot: the frame the game is taken up again at, */
+    const char *load_slot_path; /* from this file, in a new session (NULL: none) */
     unsigned layers;
     unsigned ram_mb;
     unsigned stage;      /* --stage: 0 for the normal start */
@@ -313,7 +319,14 @@ static void print_usage(void)
         "                     a game left); needs the rewritten routines running\n"
         "  --state-in FILE    take the game up again from such a state (the same disk\n"
         "                     images, language and saves); with --replay, the inputs\n"
-        "                     recorded after its frame are replayed and checked\n"
+        "                     recorded after its frame are replayed and checked\n");
+    printf(
+        "  --save-slot F:FILE with --no-window: after frame F, write the last state of\n"
+        "                     the game taken to FILE, as valis2 saves a savestate\n"
+        "  --load-slot F:FILE with --no-window: after frame F, end the session and take\n"
+        "                     the game up again from FILE in a new one, as valis2 loads a\n"
+        "                     savestate; with --replay, the inputs recorded after its frame\n"
+        "                     are replayed and checked (not with --record or --wav)\n"
         "  --trace FILE       execution trace file (default: " TRACE_FILE_NAME
         " next to the executable)\n"
         "  --no-trace         do not write the execution trace\n"
@@ -349,7 +362,8 @@ static void print_usage(void)
         "the menu. Tab (held) runs as fast as possible, F11 or Alt+Enter toggles\n"
         "fullscreen; close the window to quit. Gamepads, all of them (Xbox names):\n"
         "D-pad or left stick, A or LT jumps, B or RT attacks, X or Y casts the magic,\n"
-        "Start opens the equipment screen, Back the menu, RB toggles fullscreen. The\n"
+        "Start opens the equipment screen, Back the menu. A game of the menu made\n"
+        "with its savestates: LB or L opens them to load one, RB or S to save. The\n"
         "cheats over a game (the game's developer functions: health refilled, scene\n"
         "ended) are in the menu; a new game of the menu chooses its own.\n",
         PRESS_FRAMES);
@@ -363,7 +377,7 @@ static bool needs_value(const char *arg)
         "--font-dir", "--cgrom",     "--raw-screenshot", "--layers",  "--patch",
         "--capture-every", "--dump-ram", "--record", "--replay", "--wav", "--volume", "--stage",
         "--dump-memory", "--rewrites", "--lang", "--lang-dir", "--subtitles", "--gameplay",
-        "--state-in", "--state-out"};
+        "--state-in", "--state-out", "--save-slot", "--load-slot"};
 
     for (size_t i = 0; i < V2_ARRAY_COUNT(with_value); ++i) {
         if (strcmp(arg, with_value[i]) == 0) {
@@ -433,6 +447,23 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                 opt->states = true;
             } else if (strcmp(arg, "--state-out") == 0) {
                 opt->state_out = value;
+                opt->states = true;
+            } else if (strcmp(arg, "--save-slot") == 0 || strcmp(arg, "--load-slot") == 0) {
+                const bool save = strcmp(arg, "--save-slot") == 0;
+                char *end = NULL;
+                const unsigned long long frame = strtoull(value, &end, 10);
+
+                if (end == value || *end != ':' || end[1] == '\0') {
+                    fprintf(stderr, "error: %s takes FRAME:FILE, e.g. 3000:slot.dat\n", arg);
+                    return PARSE_ERROR;
+                }
+                if (save) {
+                    opt->save_slot_frame = frame;
+                    opt->save_slot_path = end + 1;
+                } else {
+                    opt->load_slot_frame = frame;
+                    opt->load_slot_path = end + 1;
+                }
                 opt->states = true;
             } else if (strcmp(arg, "--screenshot") == 0) {
                 opt->screenshot_path = value;
@@ -639,6 +670,17 @@ static parse_result parse_options(int argc, char **argv, options *opt)
     }
     if (opt->menu && !opt->window) {
         fprintf(stderr, "error: --menu needs the window: no --no-window\n");
+        return PARSE_ERROR;
+    }
+    if ((opt->save_slot_path != NULL || opt->load_slot_path != NULL) && opt->window) {
+        fprintf(stderr, "error: --save-slot and --load-slot go with --no-window (the menu of "
+                        "valis2 has the savestates)\n");
+        return PARSE_ERROR;
+    }
+    if (opt->load_slot_path != NULL &&
+        (opt->record_path != NULL || opt->wav_path != NULL || opt->title_music)) {
+        fprintf(stderr, "error: --load-slot goes without --record, --wav or --title-music (a new "
+                        "session would start them again)\n");
         return PARSE_ERROR;
     }
     return PARSE_OK;
@@ -1665,6 +1707,20 @@ static bool load_state_file(session *s, const char *path, char *message, size_t 
     s->state_frame = frame;
     s->state_stage = stage;
     v2_video_draw_frame(s->video, &s->machine);
+    /* The state the game is taken up from is its last one until the next is taken. */
+    v2_blob_clear(&s->state);
+    v2_blob_bytes(&s->state, data, size - 4);
+    s->state_valid = !s->state.failed;
+    if (s->state_thumbnail != NULL) {
+        int width;
+        int height;
+        int pitch;
+        const uint32_t *picture = v2_video_picture(s->video, &width, &height, &pitch);
+
+        if (picture != NULL && width > 0 && height > 0) {
+            v2_thumbnail_from_picture(picture, width, height, pitch, s->state_thumbnail);
+        }
+    }
     V2_LOGI(LOG_TAG, "game taken up again from %s: frame %llu, scene %u (a state made by %s)",
             path, (unsigned long long)frame, stage, version);
     ok = true;
@@ -2495,6 +2551,13 @@ static void log_keyboard_layout(void)
  *
  * While the start menu shows and no game is under way, the session plays the
  * music of the game's title screen, once (valis2/title_music.h).
+ *
+ * A game made with its savestates (frontend/savestates.h) has five slots in
+ * its directory. A slot is saved from the last state of the game taken (the
+ * start of the frame of the action under way), so during the action only; it
+ * is loaded as the game is continued, by a new session started from it, the
+ * state of the game as it was written first (it is taken up again from there
+ * when the slot cannot be read).
  */
 typedef struct app {
     options base;      /* every game's options: the command line's, or the defaults */
@@ -2514,6 +2577,8 @@ typedef struct app {
     v2_menu_game *games;               /* the games to continue, for the menu */
     uint32_t *thumbnails;              /* theirs, V2_THUMBNAIL_WIDTH x HEIGHT each */
     size_t game_count;
+    v2_menu_slot slots[V2_SAVESTATE_SLOTS]; /* the savestates of the game under way, for the menu */
+    uint32_t *slot_thumbnails;              /* theirs, V2_THUMBNAIL_WIDTH x HEIGHT each */
     v2_menu menu;
     bool menu_open;
     uint8_t *font;   /* character ROM image the menu is drawn with, NULL without fonts */
@@ -2804,10 +2869,14 @@ static void games_refresh(app *a)
     }
     for (size_t i = 0; i < count; ++i) {
         uint32_t *thumbnail = a->thumbnails + i * thumbnail_size;
+        char dir[PATH_CAPACITY];
 
         a->games[i].game = games[i];
         a->games[i].thumbnail =
             v2_thumbnail_read(a->games_root, games[i].number, thumbnail) ? thumbnail : NULL;
+        if (games[i].savestates && v2_game_dir(a->games_root, games[i].number, dir, sizeof dir)) {
+            a->games[i].savestates = v2_savestates_count(dir);
+        }
     }
     free(games);
     a->game_count = count;
@@ -2825,9 +2894,10 @@ static void describe_game(const v2_game *g, char *out, size_t capacity)
     } else {
         SDL_strlcpy(cheats, "no cheats", sizeof cheats);
     }
-    SDL_snprintf(out, capacity, "gameplay %s, language %s, opening %s, %s",
+    SDL_snprintf(out, capacity, "gameplay %s, language %s, opening %s, %s, %s",
                  g->enhanced_gameplay ? "enhanced" : "classic", g->language,
-                 g->skip_opening ? "skipped" : "played", cheats);
+                 g->skip_opening ? "skipped" : "played",
+                 g->savestates ? "savestates" : "no savestates", cheats);
 }
 
 /* The scene of the action the game is in (what the menu shows of it). */
@@ -3030,8 +3100,15 @@ typedef enum game_kind {
     GAME_MUSIC_MODE
 } game_kind;
 
-/* Starts a game: the first one of the command line, a game of the menu, or the music mode. */
-static bool game_start(app *a, game_kind kind)
+static void slots_refresh(app *a);
+
+/*
+ * Starts a game: the first one of the command line, a game of the menu, or
+ * the music mode. A game of the menu is taken up again from one of its
+ * savestates when slot_path is given; when that cannot be read (slot_failed
+ * then true), from its state, where it was left.
+ */
+static bool game_start(app *a, game_kind kind, const char *slot_path, bool *slot_failed)
 {
     options *g = &a->run;
     char message[512];
@@ -3041,6 +3118,7 @@ static bool game_start(app *a, game_kind kind)
     *g = a->base;
     a->music_mode = kind == GAME_MUSIC_MODE;
     a->game_dir[0] = '\0';
+    a->state_path[0] = '\0';
     if (kind != GAME_COMMAND_LINE) {
         g->state_in = NULL;       /* a game of the menu: its own state, if any (below) */
         g->no_image_save = true;  /* and its own saves only */
@@ -3066,6 +3144,9 @@ static bool game_start(app *a, game_kind kind)
             if (game_file(a, V2_STATE_FILE_NAME, a->state_path, sizeof a->state_path) &&
                 v2_fs_is_file(a->state_path)) {
                 g->state_in = a->state_path; /* taken up again where it was left */
+            }
+            if (slot_path != NULL && kind == GAME_PLAY) {
+                g->state_in = slot_path; /* or from one of its savestates */
             }
         }
         if (kind == GAME_MUSIC_MODE) {
@@ -3110,6 +3191,20 @@ static bool game_start(app *a, game_kind kind)
     a->first_game = false;
     a->skip_blank = g->instant_loading;
     started = start_session(a->s, g, message, sizeof message);
+    if (!started && a->s->state_failed && slot_path != NULL && g->state_in == slot_path) {
+        /* A savestate that cannot be used: the game where it was left. */
+        V2_LOGW(LOG_TAG, "%s", message);
+        if (slot_failed != NULL) {
+            *slot_failed = true;
+        }
+        end_session(a->s, 0);
+        g->state_in = a->state_path[0] != '\0' && v2_fs_is_file(a->state_path) ? a->state_path
+                                                                                : NULL;
+        if (g->state_in != NULL) {
+            V2_LOGI(LOG_TAG, "game %04u taken up again where it was left", a->game.number);
+        }
+        started = start_session(a->s, g, message, sizeof message);
+    }
     if (!started && a->s->state_failed) {
         /* A state that cannot be used: the game starts again, with its settings and saves. */
         V2_LOGW(LOG_TAG, "%s It starts again from its beginning.", message);
@@ -3133,6 +3228,7 @@ static bool game_start(app *a, game_kind kind)
     a->game_start_ns = SDL_GetTicksNS();
     a->play_ns = 0;
     tutorial_load(a);
+    slots_refresh(a);
     return true;
 }
 
@@ -3147,6 +3243,7 @@ static void game_end(app *a)
     a->checks_failed += a->s->checks_failed;
     a->playing = false;
     a->music_mode = false;
+    v2_menu_set_slots(&a->menu, NULL);
     v2_audio_pause(a->audio);
 }
 
@@ -3195,13 +3292,195 @@ static void developer_function(app *a, v2_menu_event event)
 static void menu_start(app *a, game_kind kind)
 {
     game_end(a);
-    if (game_start(a, kind)) {
+    if (game_start(a, kind, NULL, NULL)) {
         a->menu_open = false;
         /* The button that chose it, still held, goes to the game once let go. */
         v2_controls_hold_back(&a->s->controls, v2_gamepads_controls(&a->gamepads));
     } else {
         v2_menu_set_message(&a->menu, "The game could not start: see valis2.log");
     }
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The savestates of the game under way
+ */
+
+/*
+ * A slot is saved from the last state of the game taken, at most this many
+ * frames old (the action goes on: one is taken at the start of each of its
+ * frames, every one to four frames).
+ */
+enum { SLOT_STATE_AGE = 32 };
+
+/* The game under way has its savestates: a game of the menu, kept, made with them. */
+static bool game_has_slots(const app *a)
+{
+    return a->playing && !a->music_mode && a->game.savestates && a->game.number != 0 &&
+           a->game_dir[0] != '\0';
+}
+
+/* The slots of the game under way read again, for the menu (none: the game has no savestates). */
+static void slots_refresh(app *a)
+{
+    const size_t thumbnail_size = (size_t)V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT;
+    v2_savestate saved[V2_SAVESTATE_SLOTS];
+    bool pictured[V2_SAVESTATE_SLOTS];
+
+    if (!game_has_slots(a)) {
+        v2_menu_set_slots(&a->menu, NULL);
+        return;
+    }
+    v2_savestates_read(a->game_dir, saved, a->slot_thumbnails, pictured);
+    for (unsigned i = 0; i < V2_SAVESTATE_SLOTS; ++i) {
+        v2_menu_slot *slot = &a->slots[i];
+
+        slot->savestate = saved[i];
+        /* A slot without its words (format 0) is tried: it is refused if it cannot be read. */
+        slot->usable = saved[i].used && (saved[i].format == 0 || saved[i].format == STATE_FORMAT);
+        slot->thumbnail = pictured[i] ? a->slot_thumbnails + i * thumbnail_size : NULL;
+    }
+    v2_menu_set_slots(&a->menu, a->slots);
+}
+
+/* A slot can be saved to now: during the action, from a state just taken. */
+static bool slot_saving_possible(const app *a)
+{
+    const session *s = a->s;
+
+    return game_has_slots(a) && v2_phase_now() == V2_PHASE_ACT && s->state_valid &&
+           s->state_refused == NULL && s->machine.raster.frame - s->state_frame <= SLOT_STATE_AGE;
+}
+
+/* The game under way saved in a slot (from 0): its last state, picture and words; back to it. */
+static void slot_save(app *a, unsigned slot)
+{
+    session *s = a->s;
+    const unsigned number = slot + 1;
+    char path[PATH_CAPACITY];
+    v2_savestate info;
+
+    if (!slot_saving_possible(a)) {
+        V2_LOGI(LOG_TAG, "game %04u: savestate %u not saved at frame %llu: not in the action",
+                a->game.number, number, (unsigned long long)s->machine.raster.frame);
+        v2_menu_set_message(&a->menu, "Savestates are made during the action only");
+        return;
+    }
+    if (!v2_savestate_path(a->game_dir, number, V2_SAVESTATE_STATE, path, sizeof path) ||
+        !write_state_file(s, path)) {
+        V2_LOGW(LOG_TAG, "game %04u: cannot write savestate %u in %s: %s", a->game.number, number,
+                a->game_dir, strerror(errno));
+        v2_menu_set_message(&a->menu, "The savestate could not be written: see valis2.log");
+        return;
+    }
+    if (v2_savestate_path(a->game_dir, number, V2_SAVESTATE_PICTURE, path, sizeof path)) {
+        if (s->state_thumbnail == NULL) {
+            v2_fs_remove_file(path); /* not that of the savestate replaced */
+        } else if (!v2_thumbnail_write_file(path, s->state_thumbnail)) {
+            V2_LOGW(LOG_TAG, "game %04u: cannot write the picture of savestate %u",
+                    a->game.number, number);
+        }
+    }
+    SDL_zero(info);
+    info.used = true;
+    info.made = (int64_t)time(NULL);
+    info.stage = s->state_stage;
+    info.play_seconds = a->game.play_seconds + a->play_ns / SDL_NS_PER_SECOND;
+    SDL_strlcpy(info.version, V2_VERSION_STRING, sizeof info.version);
+    info.format = STATE_FORMAT;
+    if (!v2_savestate_write_info(a->game_dir, number, &info)) {
+        V2_LOGW(LOG_TAG, "game %04u: cannot write the words of savestate %u", a->game.number,
+                number);
+    }
+    V2_LOGI(LOG_TAG,
+            "game %04u: savestate %u saved at frame %llu, the state of frame %llu (scene %u), "
+            "%zu bytes",
+            a->game.number, number, (unsigned long long)s->machine.raster.frame,
+            (unsigned long long)s->state_frame, s->state_stage, s->state.size + 4u);
+    slots_refresh(a);
+    menu_close(a);
+}
+
+/*
+ * The game under way taken up again from a slot (from 0): its state written
+ * first (as it is left), then a new session started from the slot; when the
+ * slot cannot be read, from that state, the menu telling it.
+ */
+static void slot_load(app *a, unsigned slot)
+{
+    const unsigned number = slot + 1;
+    const Uint64 start_ns = SDL_GetTicksNS();
+    char path[PATH_CAPACITY];
+    bool slot_failed = false;
+
+    if (!game_has_slots(a) ||
+        !v2_savestate_path(a->game_dir, number, V2_SAVESTATE_STATE, path, sizeof path) ||
+        !v2_fs_is_file(path)) {
+        v2_menu_set_message(&a->menu, "This slot is empty");
+        return;
+    }
+    V2_LOGI(LOG_TAG, "game %04u: savestate %u loaded at frame %llu", a->game.number, number,
+            (unsigned long long)a->s->machine.raster.frame);
+    game_keep(a);
+    end_session(a->s, (double)(start_ns - a->game_start_ns) / (double)SDL_NS_PER_SECOND);
+    a->checks_failed += a->s->checks_failed;
+    a->playing = false;
+    if (!game_start(a, GAME_PLAY, path, &slot_failed)) {
+        menu_show(a, false);
+        v2_menu_set_message(&a->menu, "The game could not start: see valis2.log");
+        return;
+    }
+    V2_LOGI(LOG_TAG, "game %04u: %s in %.0f ms", a->game.number,
+            slot_failed ? "savestate refused, taken up again where it was" : "savestate loaded",
+            (double)(SDL_GetTicksNS() - start_ns) / (double)SDL_NS_PER_MS);
+    if (slot_failed) {
+        /* The menu stays on the slots, over the game as it was. */
+        v2_menu_set_message(&a->menu, "This savestate cannot be loaded: see valis2.log");
+        return;
+    }
+    menu_close(a);
+}
+
+/* A slot (from 0) of the game under way emptied. */
+static void slot_delete(app *a, unsigned slot)
+{
+    const unsigned number = slot + 1;
+
+    if (!game_has_slots(a)) {
+        return;
+    }
+    if (v2_savestate_delete(a->game_dir, number)) {
+        V2_LOGI(LOG_TAG, "game %04u: savestate %u deleted", a->game.number, number);
+    } else {
+        V2_LOGW(LOG_TAG, "game %04u: savestate %u cannot be deleted: %s", a->game.number, number,
+                strerror(errno));
+        v2_menu_set_message(&a->menu, "The savestate could not be deleted");
+    }
+    slots_refresh(a);
+}
+
+static bool menu_event(app *a, v2_menu_event event);
+
+/*
+ * LB or L, RB or S, over a game with savestates: the grid of its slots, to
+ * load one or to save in one, from the game or anywhere in its menu.
+ */
+static bool slots_key(app *a, bool save)
+{
+    if (!game_has_slots(a) || (a->menu_open && !a->menu.in_game)) {
+        return true;
+    }
+    if (a->menu_open) {
+        if (!menu_event(a, v2_menu_press(&a->menu, save ? V2_MENU_SAVE_MODE : V2_MENU_LOAD_MODE))) {
+            return false;
+        }
+    } else {
+        menu_show(a, true);
+        v2_menu_show_slots(&a->menu, save, true);
+    }
+    if (save && !slot_saving_possible(a)) {
+        v2_menu_set_message(&a->menu, "Savestates are made during the action only");
+    }
+    return true;
 }
 
 /* What the menu chose; false: quit. */
@@ -3213,6 +3492,7 @@ static bool menu_event(app *a, v2_menu_event event)
         a->settings.enhanced_gameplay = a->menu.new_game.enhanced_gameplay;
         SDL_strlcpy(a->settings.language, a->menu.new_game.language, sizeof a->settings.language);
         a->settings.skip_opening = a->menu.new_game.skip_opening;
+        a->settings.savestates = a->menu.new_game.savestates;
         settings_keep(a);
         game_end(a);
         game_make(a, &a->menu.new_game);
@@ -3248,6 +3528,15 @@ static bool menu_event(app *a, v2_menu_event event)
     case V2_MENU_EVENT_REFILL_HEALTH:
     case V2_MENU_EVENT_END_SCENE:
         developer_function(a, event);
+        return true;
+    case V2_MENU_EVENT_SAVE_STATE:
+        slot_save(a, a->menu.slot);
+        return true;
+    case V2_MENU_EVENT_LOAD_STATE:
+        slot_load(a, a->menu.slot);
+        return true;
+    case V2_MENU_EVENT_DELETE_STATE:
+        slot_delete(a, a->menu.slot);
         return true;
     case V2_MENU_EVENT_END_GAME:
         game_end(a);
@@ -3386,6 +3675,11 @@ static bool app_key(app *a, const SDL_KeyboardEvent *k)
             v2_display_toggle_fullscreen(a->display);
             return true;
         }
+        /* L and S: the savestates, to load or to save (never given to the game). */
+        if ((k->key == SDLK_L || k->key == SDLK_S) &&
+            (k->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0 && game_has_slots(a)) {
+            return slots_key(a, k->key == SDLK_S);
+        }
     }
     if (a->menu_open) {
         v2_menu_key key;
@@ -3431,9 +3725,10 @@ static bool app_event(app *a, const SDL_Event *event)
     case SDL_EVENT_KEY_UP:
         return app_key(a, &event->key);
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        if (event->gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) {
-            v2_display_toggle_fullscreen(a->display);
-            return true;
+        /* LB and RB: the savestates, to load or to save (never given to the game). */
+        if (event->gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER ||
+            event->gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) {
+            return slots_key(a, event->gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
         }
         if (a->menu_open) {
             if (pad_menu_key_of(event->gbutton.button, &key)) {
@@ -3772,10 +4067,11 @@ static void start_settings(app *a, options *opt)
     }
     V2_LOGI(LOG_TAG,
             "settings: volume %u %%, %s; the last new game: gameplay %s, language %s (texts and "
-            "subtitles), opening %s; the games kept in %s",
+            "subtitles), opening %s, savestates %s; the games kept in %s",
             a->settings.volume, a->settings.fullscreen ? "fullscreen" : "window",
             a->settings.enhanced_gameplay ? "enhanced" : "classic", a->settings.language,
-            a->settings.skip_opening ? "skipped" : "played", a->games_root);
+            a->settings.skip_opening ? "skipped" : "played", a->settings.savestates ? "yes" : "no",
+            a->games_root);
     opt->volume = a->settings.volume;
     opt->fullscreen = a->settings.fullscreen;
 }
@@ -3820,11 +4116,15 @@ static int run_with_window(const options *opt, session *s)
     a.display = v2_display_create(&config);
     a.layer = calloc((size_t)V2_MENU_WIDTH * V2_MENU_HEIGHT, sizeof *a.layer);
     a.facts = calloc(1, sizeof *a.facts); /* without it, the tutorial shows nothing of the game */
+    /* Without them, the savestates are shown without their pictures. */
+    a.slot_thumbnails = malloc((size_t)V2_SAVESTATE_SLOTS * V2_THUMBNAIL_WIDTH *
+                               V2_THUMBNAIL_HEIGHT * sizeof *a.slot_thumbnails);
     if (a.display == NULL || a.layer == NULL) {
         report_fatal("Cannot create the game window. See the log file for details.", true);
         v2_display_destroy(a.display);
         free(a.layer);
         free(a.facts);
+        free(a.slot_thumbnails);
         SDL_Quit();
         return 1;
     }
@@ -3838,7 +4138,7 @@ static int run_with_window(const options *opt, session *s)
     menu_languages(&a);
     if (a.base.menu) {
         menu_show(&a, false);
-    } else if (!game_start(&a, GAME_COMMAND_LINE)) {
+    } else if (!game_start(&a, GAME_COMMAND_LINE, NULL, NULL)) {
         exit_code = 1;
     }
     if (exit_code == 0) {
@@ -3855,6 +4155,8 @@ static int run_with_window(const options *opt, session *s)
     v2_menu_set_tutorial(&a.menu, NULL, NULL);
     v2_tutorial_free(&a.tutorial);
     free(a.facts);
+    v2_menu_set_slots(&a.menu, NULL);
+    free(a.slot_thumbnails);
     SDL_Quit();
     if (exit_code == 0 && a.checks_failed != 0) {
         exit_code = EXIT_REPLAY_DIVERGED;
@@ -3862,11 +4164,60 @@ static int run_with_window(const options *opt, session *s)
     return exit_code;
 }
 
+/*
+ * --save-slot and --load-slot, after a frame: the last state written to a
+ * file, as a slot is saved; the session ended and another started from a
+ * file, as a slot is loaded (the replay going on). False: the new session
+ * could not start (message).
+ */
+static bool windowless_slots(session *s, options *again, bool *saved, bool *loaded,
+                             uint64_t *checks_failed, char *message, size_t capacity)
+{
+    const options *opt = s->opt;
+    const uint64_t frame = s->machine.raster.frame;
+
+    if (opt->save_slot_path != NULL && !*saved && frame >= opt->save_slot_frame) {
+        *saved = true;
+        if (write_state_file(s, opt->save_slot_path)) {
+            V2_LOGI(LOG_TAG, "frame %llu: the state of frame %llu (scene %u) saved to %s",
+                    (unsigned long long)frame, (unsigned long long)s->state_frame, s->state_stage,
+                    opt->save_slot_path);
+        } else {
+            V2_LOGW(LOG_TAG, "frame %llu: nothing saved to %s: %s", (unsigned long long)frame,
+                    opt->save_slot_path,
+                    s->state_valid ? strerror(errno) : "no state taken (never in the action)");
+        }
+    }
+    if (opt->load_slot_path != NULL && !*loaded && frame >= opt->load_slot_frame) {
+        const Uint64 start_ns = SDL_GetTicksNS();
+
+        *loaded = true;
+        V2_LOGI(LOG_TAG, "frame %llu: the session ends, another starts from %s",
+                (unsigned long long)frame, opt->load_slot_path);
+        end_session(s, 0);
+        *checks_failed += s->checks_failed;
+        *again = *opt;
+        again->state_in = opt->load_slot_path;
+        if (!start_session(s, again, message, capacity)) {
+            return false;
+        }
+        V2_LOGI(LOG_TAG, "the game taken up again from %s in %.0f ms: frame %llu",
+                opt->load_slot_path,
+                (double)(SDL_GetTicksNS() - start_ns) / (double)SDL_NS_PER_MS,
+                (unsigned long long)s->machine.raster.frame);
+    }
+    return true;
+}
+
 /* valis2_dev without a window: one game, its frames up to the limit or the end of the replay. */
 static int run_windowless(const options *opt, session *s)
 {
     char message[512];
     const Uint64 start_ns = SDL_GetTicksNS();
+    options again; /* the options of a session started again (--load-slot) */
+    bool slot_saved = false;
+    bool slot_loaded = false;
+    uint64_t checks_failed = 0;
     uint64_t limit;
     int exit_code = 0;
 
@@ -3901,6 +4252,12 @@ static int run_windowless(const options *opt, session *s)
         if (opt->title_music && title_music_heard(s)) {
             break;
         }
+        if (!windowless_slots(s, &again, &slot_saved, &slot_loaded, &checks_failed, message,
+                              sizeof message)) {
+            report_fatal(message, false);
+            end_session(s, 0);
+            return 1;
+        }
     }
     if (s->blank) {
         blank_end(s);
@@ -3911,7 +4268,7 @@ static int run_windowless(const options *opt, session *s)
                                                  : "frame limit reached",
             (unsigned long long)s->machine.raster.frame);
     end_session(s, (double)(SDL_GetTicksNS() - start_ns) / (double)SDL_NS_PER_SECOND);
-    if (s->checks_failed != 0) {
+    if (s->checks_failed + checks_failed != 0) {
         exit_code = EXIT_REPLAY_DIVERGED;
     }
     return exit_code;

@@ -27,6 +27,9 @@ floppy disks.
 - **Game launcher**: each game keeps its own settings, cheats and saves.
   Continue takes a game up again exactly where it was left, shown with a
   picture of that moment.
+- **Savestates**, optional for each game: five slots with their pictures,
+  saved and loaded from the menu or at once with the shoulder buttons (L and S
+  on the keyboard).
 - **Instant loading**: no disk swaps, no loading times, no waiting on black
   screens.
 - **Keyboard and gamepads**: simple controls, and any gamepad SDL supports

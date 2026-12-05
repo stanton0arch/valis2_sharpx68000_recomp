@@ -1,7 +1,8 @@
 /*
- * Tests of the program's settings, games, menu, controls, blank frames and
- * start menu picture (frontend/settings.h, frontend/games.h, frontend/menu.h,
- * frontend/controls.h, frontend/blank.h, frontend/artwork.h).
+ * Tests of the program's settings, games, savestates, menu, controls, blank
+ * frames and start menu picture (frontend/settings.h, frontend/games.h,
+ * frontend/savestates.h, frontend/menu.h, frontend/controls.h,
+ * frontend/blank.h, frontend/artwork.h).
  */
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +14,7 @@
 #include "frontend/controls.h"
 #include "frontend/games.h"
 #include "frontend/menu.h"
+#include "frontend/savestates.h"
 #include "frontend/settings.h"
 #include "frontend/tutorial.h"
 #include "input/input.h"
@@ -29,11 +31,13 @@ static void test_settings(void)
     CHECK_STR(s.language, "en");
     CHECK(!s.skip_opening && s.volume == 100 && !s.fullscreen);
     CHECK(s.enhanced_gameplay);
+    CHECK(!s.savestates); /* "No" the very first time */
 
     /* Written and read back. */
     s.enhanced_gameplay = false;
     strcpy(s.language, "ja");
     s.skip_opening = true;
+    s.savestates = true;
     s.volume = 40;
     s.fullscreen = true;
     length = v2_settings_format(&s, text, sizeof text);
@@ -41,6 +45,7 @@ static void test_settings(void)
     CHECK(strstr(text, "subtitles") == NULL && strstr(text, "pause_inactive") == NULL);
     CHECK(strstr(text, "full_equipment") == NULL); /* a cheat of each game now */
     CHECK(strstr(text, "gameplay = \"classic\"") != NULL);
+    CHECK(strstr(text, "savestates = \"on\"") != NULL);
     v2_settings_default(&back);
     v2_settings_parse(&back, text, length);
     CHECK(v2_settings_equal(&s, &back));
@@ -71,7 +76,7 @@ static void test_settings(void)
 
         v2_settings_default(&back);
         v2_settings_parse(&back, earlier, sizeof earlier - 1);
-        CHECK(back.enhanced_gameplay && back.volume == 50);
+        CHECK(back.enhanced_gameplay && back.volume == 50 && !back.savestates);
     }
     /* Not text at all. */
     v2_settings_default(&back);
@@ -114,13 +119,27 @@ static void test_game_file(void)
 
     v2_game_default(&g);
     CHECK(g.enhanced_gameplay && !g.skip_opening && !g.cheats && !g.full_equipment);
+    CHECK(!g.savestates);
     CHECK_STR(g.language, "en");
     CHECK(g.start_act == 1 && g.stage == 0 && g.left == 0 && g.number == 0);
+
+    /* A game made before the savestates: none. */
+    {
+        static const char earlier[] = "gameplay = \"enhanced\"\n"
+                                      "cheats = \"off\"\n";
+
+        g.savestates = true;
+        v2_game_default(&back);
+        v2_game_parse(&back, earlier, sizeof earlier - 1);
+        CHECK(!back.savestates);
+        g.savestates = false;
+    }
 
     /* Written and read back. */
     g.enhanced_gameplay = false;
     strcpy(g.language, "ja");
     g.skip_opening = true;
+    g.savestates = true;
     g.cheats = true;
     g.start_act = 4;
     g.full_equipment = true;
@@ -131,9 +150,11 @@ static void test_game_file(void)
     length = v2_game_format(&g, text, sizeof text);
     CHECK(length > 0 && length < sizeof text);
     CHECK(strstr(text, "cheats = \"on\"") != NULL && strstr(text, "start_act = \"4\"") != NULL);
+    CHECK(strstr(text, "savestates = \"on\"") != NULL);
     v2_game_default(&back);
     v2_game_parse(&back, text, length);
     CHECK(!back.enhanced_gameplay && back.skip_opening && back.cheats && back.full_equipment);
+    CHECK(back.savestates);
     CHECK_STR(back.language, "ja");
     CHECK(back.start_act == 4 && back.created == 1764700000 && back.left == 1764703000);
     CHECK(back.play_seconds == 4380 && back.stage == 8);
@@ -376,6 +397,7 @@ static void test_menu_start(void)
     s.enhanced_gameplay = false;
     strcpy(s.language, "fr");
     s.skip_opening = true;
+    s.savestates = true;
     m.new_game.cheats = true; /* of a page left before */
     v2_menu_open(&m, false, NULL);
     CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
@@ -392,6 +414,13 @@ static void test_menu_start(void)
     v2_menu_press(&m, V2_MENU_DOWN);
     v2_menu_press(&m, V2_MENU_CONFIRM);
     CHECK(!m.new_game.skip_opening);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Savestates") && menu_shows(&m, "< Yes >"));
+    CHECK(m.new_game.savestates); /* the last new game's */
+    v2_menu_press(&m, V2_MENU_LEFT);
+    CHECK(!m.new_game.savestates && s.savestates);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(m.new_game.savestates);
     v2_menu_press(&m, V2_MENU_DOWN);
     CHECK(menu_shows(&m, "> Cheats"));
     v2_menu_press(&m, V2_MENU_RIGHT);
@@ -714,7 +743,7 @@ static void test_menu_artwork(void)
     CHECK(v2_menu_artwork_place(&m, &place));
     CHECK(place.height < start.height && place.y == 4);
     CHECK(place.x == (V2_MENU_WIDTH - place.width) / 2);
-    press(&m, V2_MENU_DOWN, 3);
+    press(&m, V2_MENU_DOWN, 4);
     v2_menu_press(&m, V2_MENU_RIGHT);
     CHECK(m.new_game.cheats && menu_shows(&m, "Full equipment"));
     {
@@ -1174,11 +1203,304 @@ static void test_menu_tutorial(void)
     free(pixels);
 }
 
+static void test_savestate_files(void)
+{
+    static const char dir[] = "savestates_test";
+    v2_savestate s;
+    v2_savestate back;
+    v2_savestate slots[V2_SAVESTATE_SLOTS];
+    bool pictured[V2_SAVESTATE_SLOTS];
+    char text[1024];
+    char path[256];
+    size_t length;
+    const size_t thumbnail_size = (size_t)V2_THUMBNAIL_WIDTH * V2_THUMBNAIL_HEIGHT;
+    uint32_t *thumbnails = calloc(V2_SAVESTATE_SLOTS * thumbnail_size, sizeof *thumbnails);
+    uint32_t *picture = calloc(thumbnail_size, sizeof *picture);
+
+    CHECK(thumbnails != NULL && picture != NULL);
+    if (thumbnails == NULL || picture == NULL) {
+        free(thumbnails);
+        free(picture);
+        return;
+    }
+    /* The names of a slot's files: 1 to 5 only. */
+    CHECK(v2_savestate_path("g", 1, V2_SAVESTATE_STATE, path, sizeof path));
+    CHECK(strstr(path, "savestate1.dat") != NULL && strncmp(path, "g", 1) == 0);
+    CHECK(v2_savestate_path("g", 5, V2_SAVESTATE_PICTURE, path, sizeof path));
+    CHECK(strstr(path, "savestate5.bmp") != NULL);
+    CHECK(v2_savestate_path("g", 3, V2_SAVESTATE_INFO, path, sizeof path));
+    CHECK(strstr(path, "savestate3.txt") != NULL);
+    CHECK(!v2_savestate_path("g", 0, V2_SAVESTATE_STATE, path, sizeof path));
+    CHECK(!v2_savestate_path("g", 6, V2_SAVESTATE_STATE, path, sizeof path));
+
+    /* Its words, written and read back; what cannot be used is left as it was. */
+    memset(&s, 0, sizeof s);
+    s.made = 1764940000;
+    s.stage = 13;
+    s.play_seconds = 3725;
+    strcpy(s.version, "0.44.0");
+    s.format = 1;
+    length = v2_savestate_format(&s, text, sizeof text);
+    CHECK(length > 0 && length < sizeof text);
+    CHECK(strstr(text, "stage = \"13\"") != NULL && strstr(text, "version = \"0.44.0\"") != NULL);
+    memset(&back, 0, sizeof back);
+    v2_savestate_parse(&back, text, length);
+    CHECK(back.made == 1764940000 && back.stage == 13 && back.play_seconds == 3725);
+    CHECK_STR(back.version, "0.44.0");
+    CHECK(back.format == 1 && !back.used);
+    {
+        static const char bad[] = "stage = \"22\"\n"
+                                  "made = \"-1\"\n"
+                                  "format = \"x\"\n"
+                                  "version = \"a version far too long to be kept as it is\"\n";
+
+        memset(&back, 0, sizeof back);
+        v2_savestate_parse(&back, bad, sizeof bad - 1);
+        CHECK(back.stage == 0 && back.made == 0 && back.format == 0 && back.version[0] == '\0');
+    }
+
+    /* The slots of a directory: used when their state is there, their words and pictures read. */
+    for (unsigned slot = 1; slot <= V2_SAVESTATE_SLOTS; ++slot) {
+        v2_savestate_delete(dir, slot); /* leftovers of an interrupted run */
+    }
+    CHECK(v2_fs_make_dirs(dir));
+    CHECK(v2_savestates_count(dir) == 0);
+    v2_savestate_path(dir, 2, V2_SAVESTATE_STATE, path, sizeof path);
+    CHECK(v2_fs_write_file(path, "state", 5));
+    CHECK(v2_savestate_write_info(dir, 2, &s));
+    for (size_t i = 0; i < thumbnail_size; ++i) {
+        picture[i] = 0x00336699u;
+    }
+    v2_savestate_path(dir, 2, V2_SAVESTATE_PICTURE, path, sizeof path);
+    CHECK(v2_thumbnail_write_file(path, picture));
+    v2_savestate_path(dir, 4, V2_SAVESTATE_STATE, path, sizeof path);
+    CHECK(v2_fs_write_file(path, "state", 5)); /* a state alone: its words are the defaults */
+    v2_savestate_path(dir, 5, V2_SAVESTATE_INFO, path, sizeof path);
+    CHECK(v2_fs_write_file(path, "stage = \"3\"\n", 12)); /* words without a state: empty */
+    CHECK(v2_savestates_count(dir) == 2);
+    v2_savestates_read(dir, slots, thumbnails, pictured);
+    CHECK(!slots[0].used && slots[1].used && !slots[2].used && slots[3].used && !slots[4].used);
+    CHECK(slots[1].stage == 13 && slots[1].play_seconds == 3725 && slots[1].format == 1);
+    CHECK_STR(slots[1].version, "0.44.0");
+    CHECK(slots[3].stage == 0 && slots[3].format == 0 && slots[3].made == 0);
+    CHECK(pictured[1] && !pictured[0] && !pictured[3]);
+    CHECK(thumbnails[thumbnail_size + 77] == 0x00336699u);
+    v2_savestates_read(dir, slots, NULL, NULL); /* without the pictures */
+    CHECK(slots[1].used && slots[1].stage == 13);
+
+    /* Deleted: every file of the slot; an empty slot deletes nothing and fails nothing. */
+    CHECK(v2_savestate_delete(dir, 2));
+    CHECK(v2_savestates_count(dir) == 1);
+    v2_savestate_path(dir, 2, V2_SAVESTATE_PICTURE, path, sizeof path);
+    CHECK(!v2_fs_is_file(path));
+    v2_savestate_path(dir, 2, V2_SAVESTATE_INFO, path, sizeof path);
+    CHECK(!v2_fs_is_file(path));
+    CHECK(v2_savestate_delete(dir, 1));
+    CHECK(!v2_savestate_delete(dir, 7));
+    CHECK(v2_savestate_delete(dir, 4) && v2_savestate_delete(dir, 5));
+    CHECK(v2_savestates_count(dir) == 0);
+    CHECK(v2_fs_remove_dir(dir));
+    free(thumbnails);
+    free(picture);
+}
+
+/* A game's five slots for the menu: 2 and 4 used (4 made last), 5 of another format. */
+static v2_menu_slot g_slots[V2_SAVESTATE_SLOTS];
+
+static void make_slots(void)
+{
+    memset(g_slots, 0, sizeof g_slots);
+    g_slots[1].savestate.used = true;
+    g_slots[1].savestate.made = 1000;
+    g_slots[1].savestate.stage = 4;
+    g_slots[1].savestate.play_seconds = 600;
+    strcpy(g_slots[1].savestate.version, "0.44.0");
+    g_slots[1].usable = true;
+    g_slots[1].thumbnail = g_thumbnail;
+    g_slots[3].savestate.used = true;
+    g_slots[3].savestate.made = 3000;
+    g_slots[3].savestate.stage = 16;
+    g_slots[3].usable = true;
+    g_slots[4].savestate.used = true;
+    g_slots[4].savestate.made = 2000;
+    g_slots[4].savestate.stage = 7;
+    strcpy(g_slots[4].savestate.version, "9.0.0");
+    g_slots[4].usable = false;
+}
+
+static void test_menu_savestates(void)
+{
+    v2_settings s;
+    v2_menu m;
+    v2_game game;
+    uint8_t *cgrom = calloc(1, V2_CGROM_IMAGE_SIZE);
+    uint32_t *pixels = calloc((size_t)V2_MENU_WIDTH * V2_MENU_HEIGHT, sizeof *pixels);
+
+    v2_settings_default(&s);
+    v2_menu_init(&m, &s, "1.0");
+    v2_game_default(&game);
+    make_slots();
+
+    /* Over a game with them only, given its slots: under "Resume" (no tutorial here). */
+    v2_menu_set_slots(&m, g_slots);
+    v2_menu_open(&m, true, &game);
+    CHECK(!v2_menu_has_slots(&m) && !menu_shows(&m, "Savestates"));
+    CHECK(v2_menu_press(&m, V2_MENU_SAVE_MODE) == V2_MENU_EVENT_NONE); /* nothing */
+    CHECK(menu_shows(&m, "PAUSE"));
+    game.savestates = true;
+    v2_menu_open(&m, true, &game);
+    CHECK(v2_menu_has_slots(&m));
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(menu_shows(&m, "> Savestates"));
+    v2_menu_open(&m, false, NULL);
+    CHECK(!v2_menu_has_slots(&m) && !menu_shows(&m, "Savestates"));
+    v2_menu_set_slots(&m, NULL);
+    v2_menu_open(&m, true, &game);
+    CHECK(!menu_shows(&m, "Savestates"));
+    v2_menu_set_slots(&m, g_slots);
+
+    /* Its page: Save, Load, Back; back to "Savestates". */
+    v2_menu_open(&m, true, &game);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "SAVESTATES") && menu_shows(&m, "> Save") && menu_shows(&m, "  Load"));
+    press(&m, V2_MENU_DOWN, 2);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE); /* Back */
+    CHECK(menu_shows(&m, "PAUSE") && menu_shows(&m, "> Savestates"));
+
+    /* To save: the first empty slot; an empty one saved at once. */
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(menu_shows(&m, "SAVESTATES: SAVE") && m.slots_save && !m.slots_quick);
+    CHECK(m.slot == 0 && menu_shows(&m, ">  1  EMPTY"));
+    CHECK(menu_shows(&m, "Savestate 1: empty"));
+    CHECK(menu_shows(&m, " * 4  ACT 6  SCENE 1")); /* the one made last */
+    CHECK(menu_shows(&m, "5  ACT 3  SCENE 1") && !menu_shows(&m, "cannot be loaded"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_SAVE_STATE && m.slot == 0);
+    /* Through the grid: 1 to 3 above, 4 and 5 below. */
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK(m.slot == 1 && menu_shows(&m, "Savestate 2 - act 2, scene 1 - played 10 min"));
+    CHECK(menu_shows(&m, "by 0.44.0"));
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(m.slot == 3);
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK(m.slot == 4);
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK(m.slot == 4);
+    v2_menu_press(&m, V2_MENU_UP);
+    CHECK(m.slot == 2);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(m.slot == 4);
+    v2_menu_press(&m, V2_MENU_LEFT);
+    v2_menu_press(&m, V2_MENU_UP);
+    CHECK(m.slot == 0);
+    /* A used one replaced after a question, "No" first. */
+    press(&m, V2_MENU_RIGHT, 1);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "REPLACE SAVESTATE 2") && menu_shows(&m, "> No"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "SAVESTATES: SAVE") && m.slot == 1);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_SAVE_STATE && m.slot == 1);
+    CHECK(menu_shows(&m, "SAVESTATES: SAVE"));
+    /* Deleted after a question; an empty one asks nothing. */
+    CHECK(v2_menu_press(&m, V2_MENU_DELETE) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "DELETE SAVESTATE 2") && menu_shows(&m, "> No"));
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(menu_shows(&m, "SAVESTATES: SAVE"));
+    v2_menu_press(&m, V2_MENU_DELETE);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_DELETE_STATE && m.slot == 1);
+    v2_menu_press(&m, V2_MENU_LEFT);
+    CHECK(v2_menu_press(&m, V2_MENU_DELETE) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "SAVESTATES: SAVE"));
+
+    /* To load: the one made last that can be; no question; the others say why not. */
+    CHECK(v2_menu_press(&m, V2_MENU_LOAD_MODE) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "SAVESTATES: LOAD") && !m.slots_save && m.slot == 3);
+    CHECK(menu_shows(&m, "5  ACT 3  SCENE 1 (cannot be loaded)"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_LOAD_STATE && m.slot == 3);
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK(menu_shows(&m, "Made by 9.0.0: this version cannot load it"));
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "Made by another version: it cannot be loaded"));
+    press(&m, V2_MENU_UP, 1);
+    CHECK(m.slot == 2);
+    CHECK(v2_menu_press(&m, V2_MENU_CONFIRM) == V2_MENU_EVENT_NONE);
+    CHECK(menu_shows(&m, "This slot is empty"));
+    /* Back: to the page of the savestates, on "Load"; then to the menu. */
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(menu_shows(&m, "SAVESTATES") && menu_shows(&m, "> Load"));
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(menu_shows(&m, "PAUSE") && menu_shows(&m, "> Savestates"));
+
+    /* Their own keys: the grid at once, from the menu or the game; back returns to the game. */
+    v2_menu_open(&m, true, &game);
+    v2_menu_show_slots(&m, true, true);
+    CHECK(menu_shows(&m, "SAVESTATES: SAVE") && m.slots_quick && m.slot == 0);
+    v2_menu_press(&m, V2_MENU_LOAD_MODE);
+    CHECK(menu_shows(&m, "SAVESTATES: LOAD") && m.slots_quick && m.slot == 3);
+    CHECK(v2_menu_press(&m, V2_MENU_BACK) == V2_MENU_EVENT_RESUME);
+    v2_menu_open(&m, true, &game);
+    press(&m, V2_MENU_DOWN, 2);
+    v2_menu_press(&m, V2_MENU_SAVE_MODE); /* from the menu: back to it */
+    CHECK(menu_shows(&m, "SAVESTATES: SAVE") && !m.slots_quick);
+    v2_menu_press(&m, V2_MENU_BACK);
+    CHECK(menu_shows(&m, "SAVESTATES") && menu_shows(&m, "> Save"));
+    /* All the slots used: to save, the one made first. */
+    g_slots[0].savestate.used = g_slots[2].savestate.used = true;
+    g_slots[0].savestate.made = 1500;
+    g_slots[2].savestate.made = 2500;
+    v2_menu_show_slots(&m, true, true);
+    CHECK(m.slot == 1);
+    /* The slots taken away (the game left): back to the menu. */
+    v2_menu_set_slots(&m, NULL);
+    CHECK(menu_shows(&m, "PAUSE") && !menu_shows(&m, "Savestates"));
+    make_slots();
+
+    /* The games to continue say how many savestates they have. */
+    make_games(2);
+    g_games[0].game.savestates = true;
+    g_games[0].savestates = 2;
+    v2_menu_set_games(&m, g_games, 2);
+    v2_menu_open(&m, false, NULL);
+    v2_menu_press(&m, V2_MENU_DOWN);
+    v2_menu_press(&m, V2_MENU_CONFIRM);
+    CHECK(menu_shows(&m, "CONTINUE") && menu_shows(&m, " - 2 savestates"));
+    v2_menu_press(&m, V2_MENU_RIGHT);
+    CHECK(menu_shows(&m, "Played ") && !menu_shows(&m, "savestate"));
+    g_games[0].game.play_seconds = 10;
+    g_games[0].game.left = 1764940000;
+    g_games[0].savestates = 1;
+    v2_menu_press(&m, V2_MENU_LEFT);
+    CHECK(menu_shows(&m, "Played less than a minute - left ") &&
+          menu_shows(&m, " - 1 savestate"));
+
+    /* Drawn: the grid of five cells, the one made last tagged, the one chosen framed. */
+    if (cgrom != NULL && pixels != NULL) {
+        v2_menu_set_games(&m, NULL, 0);
+        v2_menu_open(&m, true, &game);
+        v2_menu_set_slots(&m, g_slots);
+        v2_menu_show_slots(&m, false, true);
+        memset(g_thumbnail, 0x40, sizeof g_thumbnail); /* 0x40404040: its colour 0x404040 */
+        v2_menu_draw(&m, cgrom, pixels);
+        CHECK(count_color(pixels, 0xFF404040u) == 144u * 108u); /* slot 2's picture */
+        v2_menu_show_slots(&m, false, true);
+        v2_menu_press(&m, V2_MENU_RIGHT); /* slot 5: of another format, darkened */
+        v2_menu_draw(&m, cgrom, pixels);
+        CHECK(count_color(pixels, 0xFFFFD866u) > 0u);
+    }
+    free(cgrom);
+    free(pixels);
+}
+
 void test_app(void)
 {
     test_settings();
     test_game_file();
     test_games_kept();
+    test_savestate_files();
     test_menu_start();
     test_menu_continue();
     test_menu_over_game();
@@ -1187,6 +1509,7 @@ void test_app(void)
     test_artwork_scale();
     test_tutorial_layout();
     test_menu_tutorial();
+    test_menu_savestates();
     test_blank();
     test_controls_by_phase();
     test_controls_held_back();

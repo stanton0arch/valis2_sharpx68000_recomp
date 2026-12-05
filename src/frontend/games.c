@@ -120,6 +120,9 @@ void v2_game_parse(v2_game *g, const char *text, size_t size)
     if (parse_switch(value_of(&f, "skip_opening"), &flag)) {
         g->skip_opening = flag;
     }
+    if (parse_switch(value_of(&f, "savestates"), &flag)) {
+        g->savestates = flag; /* (none in the games made before them) */
+    }
     if (parse_switch(value_of(&f, "cheats"), &flag)) {
         g->cheats = flag;
     }
@@ -154,6 +157,7 @@ size_t v2_game_format(const v2_game *g, char *out, size_t capacity)
         "gameplay = \"%s\"\n"
         "language = \"%s\"\n"
         "skip_opening = \"%s\"\n"
+        "savestates = \"%s\"\n"
         "cheats = \"%s\"\n"
         "start_act = \"%u\"\n"
         "full_equipment = \"%s\"\n"
@@ -164,7 +168,8 @@ size_t v2_game_format(const v2_game *g, char *out, size_t capacity)
         "play_seconds = \"%llu\"\n"
         "stage = \"%u\"\n",
         g->enhanced_gameplay ? "enhanced" : "classic", g->language, g->skip_opening ? "on" : "off",
-        g->cheats ? "on" : "off", g->start_act, g->full_equipment ? "on" : "off",
+        g->savestates ? "on" : "off", g->cheats ? "on" : "off", g->start_act,
+        g->full_equipment ? "on" : "off",
         (long long)(g->created > 0 ? g->created : 0), (long long)(g->left > 0 ? g->left : 0),
         (unsigned long long)g->play_seconds, g->stage);
 
@@ -522,13 +527,12 @@ void v2_thumbnail_from_picture(const uint32_t *picture, int width, int height, i
     }
 }
 
-bool v2_thumbnail_write(const char *root, unsigned number, const uint32_t *thumbnail)
+bool v2_thumbnail_write_file(const char *path, const uint32_t *thumbnail)
 {
-    char path[V2_PATH_CAPACITY];
     char temporary[V2_PATH_CAPACITY];
 
-    if (!game_file(root, number, V2_THUMBNAIL_FILE_NAME, path, sizeof path) ||
-        (size_t)snprintf(temporary, sizeof temporary, "%s.tmp", path) >= sizeof temporary) {
+    if ((size_t)snprintf(temporary, sizeof temporary, "%s.tmp", path) >= sizeof temporary) {
+        errno = ENAMETOOLONG;
         return false;
     }
     if (!v2_bmp_write(temporary, thumbnail, V2_THUMBNAIL_WIDTH, V2_THUMBNAIL_HEIGHT)) {
@@ -541,10 +545,23 @@ bool v2_thumbnail_write(const char *root, unsigned number, const uint32_t *thumb
     return true;
 }
 
+bool v2_thumbnail_read_file(const char *path, uint32_t *thumbnail)
+{
+    return v2_bmp_read(path, thumbnail, V2_THUMBNAIL_WIDTH, V2_THUMBNAIL_HEIGHT);
+}
+
+bool v2_thumbnail_write(const char *root, unsigned number, const uint32_t *thumbnail)
+{
+    char path[V2_PATH_CAPACITY];
+
+    return game_file(root, number, V2_THUMBNAIL_FILE_NAME, path, sizeof path) &&
+           v2_thumbnail_write_file(path, thumbnail);
+}
+
 bool v2_thumbnail_read(const char *root, unsigned number, uint32_t *thumbnail)
 {
     char path[V2_PATH_CAPACITY];
 
     return game_file(root, number, V2_THUMBNAIL_FILE_NAME, path, sizeof path) &&
-           v2_bmp_read(path, thumbnail, V2_THUMBNAIL_WIDTH, V2_THUMBNAIL_HEIGHT);
+           v2_thumbnail_read_file(path, thumbnail);
 }

@@ -23,7 +23,8 @@
  * The menus are the game's: the window of a new game, the equipment screen,
  * the save window, the developer menu, the music mode; also what comes before
  * any phase is noted. Esc, Backspace, the gamepad's Back (the program's menu),
- * Tab, F11 and the right shoulder button are the program's, never the game's.
+ * Tab, F11, the shoulder buttons and, over a game with savestates, L and S are
+ * the program's, never the game's.
  *
  * A control held as the phase changes, or as the program's menu closes, gives
  * nothing until it is let go: it was pressed for something else (Enter opens

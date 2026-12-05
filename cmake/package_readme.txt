@@ -34,6 +34,7 @@ left out).
                     texts, no subtitles; another one when its folder is in
                     lang/); it stays the game's
   Opening           played, or skipped
+  Savestates        No, or Yes: five savestates for this game (below)
   Cheats            No, or Yes: the game's own developer functions, chosen
                     here, and a page of them in the menu during the game
     Start at act    the game starts at one of its six acts
@@ -41,11 +42,13 @@ left out).
   Launch the game
 
 The page starts from the choices of the last new game (the cheats always at
-No).
+No; the savestates at No the very first time). A game made before version
+0.44.0 has no savestates.
 
 Continue shows a picture of each game as it was left, the one left last
 first, six a page, with where it was left (act and scene), its language and
-its cheats; below, its settings, how long it was played and when. Enter or A
+its cheats; below, its settings, how long it was played and when, and how
+many savestates it holds when it has them. Enter or A
 takes the game up again exactly where it was left: the very moment of its
 picture, the last moment of the action before it was left (left during a
 cutscene, a visual scene, the equipment screen or a window of the game, it
@@ -54,11 +57,22 @@ never in the action starts again from its beginning. Del or Y deletes a game,
 after a question.
 
 During a game, Esc or Backspace (Back on a gamepad) opens the menu over it,
-the game waiting behind: go on, read the tutorial, change its gameplay, the
-volume or the display, use its cheats (when it has them: refill the health,
-end the scene), return to the main menu or quit; the game is kept in either
-case, as when the window is closed. The game also waits while its window is
-not in front.
+the game waiting behind: go on, read the tutorial, use its savestates (when
+it has them), change its gameplay, the volume or the display, use its cheats
+(when it has them: refill the health, end the scene), return to the main
+menu or quit; the game is kept in either case, as when the window is closed.
+The game also waits while its window is not in front.
+
+Savestates (a game made with them): five slots, each the game at a moment of
+the action with its picture. "Savestates" in the menu, then Save or Load,
+shows the five pictures; during the game, LB or L shows them at once to load
+one, RB or S to save (and switches between the two). Enter or A saves in the
+slot chosen (a used one after a question; the game goes on) or loads it (no
+question: the game goes on from there); Del or Y empties a slot after a
+question; Esc or B goes back. A savestate is made during the action only (not
+in the opening, a cutscene, a visual scene or a window of the game). The
+saves the game makes itself after its acts are not part of a savestate. The
+savestates are kept in the game's folder and go with it when it is deleted.
 
 The tutorial tells what the status bar, the jewels, the magics, the weapons,
 the suits and the items are for, with the game's own pictures
@@ -87,6 +101,7 @@ Keyboard:
   Z                 magic (the power of the item equipped)
   Enter             the equipment screen (the game waits meanwhile)
   Esc, Backspace    the menu
+  L, S              the savestates: load one, save (a game made with them)
   Tab (held)        as fast as possible
   F11, Alt+Enter    fullscreen
 
@@ -98,7 +113,7 @@ Gamepads (any of them; buttons named as on an Xbox pad):
   X, Y              magic
   Start             the equipment screen
   Back              the menu
-  RB                fullscreen
+  LB, RB            the savestates: load one, save (a game made with them)
 
 The jumps, with the Enhanced gameplay: Yuko leaves the ground as soon as
 up (or A, LT) is pressed, and rises and falls under a gravity, as high and
@@ -157,7 +172,8 @@ Opening: Enter, A or Start skip it. Cutscenes: Enter, B or Start skip them.
 Visual scenes: Enter, B or Start leave them, Space or A go on at once.
 
 In the menu: the arrows or the D-pad, Enter, Space or A to choose, Esc,
-Backspace, B, Start or Back to go back; Del or Y deletes a game in Continue.
+Backspace, B, Start or Back to go back; Del or Y deletes a game in Continue,
+or a savestate.
 
 
 Files
@@ -170,7 +186,7 @@ Files
                     the menu shows the game's name)
   save/             the settings (settings.dat) and the games (games/, a
                     folder each: its settings, its saves, the state it was
-                    left in, its picture)
+                    left in, its picture, its savestates)
   valis2.log        what the last session did (to send along with any
                     problem)
   licenses/         the licences and credits of what the folder holds
