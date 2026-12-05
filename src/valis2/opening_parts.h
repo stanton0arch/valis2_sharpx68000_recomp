@@ -13,10 +13,11 @@
  *  - in the logo's fade (up to the story's screen mode): counted, nothing
  *    more (the story comes next anyway);
  *  - in the story: the sample stopped, the screen faded out as at the end of
- *    the opening (sound, palettes, text), then, unseen and in no time, what
- *    the title screen takes from the story made again (the story's palettes
- *    registered, its last bank of effects, the four pictures of the title),
- *    and the title screen from its start;
+ *    the opening (sound, palettes, text; the other presses made up to then
+ *    count for nothing), then, unseen and in no time, what the title screen
+ *    takes from the story made again (the story's palettes registered, its
+ *    last bank of effects, the four pictures of the title), and the title
+ *    screen from its start;
  *  - in the title screen: the opening ends, as in the game.
  * A press is one going down of the key as the machine is given it (the
  * program notes each one, v2_opening_note_keys): held, the key passes one

@@ -1760,9 +1760,10 @@ static void text_palettes_kept(v2r_ctx *r, const cutscene_copy *c, uint16_t kept
 
 /*
  * A press in the story: its sample stopped, the screen faded out as at the
- * end of the opening, then (in no time, on a black screen) the text palettes
- * put back, what the title screen takes from the story made again, and on to
- * the title screen. False when that cannot be made (nothing done then).
+ * end of the opening (the other presses made up to then counting for
+ * nothing), then (in no time, on a black screen) the text palettes put back,
+ * what the title screen takes from the story made again, and on to the title
+ * screen. False when that cannot be made (nothing done then).
  */
 static bool pass_story(v2r_ctx *r, const cutscene_copy *c)
 {
@@ -1785,6 +1786,13 @@ static bool pass_story(v2r_ctx *r, const cutscene_copy *c)
     text_palettes_kept(r, c, kept, false);
     v2r_untimed_end(r);
     script_ends(r, c);
+    /* The presses made after the one taken, up to the end of the fade, count for nothing (as
+       those of the logo's fade): the title screen shows from its start. */
+    if (opening_presses() != g_parts.taken) {
+        V2_LOGI("opening", "%u more press(es) as the story was passed: counted for nothing",
+                (unsigned)(opening_presses() - g_parts.taken));
+        g_parts.taken = opening_presses();
+    }
     v2r_untimed_begin(r);
     text_palettes_kept(r, c, kept, true);
     parts_jump(r, c, g_parts.marks.title, lines, size);

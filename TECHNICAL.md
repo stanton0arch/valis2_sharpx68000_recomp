@@ -719,11 +719,12 @@ press:
   and the script goes on from the logo's fade: the story follows as it does
   at the end of the logo; a press during that fade is counted, nothing more;
 - during the story, its sample stops and the story ends with the game's own
-  fade (sound, palettes, text: about 2.4 s), then, on the black screen and in
-  no time, the lines that make ready what the title screen takes from the
-  story (the story's palettes registered, its last bank of effects, the four
-  pictures of the title) run, the text palettes kept, and the script goes on
-  from the start of the title screen;
+  fade (sound, palettes, text: about 2.4 s; another press made up to its end
+  is counted, nothing more, as in the logo's fade), then, on the black screen
+  and in no time, the lines that make ready what the title screen takes from
+  the story (the story's palettes registered, its last bank of effects, the
+  four pictures of the title) run, the text palettes kept, and the script goes
+  on from the start of the title screen;
 - during the title screen, the script ends as the game ends it.
 
 The places of the parts are found in the compiled script by their commands,
