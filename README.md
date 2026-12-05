@@ -32,6 +32,8 @@ floppy disks.
   on the keyboard).
 - **Instant loading**: no disk swaps, no loading times, no waiting on black
   screens.
+- **The opening a part at a time**: a press passes the logo, the story or the
+  title screen, whichever is showing, instead of all three at once.
 - **Keyboard and gamepads**: simple controls, and any gamepad SDL supports
   (Xbox, PlayStation, Switch and others), plugged in at any time. The keys and
   buttons of the heroine's actions can be changed in the settings.

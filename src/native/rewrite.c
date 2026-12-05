@@ -2388,6 +2388,31 @@ void v2r_delay(v2r_ctx *r, uint64_t cycles)
     r->rs->rewrite_model += cycles;
 }
 
+uint64_t v2r_cycles(const v2r_ctx *r)
+{
+    return r->slot != NULL ? r->cpu->cycles : 0;
+}
+
+uint8_t v2r_peek8(const v2r_ctx *r, uint32_t address)
+{
+    const uint32_t a = address & ADDRESS_MASK;
+
+    if (r->slot == NULL || a >= r->cpu->fast_read_size) {
+        return 0;
+    }
+    return r->cpu->fast_ram[a];
+}
+
+uint16_t v2r_peek16(const v2r_ctx *r, uint32_t address)
+{
+    return (uint16_t)(v2r_peek8(r, address) << 8 | v2r_peek8(r, address + 1u));
+}
+
+uint32_t v2r_peek32(const v2r_ctx *r, uint32_t address)
+{
+    return (uint32_t)v2r_peek16(r, address) << 16 | v2r_peek16(r, address + 2u);
+}
+
 void v2r_loading_begin(v2r_ctx *r)
 {
     if (r->slot != NULL && r->loading++ == 0) {

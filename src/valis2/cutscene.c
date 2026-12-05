@@ -23,14 +23,17 @@
  *    cleared, a picture of words drawn with its lines doubled.
  *
  * The runner notes its phase (phase.h) as it starts and each time it reads
- * the keys: the opening in GLANG, a cutscene in VAL1.
+ * the keys: the opening in GLANG, a cutscene in VAL1. The opening's runner
+ * may pass it over a part at a time (opening_parts.h).
  */
 #include <stddef.h>
 #include <string.h>
 
+#include "base/log.h"
 #include "valis2/delays.h"
 #include "valis2/display.h"
 #include "valis2/game.h"
+#include "valis2/opening_parts.h"
 #include "valis2/phase.h"
 #include "valis2/routines.h"
 #include "valis2/script.h"
@@ -1531,70 +1534,350 @@ static void script_ends(v2r_ctx *r, const cutscene_copy *c)
 }
 
 /*
+ * The line at the line pointer run: its command (its arguments evaluated)
+ * or assignment, then the pointer on to the next line unless the command
+ * moved it. True when the line ends the script (END); *line, where it is.
+ */
+static bool run_line(v2r_ctx *r, const cutscene_copy *c, uint32_t *line)
+{
+    const script_engine *s = c->script;
+    uint32_t at;
+    bool next_line = true;
+
+    wr16(r, s->jumped, 0);
+    at = v2r_rd32(r, s->line);
+    *line = at;
+    v2r_set_d(r, 0, v2r_rd8(r, at++));
+    if ((uint8_t)v2r_d(r, 0) == 0xFF) {
+        v2r_set_a(r, 0, at);
+        v2r_wr32(r, s->text, at);
+        script_condition(r, s);
+    } else {
+        uint32_t command;
+
+        v2r_set_d8(r, 0, v2r_rd8(r, at++));
+        v2r_set_a(r, 0, at);
+        v2r_wr32(r, s->text, at);
+        wr16(r, s->command, (uint16_t)v2r_d(r, 0));
+        v2r_call(r, s->code.split_arguments);
+        v2r_call(r, s->code.evaluate_arguments);
+        v2r_set_d16(r, 0, (uint16_t)(rd16(r, s->command) - 1u));
+        v2r_set_d(r, 0, v2r_d(r, 0) << 2);
+        v2r_set_a(r, 1, c->commands + v2r_d(r, 0));
+        command = v2r_rd32(r, v2r_a(r, 1));
+        v2r_set_a(r, 0, command);
+        v2r_call(r, command);
+        if (rd16(r, s->ended) != 0) {
+            return true;
+        }
+        next_line = rd16(r, s->jumped) == 0;
+    }
+    if (next_line) {
+        at = v2r_rd32(r, s->line);
+        for (;;) {
+            uint8_t b;
+
+            do {
+                b = v2r_rd8(r, at++);
+            } while (b != 0x0D);
+            b = v2r_rd8(r, at++);
+            if (b == 0x0A) {
+                break;
+            }
+            --at;
+        }
+        v2r_set_d8(r, 0, 0x0A);
+        v2r_set_a(r, 0, at);
+        v2r_wr32(r, s->line, at);
+    }
+    return false;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The opening passed over a part at a time (opening_parts.h)
+ */
+
+enum {
+    /* GLANG's room for the compiled script, from its start: the lines run before a part are put
+       past its end. */
+    GLANG_COMPILED_ROOM = 0xB800,
+    /* The routine of GLANG's driver that stops its sample. */
+    GLANG_SAMPLE_STOP = 0x04A232,
+    IOCS_ADPCMMOD = 0x67,
+    /* How long a wait of the script lasts between two looks at the presses: about half a frame. */
+    WAIT_LOOK_CYCLES = 90000,
+    TITLE_LINES_ROOM = 0x800,
+    CPU_HZ = 10000000 /* the machine's clock, for the log */
+};
+
+/* While GLANG's script runs. */
+static struct {
+    bool on;          /* a parted opening runs: the rewrites running, the choice made, its parts */
+    bool first;       /* the keys not read yet */
+    uint32_t taken;   /* the presses noted that have been taken (opening_presses) */
+    uint32_t line;    /* the last line run before the script's end (offset) */
+    uint32_t size;    /* of the compiled script */
+    int logged;       /* the part last told of in the log (-1: none) */
+    opening_marks marks;
+} g_parts;
+static uint8_t g_compiled[GLANG_COMPILED_ROOM]; /* the compiled script, as it is in memory */
+
+/* A press noted that the script has not taken yet. */
+static bool parts_press_waiting(void)
+{
+    return g_parts.on && opening_presses() != g_parts.taken;
+}
+
+/* The part of the last line run told of in the log when it is a new one. */
+static void parts_log(const v2r_ctx *r)
+{
+    static const char *const names[] = {"the logo", "the logo's fade", "the story",
+                                        "the title screen"};
+    const opening_part part = opening_part_of(&g_parts.marks, g_parts.line);
+
+    if ((int)part != g_parts.logged) {
+        g_parts.logged = (int)part;
+        V2_LOGI("opening", "%s from %.2f s of machine time", names[part],
+                (double)v2r_cycles(r) / (double)CPU_HZ);
+    }
+}
+
+/* The opening's script compiled: its parts found when it is to be passed over a part at a time. */
+static void parts_start(v2r_ctx *r, const cutscene_copy *c)
+{
+    const script_engine *s = c->script;
+    uint32_t end;
+
+    memset(&g_parts, 0, sizeof g_parts);
+    if (c->phase != V2_PHASE_OPENING || !v2r_running(r) || !v2_opening_parted()) {
+        return;
+    }
+    /* Looked at aside from the game: its time and its course unchanged until a press. */
+    end = v2r_peek32(r, s->output);
+    if (end > s->compiled && end - s->compiled < GLANG_COMPILED_ROOM) {
+        g_parts.size = end - s->compiled;
+        for (uint32_t i = 0; i < g_parts.size; ++i) {
+            g_compiled[i] = v2r_peek8(r, s->compiled + i);
+        }
+        g_parts.on = opening_find_marks(g_compiled, g_parts.size, &g_parts.marks);
+    }
+    g_parts.first = true;
+    g_parts.taken = opening_presses(); /* those before the opening: not its own */
+    g_parts.logged = -1;
+    if (!g_parts.on) {
+        V2_LOGI("opening", "the script run has not the opening's three parts: a press ends it, as "
+                           "in the game");
+        return;
+    }
+    V2_LOGI("opening",
+            "passed over a part at a time: the logo up to $%X, its fade up to $%X, the story up to "
+            "$%X, the title screen up to $%X (offsets in the compiled script)%s",
+            (unsigned)g_parts.marks.logo_fade, (unsigned)g_parts.marks.story,
+            (unsigned)g_parts.marks.title, (unsigned)g_parts.marks.end,
+            g_parts.marks.title_made ? ""
+                                     : "; the story lacks what the title screen takes from it: "
+                                       "a press in the story ends the opening");
+}
+
+/*
+ * On to the line at target (an offset in the compiled script), from the last
+ * line run: the lines skipped that set variables run, the subroutines'
+ * returns forgotten, then the lines given (compiled), put past the script's
+ * end; true when they fit there.
+ */
+static bool parts_jump(v2r_ctx *r, const cutscene_copy *c, uint32_t target, const uint8_t *lines,
+                       uint32_t size)
+{
+    const script_engine *s = c->script;
+    const uint32_t past_end = s->compiled + g_parts.size;
+    uint32_t line;
+    uint32_t run;
+
+    if (size > GLANG_COMPILED_ROOM - g_parts.size) {
+        return false;
+    }
+    wr16(r, s->calls, 0);
+    wr16(r, c->display->endsei_pending, 0);
+    for (line = opening_next_line(g_compiled, g_parts.size, g_parts.line); line < target;
+         line = opening_next_line(g_compiled, g_parts.size, line)) {
+        if (g_compiled[line] == 0xFF) {
+            v2r_wr32(r, s->line, s->compiled + line);
+            run_line(r, c, &run);
+        }
+    }
+    for (uint32_t i = 0; i < size; ++i) {
+        v2r_wr8(r, past_end + i, lines[i]);
+    }
+    v2r_wr32(r, s->line, past_end);
+    while (v2r_rd32(r, s->line) < past_end + size) {
+        if (run_line(r, c, &run)) {
+            break; /* (none of them is END) */
+        }
+    }
+    v2r_wr32(r, s->line, s->compiled + target);
+    g_parts.line = target;
+    return true;
+}
+
+/* A press in the logo: its sample stopped, then on to its fade (in no time); false if it cannot. */
+static bool pass_logo(v2r_ctx *r, const cutscene_copy *c)
+{
+    uint8_t lines[64];
+    const uint32_t size = opening_logo_lines(lines, sizeof lines);
+    bool passed;
+
+    if (size == 0 || size > GLANG_COMPILED_ROOM - g_parts.size) {
+        return false;
+    }
+    V2_LOGI("opening", "the logo passed at %.2f s of machine time: on to its fade, then the story",
+            (double)v2r_cycles(r) / (double)CPU_HZ);
+    v2r_untimed_begin(r);
+    v2r_set_d(r, 1, 0);
+    v2r_iocs(r, IOCS_ADPCMMOD); /* the logo's sample stopped */
+    passed = parts_jump(r, c, g_parts.marks.logo_fade, lines, size);
+    v2r_untimed_end(r);
+    return passed;
+}
+
+/* The text palette shown (16 words) and the one kept in memory (16): read, or put back. */
+static void text_palettes_kept(v2r_ctx *r, const cutscene_copy *c, uint16_t kept[32], bool back)
+{
+    super_enter(r, c);
+    for (uint32_t i = 0; i < 16u; ++i) {
+        const uint32_t shown = TEXT_PALETTE + 2u * i;
+        const uint32_t memory = c->display->text_palettes + 2u * i;
+
+        if (back) {
+            wr16(r, shown, kept[i]);
+            wr16(r, memory, kept[16u + i]);
+        } else {
+            kept[i] = rd16(r, shown);
+            kept[16u + i] = rd16(r, memory);
+        }
+    }
+    super_leave(r, c);
+}
+
+/*
+ * A press in the story: its sample stopped, the screen faded out as at the
+ * end of the opening, then (in no time, on a black screen) the text palettes
+ * put back, what the title screen takes from the story made again, and on to
+ * the title screen. False when that cannot be made (nothing done then).
+ */
+static bool pass_story(v2r_ctx *r, const cutscene_copy *c)
+{
+    static uint8_t lines[TITLE_LINES_ROOM];
+    const uint32_t size = opening_title_lines(g_compiled, g_parts.size, &g_parts.marks, lines,
+                                              sizeof lines);
+    uint16_t kept[32];
+
+    if (size == 0 || size > GLANG_COMPILED_ROOM - g_parts.size) {
+        return false;
+    }
+    V2_LOGI("opening",
+            "the story passed at %.2f s of machine time: faded out, the title screen made ready, "
+            "then shown from its start",
+            (double)v2r_cycles(r) / (double)CPU_HZ);
+    super_enter(r, c);
+    v2r_call(r, GLANG_SAMPLE_STOP);
+    super_leave(r, c);
+    v2r_untimed_begin(r);
+    text_palettes_kept(r, c, kept, false);
+    v2r_untimed_end(r);
+    script_ends(r, c);
+    v2r_untimed_begin(r);
+    text_palettes_kept(r, c, kept, true);
+    parts_jump(r, c, g_parts.marks.title, lines, size);
+    v2r_untimed_end(r);
+    return true;
+}
+
+/*
+ * The keys read after a line held a key, or a press is waiting: true when
+ * the script goes on (the key held since the press taken last, a part
+ * passed), false when it ends (a press in the title screen, the magic key
+ * at the first reading of the keys, F5, a part that cannot be passed).
+ */
+static bool parts_pass(v2r_ctx *r, const cutscene_copy *c)
+{
+    const bool first = g_parts.first;
+    bool magic;
+    bool developer;
+
+    g_parts.first = false;
+    magic = v2r_peek16(r, c->key_skip) != 0;
+    developer = !magic && v2r_peek16(r, c->skip) != 0; /* F5, read without the magic key only */
+    if (developer || (first && magic)) {
+        V2_LOGI("opening", "passed as a whole at %.2f s of machine time (%s)",
+                (double)v2r_cycles(r) / (double)CPU_HZ,
+                developer ? "F5: the music mode" : "the magic key held as the opening starts");
+        return false;
+    }
+    if (opening_presses() != g_parts.taken) {
+        ++g_parts.taken;
+        switch (opening_part_of(&g_parts.marks, g_parts.line)) {
+        case OPENING_LOGO:
+            if (!pass_logo(r, c)) {
+                V2_LOGI("opening", "the logo cannot be passed alone: the opening ends, as in the game");
+                return false;
+            }
+            break;
+        case OPENING_LOGO_FADE:
+            V2_LOGI("opening", "a press during the logo's fade at %.2f s of machine time: the story "
+                               "comes next",
+                    (double)v2r_cycles(r) / (double)CPU_HZ);
+            break;
+        case OPENING_STORY:
+            if (!g_parts.marks.title_made || !pass_story(r, c)) {
+                V2_LOGI("opening", "the story cannot be passed alone: the opening ends, as in the game");
+                return false;
+            }
+            break;
+        case OPENING_TITLE:
+        default:
+            V2_LOGI("opening", "ended by a press in the title screen at %.2f s of machine time",
+                    (double)v2r_cycles(r) / (double)CPU_HZ);
+            return false;
+        }
+    }
+    v2r_untimed_begin(r);
+    wr16(r, c->skip, 0);
+    v2r_untimed_end(r);
+    return true;
+}
+
+/*
  * The compiled script run: each line's command (its arguments evaluated)
  * or assignment, then the next line unless the command moved; the keys
- * after each; until END or a key.
+ * after each; until END or a key (or, parted, a key in the title screen).
  */
 static void interpret(v2r_ctx *r, const cutscene_copy *c)
 {
     const script_engine *s = c->script;
 
     v2r_wr32(r, s->line, s->compiled);
+    parts_start(r, c);
     for (;;) {
-        uint32_t at;
-        bool next_line = true;
+        uint32_t line;
 
-        wr16(r, s->jumped, 0);
-        at = v2r_rd32(r, s->line);
-        v2r_set_d(r, 0, v2r_rd8(r, at++));
-        if ((uint8_t)v2r_d(r, 0) == 0xFF) {
-            v2r_set_a(r, 0, at);
-            v2r_wr32(r, s->text, at);
-            script_condition(r, s);
-        } else {
-            uint32_t command;
-
-            v2r_set_d8(r, 0, v2r_rd8(r, at++));
-            v2r_set_a(r, 0, at);
-            v2r_wr32(r, s->text, at);
-            wr16(r, s->command, (uint16_t)v2r_d(r, 0));
-            v2r_call(r, s->code.split_arguments);
-            v2r_call(r, s->code.evaluate_arguments);
-            v2r_set_d16(r, 0, (uint16_t)(rd16(r, s->command) - 1u));
-            v2r_set_d(r, 0, v2r_d(r, 0) << 2);
-            v2r_set_a(r, 1, c->commands + v2r_d(r, 0));
-            command = v2r_rd32(r, v2r_a(r, 1));
-            v2r_set_a(r, 0, command);
-            v2r_call(r, command);
-            if (rd16(r, s->ended) != 0) {
-                script_ends(r, c);
-                return;
-            }
-            next_line = rd16(r, s->jumped) == 0;
-        }
-        if (next_line) {
-            at = v2r_rd32(r, s->line);
-            for (;;) {
-                uint8_t b;
-
-                do {
-                    b = v2r_rd8(r, at++);
-                } while (b != 0x0D);
-                b = v2r_rd8(r, at++);
-                if (b == 0x0A) {
-                    break;
-                }
-                --at;
-            }
-            v2r_set_d8(r, 0, 0x0A);
-            v2r_set_a(r, 0, at);
-            v2r_wr32(r, s->line, at);
-        }
-        keys(r, c);
-        if (rd16(r, c->skip) != 0) {
+        if (run_line(r, c, &line)) {
             script_ends(r, c);
             return;
         }
+        if (g_parts.on && line - s->compiled < g_parts.marks.end) {
+            g_parts.line = line - s->compiled;
+            parts_log(r);
+        }
+        keys(r, c);
+        if (rd16(r, c->skip) == 0 && !parts_press_waiting()) {
+            g_parts.first = false;
+            continue;
+        }
+        if (g_parts.on && parts_pass(r, c)) {
+            continue;
+        }
+        script_ends(r, c);
+        return;
     }
 }
 
@@ -1940,6 +2223,25 @@ static void opening(v2r_ctx *r, const cutscene_copy *c)
 void cutscene_run_val1(v2r_ctx *r)
 {
     run(r, &k_val1);
+}
+
+/*
+ * A wait of GLANG's script (opening_parts.h): while a parted opening runs,
+ * the delay made in steps (the same time as at once), a press noted and not
+ * taken yet ending it; the next reading of the keys takes the press.
+ */
+void opening_wait(v2r_ctx *r, uint64_t cycles)
+{
+    if (!g_parts.on || !v2r_running(r)) {
+        v2r_delay(r, cycles);
+        return;
+    }
+    while (cycles > 0 && !parts_press_waiting()) {
+        const uint64_t step = cycles < WAIT_LOOK_CYCLES ? cycles : WAIT_LOOK_CYCLES;
+
+        v2r_delay(r, step);
+        cycles -= step;
+    }
 }
 
 /* The routines, as the game calls them, their copy as their data. */

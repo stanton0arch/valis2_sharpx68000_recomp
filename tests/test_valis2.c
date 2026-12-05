@@ -20,6 +20,7 @@
 #include "valis2/game.h"
 #include "valis2/gameplay.h"
 #include "valis2/jump.h"
+#include "valis2/opening_parts.h"
 #include "valis2/scenery.h"
 #include "valis2/title_music.h"
 #include "valis2/valis2.h"
@@ -996,6 +997,151 @@ static void test_facts(void)
     CHECK(place.x <= 168 && place.x + place.width >= 184 && place.y <= 214 - 192);
 }
 
+/* A compiled script made line by line: $FE, the command, the rest (or $FF and an assignment). */
+typedef struct compiled_script {
+    uint8_t bytes[1024];
+    uint32_t size;
+} compiled_script;
+
+static uint32_t script_line(compiled_script *s, int command, const char *rest)
+{
+    const uint32_t at = s->size;
+    const size_t length = strlen(rest);
+
+    if (command < 0) {
+        s->bytes[s->size++] = 0xFF;
+    } else {
+        s->bytes[s->size++] = 0xFE;
+        s->bytes[s->size++] = (uint8_t)command;
+    }
+    memcpy(s->bytes + s->size, rest, length);
+    s->size += (uint32_t)length;
+    s->bytes[s->size++] = 0x0D;
+    s->bytes[s->size++] = 0x0A;
+    return at;
+}
+
+/* Whether out holds, from at, the line of the script at line (its CR LF included). */
+static bool copied_line(const uint8_t *out, uint32_t at, const compiled_script *s, uint32_t line)
+{
+    const uint32_t next = opening_next_line(s->bytes, s->size, line);
+
+    return memcmp(out + at, s->bytes + line, next - line) == 0;
+}
+
+/* The opening passed over a part at a time (opening_parts.h): its parts, the lines run. */
+static void test_opening_parts(void)
+{
+    enum { END = 2, GLOAD = 3, WHILE = 5, ENDWHILE = 6, CUROFF = 13, MODE = 18, APAGE = 19 };
+    enum { GHENCLS = 20, MSTART = 24, GFILL = 29, GPAREG = 45, MKLOAD = 52 };
+    static const char *const pictures[][2] = {
+        {"G", "(0,256,0,OP091,4,34)"}, {"G", "(0,384,0,OP094,4,35)"}, {"G", "(0,256,1,OP093,4,36)"},
+        {"G", "(0,128,1,OP092,4,37)"}, {"F", "(0,256,511,511,1,0)"},  {"G", "(0,256,1,OP093,5,36)"},
+        {"F", "(0,384,511,511,0,0)"},  {"G", "(0,384,0,OP094,5,35)"}, {"F", "(0,256,511,383,0,0)"},
+        {"G", "(0,256,0,OP091,5,34)"},
+    };
+    compiled_script s = {{0}, 0};
+    uint32_t line[40];
+    uint32_t picture[10];
+    uint32_t effects;
+    uint32_t palette;
+    uint8_t out[1024];
+    opening_marks m;
+    uint32_t size;
+    uint32_t at;
+    uint32_t presses;
+
+    line[0] = script_line(&s, MODE, "(3)");
+    line[1] = script_line(&s, CUROFF, ""); /* its number is a CR: not the line's end */
+    line[2] = script_line(&s, -1, "A=0");
+    line[3] = script_line(&s, GHENCLS, "");
+    line[4] = script_line(&s, MODE, "(2)");
+    palette = script_line(&s, GPAREG, "(OP02_1,0)");
+    script_line(&s, MKLOAD, "(1)");
+    script_line(&s, GLOAD, "(0,0,0,OTHER,4,1)");
+    for (size_t i = 0; i < 10; ++i) {
+        picture[i] = script_line(&s, pictures[i][0][0] == 'G' ? GLOAD : GFILL, pictures[i][1]);
+    }
+    effects = script_line(&s, MKLOAD, "(2)");
+    script_line(&s, MSTART, "(5,0)");
+    script_line(&s, WHILE, "A<3");
+    line[5] = script_line(&s, ENDWHILE, "");
+    line[6] = script_line(&s, APAGE, "(0,0)"); /* the title screen */
+    script_line(&s, MSTART, "(43,1)");
+    script_line(&s, WHILE, "B<9");
+    script_line(&s, ENDWHILE, "");
+    line[7] = script_line(&s, END, "");
+    script_line(&s, MODE, "(9)"); /* after the end: a subroutine's */
+
+    CHECK(opening_next_line(s.bytes, s.size, line[1]) == line[2]);
+    CHECK(opening_next_line(s.bytes, s.size, line[7]) == line[7] + 4u);
+    CHECK(opening_next_line(s.bytes, s.size, s.size - 2u) == s.size);
+    CHECK(opening_find_marks(s.bytes, s.size, &m));
+    CHECK(m.logo_fade == line[3]);
+    CHECK(m.story == line[4]);
+    CHECK(m.title == line[6]);
+    CHECK(m.end == line[7]);
+    CHECK(m.title_made);
+    CHECK(opening_part_of(&m, line[0]) == OPENING_LOGO);
+    CHECK(opening_part_of(&m, line[2]) == OPENING_LOGO);
+    CHECK(opening_part_of(&m, line[3]) == OPENING_LOGO_FADE);
+    CHECK(opening_part_of(&m, line[4]) == OPENING_STORY);
+    CHECK(opening_part_of(&m, line[5]) == OPENING_STORY);
+    CHECK(opening_part_of(&m, line[6]) == OPENING_TITLE);
+
+    /* What the title takes from the story: its palettes, its last effects, its pictures. */
+    size = opening_title_lines(s.bytes, s.size, &m, out, sizeof out);
+    CHECK(size > 0);
+    at = 0;
+    CHECK(copied_line(out, at, &s, palette));
+    at += opening_next_line(s.bytes, s.size, palette) - palette;
+    CHECK(copied_line(out, at, &s, effects));
+    at += opening_next_line(s.bytes, s.size, effects) - effects;
+    for (size_t i = 0; i < 10; ++i) {
+        CHECK(copied_line(out, at, &s, picture[i]));
+        at += opening_next_line(s.bytes, s.size, picture[i]) - picture[i];
+    }
+    CHECK(at == size);
+    CHECK(opening_title_lines(s.bytes, s.size, &m, out, size - 1u) == 0);
+    CHECK(opening_title_lines(s.bytes, s.size, &m, NULL, UINT32_MAX) == size);
+
+    /* Before the logo's fade: three lines. */
+    size = opening_logo_lines(out, sizeof out);
+    CHECK(size == 2u + 3u + 2u + 2u + 3u + 2u + 2u + 15u + 2u);
+    CHECK(out[0] == 0xFE && out[1] == 34 && memcmp(out + 2, "(6)\r\n", 5) == 0);
+    CHECK(opening_logo_lines(out, size - 1u) == 0);
+
+    /* A picture missing: the story cannot be passed alone. */
+    s.bytes[picture[3] + 2u + 13u] = '3'; /* OP092 -> OP093 */
+    CHECK(opening_find_marks(s.bytes, s.size, &m));
+    CHECK(!m.title_made);
+    CHECK(opening_title_lines(s.bytes, s.size, &m, out, sizeof out) == 0);
+    /* Without the title's song: not the opening's script. */
+    s.size = line[0];
+    script_line(&s, MODE, "(3)");
+    script_line(&s, GHENCLS, "");
+    script_line(&s, MODE, "(2)");
+    script_line(&s, ENDWHILE, "");
+    script_line(&s, MSTART, "(4,0)");
+    script_line(&s, END, "");
+    CHECK(!opening_find_marks(s.bytes, s.size, &m));
+
+    /* The presses: each going down of RETURN or of the joystick's trigger B. */
+    v2_opening_note_keys(false, 0xFF);
+    presses = opening_presses();
+    v2_opening_note_keys(true, 0xFF);
+    CHECK(opening_presses() == presses + 1u);
+    v2_opening_note_keys(true, 0xFF);
+    v2_opening_note_keys(false, 0xBF); /* trigger B held as RETURN is let go: the same press */
+    CHECK(opening_presses() == presses + 1u);
+    v2_opening_note_keys(false, 0xFF);
+    v2_opening_note_keys(false, 0xDF); /* trigger A: not the magic key */
+    CHECK(opening_presses() == presses + 1u);
+    v2_opening_note_keys(false, 0xBF);
+    CHECK(opening_presses() == presses + 2u);
+    v2_opening_note_keys(false, 0xFF);
+}
+
 void test_valis2(void)
 {
     size_t count = 0;
@@ -1182,4 +1328,5 @@ void test_valis2(void)
     test_music_mode();
     test_title_music();
     test_facts();
+    test_opening_parts();
 }

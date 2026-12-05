@@ -10,6 +10,7 @@
  */
 #include "valis2/delays.h"
 #include "valis2/display.h"
+#include "valis2/opening_parts.h"
 #include "valis2/routines.h"
 #include "valis2/script.h"
 
@@ -370,7 +371,11 @@ static void command_gpaset(v2r_ctx *r)
     script_leave_supervisor(r, s);
 }
 
-/* WAIT(n): a delay loop of n times 16 turns. Leaves D0.w = 0 and, when n is not 0, D1.b = 0. */
+/*
+ * WAIT(n): a delay loop of n times 16 turns (GLANG's: the key looked at
+ * meanwhile when the opening is passed over a part at a time,
+ * opening_parts.h). Leaves D0.w = 0 and, when n is not 0, D1.b = 0.
+ */
 static void command_wait(v2r_ctx *r)
 {
     const script_engine *s = v2r_data(r);
@@ -378,7 +383,7 @@ static void command_wait(v2r_ctx *r)
 
     v2r_set_d16(r, 0, 0);
     if (count != 0) {
-        v2r_delay(r, delay_script_wait(count));
+        opening_wait(r, delay_script_wait(count));
         v2r_set_d8(r, 1, 0);
     }
 }

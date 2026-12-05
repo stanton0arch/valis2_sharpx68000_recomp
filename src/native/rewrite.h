@@ -196,6 +196,22 @@ void v2r_wait_for_frame_interrupt(v2r_ctx *r);
  */
 void v2r_delay(v2r_ctx *r, uint64_t cycles);
 /*
+ * The machine's time, in cycles of its CPU: running, the clock that every
+ * access, delay and interrupt moves on (what a busy wait that looks at
+ * something meanwhile takes off what is left of it); compared, 0.
+ */
+uint64_t v2r_cycles(const v2r_ctx *r);
+
+/*
+ * Running: main memory looked at aside from the game (what a rewrite keeps
+ * track of for the program, not what its routine reads): no time, nothing
+ * the time model remembers of the accesses, unlike an access in no time
+ * (v2r_untimed_begin); 0 outside main memory, and compared.
+ */
+uint8_t v2r_peek8(const v2r_ctx *r, uint32_t address);
+uint16_t v2r_peek16(const v2r_ctx *r, uint32_t address);
+uint32_t v2r_peek32(const v2r_ctx *r, uint32_t address);
+/*
  * What each memory access of the routine costs from now on, in cycles (its
  * instructions doing much more, or much less, between two accesses than
  * most: a decoder, a copy), 0 for the usual model; returns the cost it

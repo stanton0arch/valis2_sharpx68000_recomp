@@ -445,6 +445,7 @@ Rewritten so far:
 | `cutscene.c` | VAL1's script runner (the script read, compiled, run up to its end or a key), the picture commands, MODE, the special effects of TOKUSHU (a picture unrolled, a dissolve of filled rectangles, pages scrolled, a zoom whose column steps are written into its own code, a sample), BGMASK, the window scrolled up a line, the wait for RETURN when a window is full; the opening's start (69 routines in GLANG, 77 in VAL1) |
 | `boot.c` | VBOOT, the boot program: its start (GLANG read through the DOS, unpacked and run, then SND_XDRV and VAL1 run by `_EXEC`), its exception handlers and its switches to supervisor mode; the start of SND_XDRV (its banner, its four files read through the DOS, its TRAP #0, `_KEEPPR`) and its same switches (10 routines; the starts and the file reader, made of DOS calls, run only) |
 | `opening.c` | The opening's own routines (GLANG): its script (SAMPLE1.TXT) and its settings (CONFIG.TXT) read, its controls (4 routines; the files of its driver, read through the DOS, are in `sound_glang.c`) |
+| `opening_parts.c` | The opening passed a part at a time (see [Running](#running)): the presses of the magic key noted as the machine is given them, the lines of its compiled script where the logo's fade, the story and the title screen start (by their commands, in any language), the lines that make the title screen's pictures and palettes ready, the waits of its script cut short by a press; used by `cutscene.c` (the script runner), `script_commands.c` (WAIT) and `text.c` (MOJI), only while the rewrites run |
 | `music_mode.c` | The music mode's main program (MMODE): its picture read, unpacked and shown, then song after song its title (given by the driver) written in sprites, played on a trigger, never left (run only, never compared) (1 routine); unlike the game, which goes to another song at every frame a direction is held, a press goes to one song and a direction held repeats after a pause (`v2_music_mode_way`, `game.h`) |
 | `delays.h` | The busy waits of the game, timed as the 68000 takes them |
 | `phase.c` | The phase of the game, noted by the routines that start each part of it or read its controls (the opening, a cutscene, the window of a new game, another of its menus, the action, a visual scene): a note kept beside the machine, which neither changes the machine nor takes time, from which the program gives the game the host's keys and buttons (see [Running](#running)) |
@@ -697,6 +698,54 @@ loading):
 model, the CPU time of the loading, the windows and the notice, the black
 silent screens); the references of the regression tests are replayed that way.
 
+The opening passes a part at a time (`src/valis2/opening_parts.h`). It is a
+single script of GLANG run by the script runner (`cutscene.c`): the logo
+(RENO, about 5 s), the story (about 2 minutes), the title screen (about 2
+minutes 20 s), which uses four pictures and nine palettes the story made
+ready. The game reads the magic key (Enter, A or Start, given to it as RETURN
+or trigger B) only after each line of the script, between two waits (`WAIT`,
+up to about 0.7 s, and the subtitles' waits), and any press ends the whole
+script with its fade. While the rewrites run, a press is noted as the key
+goes down, as the machine is given it (a press shorter than a frame of the
+game, or than the wait under way, is not lost: live and replayed alike), and
+the waits of the script are cut short by it (`WAIT` and the subtitles' waits
+look at it every 9 ms of the machine, at no cost: the time of a wait made in
+steps is the same). Then the press passes the part under way, one part a
+press:
+
+- during the logo, its sample stops, the text shows again, page 0 is put
+  back where the logo's rise leaves it and the logo's text cleared (three
+  lines of the script, `TOKUSHU(6)`, `HOME(0)`, `TFILL`, run in no time),
+  and the script goes on from the logo's fade: the story follows as it does
+  at the end of the logo; a press during that fade is counted, nothing more;
+- during the story, its sample stops and the story ends with the game's own
+  fade (sound, palettes, text: about 2.4 s), then, on the black screen and in
+  no time, the lines that make ready what the title screen takes from the
+  story (the story's palettes registered, its last bank of effects, the four
+  pictures of the title) run, the text palettes kept, and the script goes on
+  from the start of the title screen;
+- during the title screen, the script ends as the game ends it.
+
+The places of the parts are found in the compiled script by their commands,
+the same in every language: its end, the first `END` line; the logo's fade,
+the first `GHENCLS` line; the story, from the second `MODE` line; the title
+screen, from the line after the last `ENDWHILE` before the first
+`MSTART(43,` (the title's song). Every line skipped that sets a variable is
+run (in no time); a jump to a line is otherwise safe: the script engine keeps
+no stack for `WHILE` and `IF` (they look for their end in the script), and
+the one of `GOSUB` is emptied. A script that has not the parts (that of the
+title's music in the start menu) runs as in the game; without the lines the
+title screen takes from it (a picture missing), a press in the story ends
+the opening. The magic key held as the opening starts (the "Opening: No" of
+a new game), and F5 (the music mode), pass it as a whole, as before.
+The reads made to keep track of all that take no time and change nothing of
+the time model (`v2r_peek16` in `src/native/rewrite.h`: unlike an untimed
+read, they leave the recent places of the accesses as they were). The
+translated version (`--patch`, interpreted) keeps the game's own skip.
+`valis2_dev --opening-skip whole` does too (the references of the regression
+tests are replayed that way); a recording keeps how it was made (option
+`opening-skip`, absent: whole).
+
 The heroine's jumps are enhanced by default (`src/valis2/jump.h`,
 `gameplay.h`). The game builds a jump from steps of fixed speed in her
 action's script: three frames crouching, a rise of 4 dots a frame, a float at
@@ -843,7 +892,7 @@ made with (option `gameplay`).
 ```
 valis2_dev [--rom DIR] [--patch FILE] [--lang CODE] [--lang-dir DIR] [--subtitles CODE]
            [--original-loading] [--fast-disk] [--gameplay enhanced|classic]
-           [--no-sound] [--volume N]
+           [--opening-skip parts|whole] [--no-sound] [--volume N]
            [--skip-opening] [--stage N] [--dev-menu] [--full-equipment] [--music-mode]
            [--interpreter] [--native-check]
            [--rewrites run|run-check|check|probe|off]
@@ -999,7 +1048,7 @@ keys and buttons of Yuko's actions can be changed, see below):
 | Equipment screen | Enter | Start |
 | The game's menus (new game, equipment, save, developer menu) | arrows; Space or X choose; Z or Enter go back | D-pad; A or RT choose; B, X, Y or Start go back |
 | Music mode: choose a song (held: one every 8 frames after 24), play it | up and down; Enter or Space | D-pad; A, B, X, Y, RT or Start |
-| Opening: skip it | Enter | A or Start |
+| Opening: pass the part under way (the logo, the story, the title screen) | Enter | A or Start |
 | Cutscenes: skip them | Enter | B or Start |
 | Visual scenes: leave, go on at once | Enter, Space | B or Start, A |
 | The program's menu | Esc or Backspace | Back |

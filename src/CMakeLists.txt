@@ -147,6 +147,7 @@ add_library(v2_valis2 STATIC
     valis2/object_sprites.c
     valis2/objects.c
     valis2/opening.c
+    valis2/opening_parts.c
     valis2/overlays.c
     valis2/pages.c
     valis2/palettes.c

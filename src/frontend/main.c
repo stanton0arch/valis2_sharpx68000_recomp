@@ -81,6 +81,7 @@
 #include "v2_version.h"
 #include "valis2/facts.h"
 #include "valis2/gameplay.h"
+#include "valis2/opening_parts.h"
 #include "valis2/phase.h"
 #include "valis2/title_music.h"
 #include "valis2/valis2.h"
@@ -137,7 +138,8 @@ enum {
     X68_H = 0x23,
     X68_Y = 0x16,
     X68_M = 0x30,
-    X68_C = 0x2C
+    X68_C = 0x2C,
+    X68_RETURN = 0x1D
 };
 
 /* Exit code of a run whose replay left the recorded course. */
@@ -177,6 +179,7 @@ typedef struct options {
     bool fast_disk;
     bool instant_loading; /* loads take no time, nothing waited for (--original-loading: off) */
     bool enhanced_gameplay; /* Yuko's enhanced jumps (--gameplay classic: off) */
+    bool opening_parted; /* a press passes a part of the opening (--opening-skip whole: off) */
     bool sound;
     unsigned volume; /* percent */
     const char *wav_path;
@@ -276,6 +279,10 @@ static void print_usage(void)
         "                     held while the game shows its window of a new game: its\n"
         "                     own development feature)\n"
         "  --skip-opening     skip the opening (as RETURN held when the game starts)\n"
+        "  --opening-skip HOW parts (default, as valis2): a press passes the part of the\n"
+        "                     opening under way, the logo, the story or the title screen\n"
+        "                     (the rewritten routines running); whole: the whole opening,\n"
+        "                     as in the game\n"
         "  --music-mode       the game's music mode instead of the game (as F5 held when\n"
         "                     the game starts)\n");
     printf(
@@ -377,7 +384,7 @@ static bool needs_value(const char *arg)
         "--font-dir", "--cgrom",     "--raw-screenshot", "--layers",  "--patch",
         "--capture-every", "--dump-ram", "--record", "--replay", "--wav", "--volume", "--stage",
         "--dump-memory", "--rewrites", "--lang", "--lang-dir", "--subtitles", "--gameplay",
-        "--state-in", "--state-out", "--save-slot", "--load-slot"};
+        "--state-in", "--state-out", "--save-slot", "--load-slot", "--opening-skip"};
 
     for (size_t i = 0; i < V2_ARRAY_COUNT(with_value); ++i) {
         if (strcmp(arg, with_value[i]) == 0) {
@@ -525,6 +532,12 @@ static parse_result parse_options(int argc, char **argv, options *opt)
                     return PARSE_ERROR;
                 }
                 opt->enhanced_gameplay = strcmp(value, "enhanced") == 0;
+            } else if (strcmp(arg, "--opening-skip") == 0) {
+                if (strcmp(value, "parts") != 0 && strcmp(value, "whole") != 0) {
+                    fprintf(stderr, "error: --opening-skip takes parts or whole\n");
+                    return PARSE_ERROR;
+                }
+                opt->opening_parted = strcmp(value, "parts") == 0;
             } else if (strcmp(arg, "--rewrites") == 0) {
                 if (strcmp(value, "check") == 0 || strcmp(value, "probe") == 0 ||
                     strcmp(value, "run") == 0 || strcmp(value, "run-check") == 0 ||
@@ -797,6 +810,7 @@ typedef struct session {
     bool fast;
     bool stop_logged;
     bool enhanced;          /* Yuko's enhanced jumps in effect (valis2/gameplay.h) */
+    bool opening_parted;    /* a press passes a part of the opening (valis2/opening_parts.h) */
     bool frame_silent;      /* the sound of the frame just run is silent (or nobody hears it) */
     uint64_t title_sound;   /* the title screen's music: the frame of its first sound (0: none), */
     uint64_t title_quiet;   /* and the frame its sound went quiet at its end (0: not yet) */
@@ -912,6 +926,7 @@ static void give_key(session *s, unsigned code, bool down)
     if (s->recording) {
         v2_input_log_add(&s->record, s->machine.raster.frame, V2_INPUT_KEY, code, down ? 1u : 0u);
     }
+    v2_opening_note_keys(s->applied_keys[X68_RETURN], s->applied_port[0]); /* its presses */
 }
 
 static void give_port(session *s, unsigned port, uint8_t value)
@@ -921,6 +936,7 @@ static void give_port(session *s, unsigned port, uint8_t value)
     if (s->recording) {
         v2_input_log_add(&s->record, s->machine.raster.frame, V2_INPUT_JOY, port, value);
     }
+    v2_opening_note_keys(s->applied_keys[X68_RETURN], s->applied_port[0]);
 }
 
 /* Compares the machine state with a checkpoint of the recording. */
@@ -1073,7 +1089,7 @@ static uint64_t recording_end(const v2_input_log *log)
 }
 
 /* Settings that change the course of the game, kept with a recording and checked on replay. */
-enum { COURSE_OPTIONS = 11 };
+enum { COURSE_OPTIONS = 12 };
 
 typedef struct course_option {
     const char *name;
@@ -1110,6 +1126,8 @@ static void course_options(const session *s, course_option out[COURSE_OPTIONS])
                  opt->instant_loading ? "instant" : "original");
     out[10] = (course_option){"gameplay", "classic", ""};
     SDL_snprintf(out[10].value, sizeof out[10].value, "%s", s->enhanced ? "enhanced" : "classic");
+    out[11] = (course_option){"opening-skip", "whole", ""};
+    SDL_snprintf(out[11].value, sizeof out[11].value, "%s", s->opening_parted ? "parts" : "whole");
 }
 
 static bool start_inputs(session *s, char *message, size_t capacity)
@@ -1117,6 +1135,7 @@ static bool start_inputs(session *s, char *message, size_t capacity)
     course_option course[COURSE_OPTIONS];
 
     s->applied_port[0] = s->applied_port[1] = V2_JOY_IDLE;
+    v2_opening_note_keys(false, V2_JOY_IDLE); /* nothing held at the start */
     v2_controls_init(&s->controls);
     s->phase_logged = V2_PHASE_NONE;
     s->full_equipment = s->opt->full_equipment;
@@ -2123,6 +2142,23 @@ static void set_gameplay(session *s, bool enhanced, const char *how)
                         : "classic (the game's own play)");
 }
 
+/* What a press in the opening passes (valis2/opening_parts.h): a part, when the rewrites run. */
+static void set_opening_skip(session *s)
+{
+    const options *opt = s->opt;
+    const bool running =
+        s->native != NULL && opt->rewrites && opt->run_rewrites && !opt->native_check;
+
+    s->opening_parted = opt->opening_parted && running;
+    v2_opening_set_parted(s->opening_parted);
+    V2_LOGI(LOG_TAG, "a press in the opening passes %s",
+            s->opening_parted
+                ? "the part under way (the logo, the story, the title screen)"
+            : opt->opening_parted ? "the whole of it (passing it a part at a time needs the "
+                                    "rewritten routines running)"
+                                  : "the whole of it, as in the game");
+}
+
 static bool start_session(session *s, const options *opt, char *message, size_t capacity)
 {
     char save_dir[PATH_CAPACITY];
@@ -2207,6 +2243,7 @@ static bool start_session(session *s, const options *opt, char *message, size_t 
         return false;
     }
     set_gameplay(s, opt->enhanced_gameplay, "");
+    set_opening_skip(s);
     if (!v2_hle_boot(s->hle)) {
         SDL_snprintf(message, capacity, "The game could not be started: %s. See the log file.",
                      v2_hle_stop_reason(s->hle));
@@ -4497,6 +4534,7 @@ int main(int argc, char *argv[])
     opt.window = true;
     opt.instant_loading = true;
     opt.enhanced_gameplay = true;
+    opt.opening_parted = true;
     opt.trace = V2_DEVELOPER; /* the interpreter's trace: a development tool */
     opt.layers = V2_VIDEO_LAYER_ALL;
     opt.ram_mb = 2;

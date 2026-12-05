@@ -20,6 +20,7 @@
 #include "valis2/delays.h"
 #include "valis2/display.h"
 #include "valis2/language.h"
+#include "valis2/opening_parts.h"
 #include "valis2/routines.h"
 #include "valis2/valis2.h"
 
@@ -799,7 +800,13 @@ static void command_moji(v2r_ctx *r)
         delay = arg(r, s, SCRIPT_ARG5);
         v2r_set_d16(r, 1, delay);
         if (delay != 0) {
-            v2r_delay(r, delay_nop_loops(delay, 0xFFFF));
+            const uint64_t cycles = delay_nop_loops(delay, 0xFFFF);
+
+            if (d == &v2_display_glang) {
+                opening_wait(r, cycles); /* cut short by a press (opening_parts.h) */
+            } else {
+                v2r_delay(r, cycles);
+            }
             v2r_set_d16(r, 0, 0xFFFF);
             v2r_set_d16(r, 1, 0xFFFF);
         }
