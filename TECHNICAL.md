@@ -66,8 +66,12 @@ is a windowed program (no console); `valis2_dev` is a console program.
 Both executables carry the program's icon (`artwork/icon.ico`) and their
 version information as Windows resources (`src/frontend/resources.rc.in`). The
 icon is the first of the file: SDL gives it to the window too (title bar,
-taskbar), the program sets none itself. The icon holds a single 256 × 256
-picture, which Windows scales down for the smaller sizes.
+taskbar), the program sets none itself. The icon holds the drawn 256 × 256
+picture (PNG) and the sizes Windows asks for most (16, 20, 24, 32, 40, 48, 64
+and 96 dots: title bar, taskbar, file explorer views at the usual display
+scales), each one the 256 picture reduced by area average in linear light
+with premultiplied alpha (32-bit bitmaps): Windows' own scaling of the 256
+picture, without smoothing, turns its dithering into moiré.
 
 The build takes these locations from CMake cache variables (`-DNAME=VALUE`):
 
