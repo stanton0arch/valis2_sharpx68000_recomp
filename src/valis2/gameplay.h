@@ -12,7 +12,11 @@
  *    long as she stands on it: a touch from the side, from below, or walking
  *    into one whose top is at her feet, no longer throws her up and back (it
  *    hurts her as in the game, unless her sword hits first). The platforms
- *    (objects of flag A8) and the blocks (flag B4) stay as the game has them;
+ *    (objects of flag A8) stay as the game has them;
+ *  - the walls (walls.h): an enemy's shot ends as it meets one (Yuko's go on
+ *    through them, as in the game); the blocks of act 3 that the explosive
+ *    breaks (flag B4) are walls of the map for her, no longer solid objects
+ *    that lift her onto them and slow the action down;
  *  - the camera (camera.h): more in sight ahead of her and, as she falls,
  *    below her; in the scenes that scroll on their own, the game's;
  *  - the flying enemies (flight.h): they glide and turn round instead of
@@ -33,15 +37,16 @@
  * It is made by the rewritten routines of Yuko and the objects (her commands,
  * her move, her script's steps, the solid objects, the act's frame: no
  * slowdown while she is in the air, nor while the camera slides, nor in a
- * boss's scene; her hurt and the items, for the gauge; an enemy's
- * frame, the objects found on the map), only while they run in place of the
- * translated code and, for Yuko and the camera, only in the scenes with a
- * gravity: compared with the translated code, and in the scenes where Yuko
- * floats, she plays as the game makes her.
+ * boss's scene; her hurt and the items, for the gauge; an enemy's frame, the
+ * objects found on the map; her tests of the map, for the blocks), only while
+ * they run in place of the translated code and, for Yuko and the camera, only
+ * in the scenes with a gravity: compared with the translated code, and in the
+ * scenes where Yuko floats, she plays as the game makes her.
  *
- * The setting, Yuko's body, the camera's state, the flyers' and the enemies'
- * are kept by the program beside the machine, as the phase (phase.h), and so
- * is the opacity of the sprites of the enemies fading in, for the display.
+ * The setting, Yuko's body, the camera's state, the flyers', the enemies' and
+ * their shots' are kept by the program beside the machine, as the phase
+ * (phase.h), and so is the opacity of the sprites of the enemies fading in,
+ * for the display.
  */
 #ifndef V2_VALIS2_GAMEPLAY_H
 #define V2_VALIS2_GAMEPLAY_H
@@ -154,8 +159,30 @@ bool gameplay_enemy_kept(v2r_ctx *r, uint32_t fields);
  */
 void gameplay_enemy_placed(v2r_ctx *r, uint32_t fields);
 
-/* True when the enemy is kept out of sight past the game's limits: neither drawn nor tested. */
+/*
+ * True when the enemy is kept out of sight past the game's limits, or is a
+ * shot that met a wall: neither drawn nor tested.
+ */
 bool gameplay_enemy_hidden(uint32_t fields);
+
+/*
+ * An enemy's place of the frame is made (V_SCREEN_X, V_SCREEN_Y) and it
+ * stays: when the enhanced gameplay is chosen and the rewrites run, and it is
+ * an enemy's shot (walls.h), true when it meets a wall on its way (it ends,
+ * neither drawn nor tested).
+ */
+bool gameplay_enemy_stopped(v2r_ctx *r, uint32_t fields);
+
+/*
+ * True when the object (fields at FIELDS) is a block of the act (flag B4)
+ * that is a wall of the map for Yuko (walls.h), as the enhanced gameplay
+ * moves her: the game then no longer tests it as a solid object. Its read
+ * takes no time, and none is made otherwise.
+ */
+bool gameplay_block_object(v2r_ctx *r, uint32_t fields);
+
+/* True when the point X, Y of the screen (Yuko's tests) is in a block of the act that is a wall. */
+bool gameplay_block_wall(v2r_ctx *r, uint16_t x, uint16_t y);
 
 /* The enemy's block drawn (its sprites end at V_SPRITE_FIRST): their opacity as it fades in. */
 void gameplay_enemy_drawn(v2r_ctx *r, uint32_t fields);

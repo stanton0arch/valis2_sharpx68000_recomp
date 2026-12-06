@@ -11,8 +11,9 @@
  *  - Her shots hurt an enemy by their strength, and keep what is left of it.
  * Yuko's box against an object: she is 32 dots wide and 48 high from her
  * place, less for her body (12 to 20 dots across, 18 to 48 down).
- * With the enhanced gameplay, the enemies are ground only from above
- * (gameplay.h).
+ * With the enhanced gameplay, the enemies are ground only from above, and
+ * the blocks of act 3 (flag B4) are walls of the map instead of solid
+ * objects (gameplay.h).
  */
 #include "valis2/scenery.h"
 
@@ -350,6 +351,9 @@ void object_under_yuko(v2r_ctx *r)
 
     wr16(r, V_OBJECT_RIGHT, b.right);
     wr16(r, V_OBJECT_BOTTOM, b.bottom);
+    if (gameplay_block_object(r, fields)) {
+        return; /* enhanced: a wall of the map for her moves (gameplay.h) */
+    }
     if (o_rd8(r, fields + F_FLAG_A8) != 0 || o_rd8(r, fields + F_FLAG_B4) != 0) {
         yuko_overlaps_wide(r);
     } else if (gameplay_enhanced(r)) {

@@ -13,7 +13,9 @@
  * dots at a time, each way on its own: sideways until a corner on that side
  * meets something, up until her head does, down a row of 4 dots at a time
  * until her feet do. Before she pushes the screen, the enhanced camera moves
- * the margins by her own move (gameplay.h).
+ * the margins by her own move (gameplay.h). Enhanced, a block of act 3 that
+ * the explosive breaks (an object of flag B4) is a wall of the map for each
+ * point tested (walls.h).
  */
 #include "valis2/scenery.h"
 
@@ -101,6 +103,11 @@ static void test_point(v2r_ctx *r, uint16_t x, uint16_t y, bool feet)
     wr16(r, V_TEST_FEET, feet ? 0xFF : 0);
     scenery_block_at(r);
     scenery_block_solid(r);
+    if (gameplay_block_wall(r, x, y)) { /* enhanced: a block of the act stands there */
+        v2r_untimed_begin(r);
+        wr16(r, V_BLOCKED, 0xFF);
+        v2r_untimed_end(r);
+    }
 }
 
 /* Yuko's box: her left and top. */

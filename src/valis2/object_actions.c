@@ -498,6 +498,9 @@ static void enemy_act(v2r_ctx *r)
         object_store_position(r, fields);
         object_test_off_screen(r);
         ends = o_rd16(r, V_OFF_SCREEN) != 0 && !gameplay_enemy_kept(r, fields);
+        if (!ends) {
+            ends = gameplay_enemy_stopped(r, fields); /* enhanced: a shot meets a wall */
+        }
     }
     if (ends) {
         v2r_set_a(r, 0, fields);

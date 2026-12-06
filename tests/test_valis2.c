@@ -5,7 +5,9 @@
  * code, on the game itself (the recordings replayed).
  *
  * And the model of the enhanced jumps (jump.h): their measures against the
- * game's (both its sets of scripts), their controls.
+ * game's (both its sets of scripts), their controls; the walls of the
+ * enhanced gameplay (walls.h): which objects are enemies' shots, their ways
+ * against the map and the blocks of act 3.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -25,6 +27,7 @@
 #include "valis2/title_music.h"
 #include "valis2/valis2.h"
 #include "valis2/visual.h"
+#include "valis2/walls.h"
 #include "valis2/yuko.h"
 
 /* A jump on flat ground: its height, its length, its frames (the control held HELD frames). */
@@ -775,6 +778,151 @@ static void test_appear(void)
     }
 }
 
+/* A map for the shots' ways: a wall from x = 100 on, a floor from y = 200 down, a box of blocks. */
+typedef struct walls_map {
+    v2_walls_blocks blocks;
+} walls_map;
+
+static bool walls_map_probe(void *context, int x, int y, bool down)
+{
+    const walls_map *m = context;
+
+    if (v2_walls_blocks_at(&m->blocks, x, y)) {
+        return true;
+    }
+    if (x >= 100) {
+        return v2_walls_quarter_stops(1, down);
+    }
+    if (y >= 200 && y < 208) {
+        return v2_walls_quarter_stops(2, down);
+    }
+    return false;
+}
+
+/* The shot followed from (X0, Y0) by moves of (DX, DY), FRAMES at most: the frame it ends at, 0 none. */
+static unsigned walls_shot(walls_map *m, int x0, int y0, int dx, int dy, unsigned frames, int *at_x,
+                           int *at_y)
+{
+    v2_walls_track t;
+
+    v2_walls_track_reset(&t);
+    for (unsigned f = 0; f <= frames; ++f) {
+        if (v2_walls_track_step(&t, x0 + dx * (int)f, y0 + dy * (int)f, walls_map_probe, m, at_x,
+                                at_y)) {
+            return f;
+        }
+    }
+    return 0;
+}
+
+/* The walls of the enhanced gameplay (walls.h). */
+static void test_walls(void)
+{
+    const v2_walls_object bullet = {2, 1, 1, V2_WALLS_NO_NUMBER, 8, 255, false,
+                                    false, false, false, false};
+    v2_walls_object o;
+    v2_walls_box b;
+    walls_map m;
+    int at_x = 0;
+    int at_y = 0;
+
+    /* The quarters: solid always, a floor for what comes down only. */
+    CHECK(!v2_walls_quarter_stops(0, true) && !v2_walls_quarter_stops(0, false));
+    CHECK(v2_walls_quarter_stops(1, false) && v2_walls_quarter_stops(3, false));
+    CHECK(v2_walls_quarter_stops(2, true) && !v2_walls_quarter_stops(2, false));
+    CHECK(v2_walls_quarter_stops(0x41, false)); /* (the two bits only) */
+
+    /* An enemy's shot: the bullets, the immune things of one sprite that move. */
+    CHECK(v2_walls_enemy_shot(&bullet));
+    o = bullet;
+    o.health_max = 0;
+    CHECK(!v2_walls_enemy_shot(&o)); /* hurt by Yuko's shots */
+    o.immune = true;
+    CHECK(v2_walls_enemy_shot(&o)); /* (a boss's shot of act 2) */
+    o = bullet;
+    o.number = 0x123;
+    CHECK(!v2_walls_enemy_shot(&o)); /* one of the map */
+    o = bullet;
+    o.speed = 0;
+    CHECK(!v2_walls_enemy_shot(&o));
+    o = bullet;
+    o.width = 2;
+    CHECK(!v2_walls_enemy_shot(&o));
+    o = bullet;
+    o.kind = 3;
+    CHECK(!v2_walls_enemy_shot(&o)); /* Yuko's */
+    o = bullet;
+    o.dying = true;
+    CHECK(!v2_walls_enemy_shot(&o));
+    o = bullet;
+    o.stays = true;
+    CHECK(!v2_walls_enemy_shot(&o));
+    o = bullet;
+    o.flag_b4 = true;
+    CHECK(!v2_walls_enemy_shot(&o));
+    o = bullet;
+    o.flag_a8 = true;
+    CHECK(!v2_walls_enemy_shot(&o));
+
+    /* The blocks of the act: a floor of scene 7 is a wall below its walkway, a rock all of it. */
+    b = v2_walls_block_box(7, 0x34, 13 * 120 + 17, 120, 2, 4);
+    CHECK(b.x == 17 * 16 && b.y == 13 * 16 + 16 && b.width == 32 && b.height == 48);
+    b = v2_walls_block_box(7, 0x3E, 13 * 120 + 19, 120, 3, 4);
+    CHECK(b.x == 19 * 16 && b.y == 13 * 16 + 16 && b.width == 48 && b.height == 48);
+    b = v2_walls_block_box(7, 0x32, 6 * 120 + 63, 120, 3, 3);
+    CHECK(b.x == 63 * 16 && b.y == 6 * 16 && b.width == 48 && b.height == 48);
+    b = v2_walls_block_box(8, 0x34, 6 * 120 + 63, 120, 2, 4);
+    CHECK(b.y == 6 * 16 && b.height == 64);
+    b = v2_walls_block_box(7, 0x34, 5, 0, 2, 4);
+    CHECK(b.width == 0);
+    v2_walls_blocks_clear(&m.blocks);
+    v2_walls_blocks_add(&m.blocks, v2_walls_block_box(7, 0x34, 13 * 120 + 17, 120, 2, 4));
+    v2_walls_blocks_add(&m.blocks, b); /* (empty: left out) */
+    CHECK(m.blocks.count == 1);
+    CHECK(!v2_walls_blocks_at(&m.blocks, 17 * 16, 13 * 16 + 15)); /* the walkway */
+    CHECK(v2_walls_blocks_at(&m.blocks, 17 * 16, 13 * 16 + 16));
+    CHECK(v2_walls_blocks_at(&m.blocks, 19 * 16 - 1, 17 * 16 - 1));
+    CHECK(!v2_walls_blocks_at(&m.blocks, 19 * 16, 15 * 16));
+    CHECK(!v2_walls_blocks_at(&m.blocks, 17 * 16, 17 * 16));
+    for (unsigned i = 0; i < V2_WALLS_BLOCKS + 5; ++i) {
+        v2_walls_blocks_add(&m.blocks, v2_walls_block_box(7, 0x32, i, 120, 3, 3));
+    }
+    CHECK(m.blocks.count == V2_WALLS_BLOCKS);
+    v2_walls_blocks_clear(&m.blocks);
+
+    /* A shot going right meets the wall at 100: tested every 4 dots, never past it. */
+    CHECK(walls_shot(&m, 40, 50, 6, 0, 30, &at_x, &at_y) == 10);
+    CHECK(at_x >= 100 && at_x < 100 + V2_WALLS_STEP && at_y == 50);
+    CHECK(walls_shot(&m, 40, 50, 16, 0, 30, &at_x, &at_y) == 4 && at_x == 100);
+    /* Going left, away from it: never. */
+    CHECK(walls_shot(&m, 90, 50, -4, 0, 20, &at_x, &at_y) == 0);
+    /* Made in the wall: goes on through it, ends at the next one after coming out. */
+    CHECK(walls_shot(&m, 120, 50, -8, 0, 40, &at_x, &at_y) == 0);
+    v2_walls_blocks_add(&m.blocks, (v2_walls_box){20, 40, 16, 16});
+    CHECK(walls_shot(&m, 120, 50, -8, 0, 40, &at_x, &at_y) == 11 && at_x == 32);
+    v2_walls_blocks_clear(&m.blocks);
+    /* The floor: met coming down, crossed going up or along it. */
+    CHECK(walls_shot(&m, 50, 150, 0, 6, 20, &at_x, &at_y) == 9 && at_y == 201);
+    CHECK(walls_shot(&m, 50, 230, 0, -6, 20, &at_x, &at_y) == 0);
+    CHECK(walls_shot(&m, 10, 204, 4, 0, 20, &at_x, &at_y) == 0);
+    /* The way between two frames is tested, not only its ends (here both past the floor). */
+    CHECK(walls_shot(&m, 50, 192, 0, 16, 5, &at_x, &at_y) == 1 && at_y == 200);
+    CHECK(walls_shot(&m, 10, 192, 16, 16, 5, &at_x, &at_y) == 1 && at_x == 18 && at_y == 200);
+    /* Moved far at once (its script): starts its way again there, in the wall. */
+    {
+        v2_walls_track t;
+
+        v2_walls_track_reset(&t);
+        CHECK(!v2_walls_track_step(&t, 30, 50, walls_map_probe, &m, &at_x, &at_y) && !t.inside);
+        CHECK(!v2_walls_track_step(&t, 30 + V2_WALLS_LEAP + 80, 50, walls_map_probe, &m, &at_x,
+                                   &at_y));
+        CHECK(t.inside && t.x == 30 + V2_WALLS_LEAP + 80);
+        CHECK(!v2_walls_track_step(&t, 80, 50, walls_map_probe, &m, &at_x, &at_y) && !t.inside);
+        CHECK(!v2_walls_track_step(&t, 80, 50, walls_map_probe, &m, &at_x, &at_y)); /* still */
+        CHECK(v2_walls_track_step(&t, 104, 50, walls_map_probe, &m, &at_x, &at_y) && at_x == 100);
+    }
+}
+
 /* The reads of a direction held (or of none) the music mode goes to another song at. */
 static unsigned music_mode_moves(v2_music_mode_held *held, uint32_t way, unsigned reads,
                                  unsigned *first, unsigned *last)
@@ -1325,6 +1473,7 @@ void test_valis2(void)
     test_camera();
     test_flight();
     test_appear();
+    test_walls();
     test_music_mode();
     test_title_music();
     test_facts();

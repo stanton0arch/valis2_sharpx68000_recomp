@@ -45,7 +45,10 @@ floppy disks.
   - enemies that come in from the edges of the screen or fade in, instead
     of popping up;
   - bosses fought without slowdown, and hits taken without freezing the
-    action.
+    action;
+  - enemy shots stopped by the walls (the heroine's still go through);
+  - the breakable blocks of act 3 walked on and run into like the rest of
+    the scenery, without a lift or a slowdown.
 - **Tutorial** in the in-game menu: what the status bar, the jewels, the
   magics, the weapons, the suits and the items are for, shown with the game's
   own pictures; the weapons, magics and suits not found yet stay hidden.

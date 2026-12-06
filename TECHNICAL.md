@@ -459,7 +459,7 @@ Rewritten so far:
 | `music_mode.c` | The music mode's main program (MMODE): its picture read, unpacked and shown, then song after song its title (given by the driver) written in sprites, played on a trigger, never left (run only, never compared) (1 routine); unlike the game, which goes to another song at every frame a direction is held, a press goes to one song and a direction held repeats after a pause (`v2_music_mode_way`, `game.h`) |
 | `delays.h` | The busy waits of the game, timed as the 68000 takes them |
 | `phase.c` | The phase of the game, noted by the routines that start each part of it or read its controls (the opening, a cutscene, the window of a new game, another of its menus, the action, a visual scene): a note kept beside the machine, which neither changes the machine nor takes time, from which the program gives the game the host's keys and buttons (see [Running](#running)) |
-| `jump.c`, `camera.c`, `flight.c`, `appear.c`, `gameplay.c` | The enhanced gameplay (see [Running](#running)): the model of the jumps (speeds and gravity in 1/256 of a dot, the rise cut short, steering and turning in the air, a press waiting for the ground, a jump just off a ledge), the model of the camera (the margins of the scroll by the way the heroine goes and as she falls, those coming towards her slid), the model of the flying enemies (the flyers by scene and type; a hop spread over its period, a velocity eased towards the script's, diagonals as fast as the axes, the pursuers' top speed and turn, their entry slowed as they come into sight, the darts' entry), the model of how the enemies come into sight (the view, the game's limits and the enhanced ones, an enemy that shows up instead of coming in from an edge, the opacity of a fade in), the program's choice of gameplay (with the scenes made at full pace and the health gauge drawn in no time), the heroine's body in the air, the camera's state, the flyers' and how each enemy came into sight, kept beside the machine, with the opacity of the sprites fading in (given to the display); used by `yuko_commands.c` (the jump started at a press, not ended by the direction held), `yuko.c` (her move in the air, her move followed by the camera), `yuko_scenery.c` (that move against the map, the margins moved before she pushes the screen), `objects.c` (the jump's crouch left out, a new object's flight), `collisions.c` (the enemies as ground only from above), `map_objects.c` (the scanners looking beyond their blocks, the objects made from the map), `object_actions.c` (a flyer's move of the frame, an enemy kept, hidden, fading in) and `act_frame.c` (the frames in the air, following a slide or in a boss's scene made in no time), `yuko.c` and `items.c` (the health gauge drawn again in no time after a hit or an item), only while the rewrites run |
+| `jump.c`, `camera.c`, `flight.c`, `appear.c`, `walls.c`, `gameplay.c` | The enhanced gameplay (see [Running](#running)): the model of the jumps (speeds and gravity in 1/256 of a dot, the rise cut short, steering and turning in the air, a press waiting for the ground, a jump just off a ledge), the model of the camera (the margins of the scroll by the way the heroine goes and as she falls, those coming towards her slid), the model of the flying enemies (the flyers by scene and type; a hop spread over its period, a velocity eased towards the script's, diagonals as fast as the axes, the pursuers' top speed and turn, their entry slowed as they come into sight, the darts' entry), the model of how the enemies come into sight (the view, the game's limits and the enhanced ones, an enemy that shows up instead of coming in from an edge, the opacity of a fade in), the model of the walls (which objects are enemies' shots, a shot's way followed point by point against the map's quarters, the blocks of act 3 as boxes of the map), the program's choice of gameplay (with the scenes made at full pace and the health gauge drawn in no time), the heroine's body in the air, the camera's state, the flyers', how each enemy came into sight and each enemy's shot's way, kept beside the machine, with the opacity of the sprites fading in (given to the display); used by `yuko_commands.c` (the jump started at a press, not ended by the direction held), `yuko.c` (her move in the air, her move followed by the camera), `yuko_scenery.c` (that move against the map, the margins moved before she pushes the screen, the blocks of act 3 as walls), `objects.c` (the jump's crouch left out, a new object's flight), `collisions.c` (the enemies as ground only from above, the blocks of act 3 no longer solid objects), `map_objects.c` (the scanners looking beyond their blocks, the objects made from the map), `object_actions.c` (a flyer's move of the frame, an enemy kept, hidden, fading in, an enemy's shot ended at a wall) and `act_frame.c` (the frames in the air, following a slide or in a boss's scene made in no time), `yuko.c` and `items.c` (the health gauge drawn again in no time after a hit or an item), only while the rewrites run |
 | `ending.c` | The ending (ENDING): its body (the scenes, the cast over a scrolling picture, the contest screen and its ticker, never left), the interpreter of its scenes (E_PACHI.ADT: an instant and a command), their pictures, mouths and voices, the text of the cast and of the ticker, the frame interrupt that scrolls the BG; the copies of the visual scenes' decoder and fades (26 routines) |
 
 ## Languages
@@ -820,8 +820,8 @@ left of an enemy is no ground any more, and a live enemy carries her only when
 she comes down onto it in the air (her feet at most 8 dots into its top), then
 as long as she stands on it, lifted as the game lifts her and never pushed
 sideways; any other touch leaves her where she is (it still hurts her, unless
-her sword hits first). The platforms and the blocks the game marks as such
-(flags A8 and B4) stay as they are.
+her sword hits first). The platforms the game marks as such (flag A8) stay as
+they are; its blocks (flag B4) are walls, below.
 
 And the view (`src/valis2/camera.h`). The game scrolls the screen when the
 heroine comes within a margin of the edges of its 256x192 dots of playfield:
@@ -890,6 +890,35 @@ boss (from her timers to the objects, the frame of a push too), and the gauge
 is drawn again in no time everywhere, as a hit or an item of health changes it
 (with the music that follows). What the game does in each frame is unchanged:
 the fights go at the pace of the display, so faster than on the machine.
+
+And the walls (`src/valis2/walls.h`). The game moves an enemy's shot straight
+through the scenery: only the heroine and the edges of the screen end it.
+With the enhanced gameplay an enemy's shot ends as it meets a wall: a solid
+quarter of a block of the map, a floor as it comes down onto it, or a block of
+act 3 (below); it is then neither drawn nor tested for its last frame. An
+enemy's shot is an object an enemy spawns (none of the map's), of one sprite,
+that moves and that nothing hurts (immune, or a health of 255): the bullets of
+the enemies of every act and the shots of the boss of act 2; not what the
+heroine can shoot down (the bosses' bigger missiles), nor her own shots, which
+go on through the walls as in the game. Its centre is followed along its way,
+a point every 4 dots at most; one made in a wall (its enemy in it, or behind
+it) goes on until it has come out of it, and one moved more than 64 dots at
+once (by its script) starts its way again there. The blocks of act 3 that the
+explosive breaks (objects of flag B4: the rocks across the way and the blocks
+of floor) are tested by the game against the heroine as solid objects:
+walking onto one of the floors lifts her onto its top row (16 dots above the
+walkway drawn in front of it), and each frame she stands on one, or against
+one, is followed by a second frame, the action at half its pace or less. With
+the enhanced gameplay a block of act 3 is a wall of the map for her (each
+point of her box tested against the map, `src/valis2/yuko_scenery.c`) and for
+the shots, from its top (from 16 dots lower for the floors, whose top row is
+the walkway): she walks over the floors at the walkway's height and stops
+against the rocks at their drawn edge, at the pace of any walk; the game no
+longer tests her against them as solid objects (their explosion, when the
+explosive breaks one, is no wall). The blocks are noted from the objects as
+each frame of the act starts. The shots' ways are kept in the states of the
+game (the gameplay's part in its version 5; a part in version 4 is read,
+without them).
 
 The rewritten routines make all of it, only while they run (compared with the
 translated code, and in the scenes where she floats, she plays as the game

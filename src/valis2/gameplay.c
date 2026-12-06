@@ -1,6 +1,6 @@
-/*
+﻿/*
  * The program's choice of gameplay, Yuko's body in the air, the camera's
- * state, the flyers', how the enemies come into sight and the pace
+ * state, the flyers', how the enemies come into sight, the pace and the walls
  * (gameplay.h).
  */
 #include "valis2/gameplay.h"
@@ -10,6 +10,7 @@
 #include "base/log.h"
 #include "valis2/appear.h"
 #include "valis2/flight.h"
+#include "valis2/walls.h"
 #include "valis2/yuko.h"
 
 enum {
@@ -27,7 +28,10 @@ static int g_jump_height_told; /* the height of the game's jump last told in the
 static bool g_on_enemy;        /* an enemy carried Yuko in this frame of the act */
 static bool g_on_enemy_before; /* in the frame before */
 
-/* The objects, one a slot: a flyer's flight, how an enemy came into sight (appear.h). */
+/*
+ * The objects, one a slot: a flyer's flight, how an enemy came into sight
+ * (appear.h), an enemy's shot's way (walls.h).
+ */
 typedef struct slot_state {
     v2_flight flight;
     uint16_t type; /* the type of the object it is the flight of */
@@ -37,13 +41,18 @@ typedef struct slot_state {
     bool hidden;   /* kept out of sight past the game's limits: neither drawn nor tested */
     int16_t x;     /* its place on the screen at its last frame */
     int16_t y;
-    uint8_t fade; /* the frame of its fade in, 0 without one */
+    uint8_t fade;         /* the frame of its fade in, 0 without one */
+    v2_walls_track shot;  /* an enemy's shot: its way */
+    bool stopped;         /* an enemy's shot that met a wall: it ends, neither drawn nor tested */
 } slot_state;
 
 static slot_state g_slots[OBJECT_SLOT_COUNT];
 static bool g_map_spawning;     /* the objects spawned now come from the map */
 static v2_sprite_alpha g_alpha; /* the opacity of the sprites of the enemies fading in */
 static unsigned g_full_pace;    /* the boss's scene last told to be made at full pace, 0 none */
+static v2_walls_blocks g_blocks; /* the blocks of the act that are walls, as the act's frame started */
+static bool g_blocks_for_yuko;   /* walls for Yuko too: the scene has a gravity */
+static unsigned g_blocks_told;   /* their count last told in the log */
 
 static void slot_forget(slot_state *s)
 {
@@ -56,6 +65,8 @@ static void slot_forget(slot_state *s)
     s->x = 0;
     s->y = 0;
     s->fade = 0;
+    v2_walls_track_reset(&s->shot);
+    s->stopped = false;
 }
 
 static void slots_forget(void)
@@ -65,6 +76,9 @@ static void slots_forget(void)
     }
     memset(&g_alpha, 0, sizeof g_alpha);
     memset(g_alpha.alpha, V2_SPRITE_OPAQUE, sizeof g_alpha.alpha);
+    v2_walls_blocks_clear(&g_blocks);
+    g_blocks_for_yuko = false;
+    g_blocks_told = 0;
 }
 
 /* The slot (0 to 62) of the object whose fields are at FIELDS, OBJECT_SLOT_COUNT if none. */
@@ -123,7 +137,8 @@ const v2_sprite_alpha *v2_gameplay_sprite_alpha(void)
 }
 
 enum {
-    STATE_VERSION = 4,   /* the shape of the jump added */
+    STATE_VERSION = 5,   /* the enemies' shots' ways added */
+    STATE_NO_SHOTS = 4,  /* still read: the shots start their ways again */
     STATE_NO_SHAPE = 3,  /* still read: a jump under way goes on as a low one */
     STATE_NO_ENTRY = 2,  /* still read: the flyers are taken as in sight, the enemies as come */
     STATE_NO_FLYERS = 1  /* still read: the flyers start again */
@@ -187,6 +202,11 @@ void v2_gameplay_save_state(v2_blob *b)
         v2_blob_u16(b, (uint16_t)s->x);
         v2_blob_u16(b, (uint16_t)s->y);
         v2_blob_u16(b, s->fade);
+        v2_blob_bool(b, s->shot.known);
+        v2_blob_bool(b, s->shot.inside);
+        put_int(b, s->shot.x);
+        put_int(b, s->shot.y);
+        v2_blob_bool(b, s->stopped);
     }
 }
 
@@ -194,8 +214,8 @@ bool v2_gameplay_load_state(v2_blob_reader *r)
 {
     const unsigned version = v2_blob_get_u16(r);
 
-    if (version != STATE_VERSION && version != STATE_NO_SHAPE && version != STATE_NO_ENTRY &&
-        version != STATE_NO_FLYERS) {
+    if (version != STATE_VERSION && version != STATE_NO_SHOTS && version != STATE_NO_SHAPE &&
+        version != STATE_NO_ENTRY && version != STATE_NO_FLYERS) {
         return false;
     }
     g_body.airborne = v2_blob_get_bool(r);
@@ -210,7 +230,7 @@ bool v2_gameplay_load_state(v2_blob_reader *r)
     g_body.coyote = v2_blob_get_u32(r);
     g_body.buffer = v2_blob_get_u32(r);
     g_body.shape = V2_JUMP_LOW;
-    if (version == STATE_VERSION) {
+    if (version >= STATE_NO_SHOTS) {
         g_body.shape = v2_blob_get_u16(r) == V2_JUMP_HIGH ? V2_JUMP_HIGH : V2_JUMP_LOW;
     }
     g_on_enemy = v2_blob_get_bool(r);
@@ -257,6 +277,13 @@ bool v2_gameplay_load_state(v2_blob_reader *r)
         s->x = (int16_t)v2_blob_get_u16(r);
         s->y = (int16_t)v2_blob_get_u16(r);
         s->fade = (uint8_t)v2_blob_get_u16(r);
+        if (version == STATE_VERSION) {
+            s->shot.known = v2_blob_get_bool(r);
+            s->shot.inside = v2_blob_get_bool(r);
+            s->shot.x = get_int(r);
+            s->shot.y = get_int(r);
+            s->stopped = v2_blob_get_bool(r);
+        }
     }
     return !r->failed;
 }
@@ -606,7 +633,7 @@ bool gameplay_enemy_hidden(uint32_t fields)
 {
     const uint32_t index = slot_of(fields);
 
-    return index < OBJECT_SLOT_COUNT && g_slots[index].hidden;
+    return index < OBJECT_SLOT_COUNT && (g_slots[index].hidden || g_slots[index].stopped);
 }
 
 void gameplay_enemy_drawn(v2r_ctx *r, uint32_t fields)
@@ -659,6 +686,155 @@ void gameplay_enemy_drawn(v2r_ctx *r, uint32_t fields)
 }
 
 /*
+ * The walls (walls.h). The reads of the game's variables and of its objects
+ * take no time: they are the program's, not the game's.
+ */
+
+/*
+ * The blocks of the act that are walls, noted from the objects as the act's
+ * frame starts; walls for Yuko too in a scene with a gravity (taken then: her
+ * move on the ground clears the game's while it tests the map).
+ */
+static void blocks_note(v2r_ctx *r)
+{
+    const unsigned stage = v2r_peek16(r, V_STAGE);
+    const unsigned map_width = v2r_peek16(r, V_MAP_WIDTH);
+
+    v2_walls_blocks_clear(&g_blocks);
+    g_blocks_for_yuko = v2r_peek16(r, V_GRAVITY) != 0;
+    v2r_untimed_begin(r);
+    for (uint32_t i = 0; i < OBJECT_SLOT_COUNT; ++i) {
+        const uint32_t slot = OBJECT_SLOTS + i * OBJECT_SLOT_SIZE;
+        const uint32_t fields = slot + SLOT_FIELDS;
+        const uint16_t type = o_rd16(r, slot + SLOT_TYPE);
+        uint16_t number;
+
+        if (type == 0 || o_rd8(r, fields + F_FLAG_B4) == 0 || o_rd8(r, fields + F_SOLID) == 0 ||
+            o_rd8(r, fields + F_DYING) != 0) {
+            continue; /* (an explosion is no wall) */
+        }
+        number = o_rd16(r, fields + F_NUMBER);
+        if (number == V2_WALLS_NO_NUMBER) {
+            continue;
+        }
+        v2_walls_blocks_add(&g_blocks,
+                            v2_walls_block_box(stage, type, number, map_width,
+                                               o_rd8(r, fields + F_WIDTH), o_rd8(r, fields + F_HEIGHT)));
+    }
+    v2r_untimed_end(r);
+    if (g_blocks.count != g_blocks_told) {
+        g_blocks_told = g_blocks.count;
+        V2_LOGD("walls", "%u blocks of the act are walls", g_blocks.count);
+    }
+}
+
+/* What a shot's way is tested in: the map (its size in blocks) and the blocks of the act. */
+typedef struct map_probe {
+    v2r_ctx *r;
+    int width;
+    int height;
+} map_probe;
+
+static bool map_wall(void *context, int x, int y, bool down)
+{
+    const map_probe *p = context;
+    unsigned quarter;
+    uint8_t block;
+
+    if (v2_walls_blocks_at(&g_blocks, x, y)) {
+        return true;
+    }
+    if (x < 0 || y < 0 || x >= p->width * 16 || y >= p->height * 16) {
+        return false;
+    }
+    block = o_rd8(p->r, MAP_BLOCKS + (uint32_t)((y >> 4) * p->width + (x >> 4)));
+    quarter = ((x & 15) >= 8 ? 2u : 0u) + ((y & 15) >= 8 ? 1u : 0u);
+    return v2_walls_quarter_stops((unsigned)(v2r_peek8(p->r, BLOCK_SOLIDITY + block) >> (2u * quarter)),
+                                  down);
+}
+
+bool gameplay_enemy_stopped(v2r_ctx *r, uint32_t fields)
+{
+    const uint32_t index = slot_of(fields);
+    slot_state *s;
+    v2_walls_object o = {0};
+    map_probe p;
+    bool first;
+    bool met;
+    int x;
+    int y;
+    int at_x = 0;
+    int at_y = 0;
+
+    if (!g_enhanced || !v2r_running(r) || index >= OBJECT_SLOT_COUNT) {
+        return false;
+    }
+    s = &g_slots[index];
+    v2r_untimed_begin(r);
+    o.kind = o_rd8(r, fields + F_KIND);
+    o.width = o_rd8(r, fields + F_WIDTH);
+    o.height = o_rd8(r, fields + F_HEIGHT);
+    if (o.kind == 2 && o.width == 1 && o.height == 1) {
+        o.number = o_rd16(r, fields + F_NUMBER);
+        o.speed = o_rd8(r, fields + F_SPEED);
+        o.health_max = o_rd8(r, fields + F_HEALTH_MAX);
+        o.immune = o_rd8(r, fields + F_IMMUNE) != 0;
+        o.dying = o_rd8(r, fields + F_DYING) != 0;
+        o.stays = o_rd8(r, fields + F_STAYS) != 0;
+        o.flag_a8 = o_rd8(r, fields + F_FLAG_A8) != 0;
+        o.flag_b4 = o_rd8(r, fields + F_FLAG_B4) != 0;
+    }
+    if (o.kind != 2 || o.width != 1 || o.height != 1 || !v2_walls_enemy_shot(&o) ||
+        (int16_t)v2r_peek16(r, V_SCREEN_X) > 0x7CF) { /* (or on the second screen) */
+        v2r_untimed_end(r);
+        v2_walls_track_reset(&s->shot);
+        return false;
+    }
+    /* Its centre in the map: its place is in the sprites' coordinates (the screen's from 16). */
+    x = (int16_t)v2r_peek16(r, V_SCREEN_X) - 8 + (int16_t)v2r_peek16(r, V_SCENERY_X);
+    y = (int16_t)v2r_peek16(r, V_SCREEN_Y) - 8 + (int16_t)v2r_peek16(r, V_SCENERY_Y);
+    p.r = r;
+    p.width = v2r_peek16(r, V_MAP_WIDTH);
+    p.height = v2r_peek16(r, V_MAP_HEIGHT);
+    first = !s->shot.known;
+    met = v2_walls_track_step(&s->shot, x, y, map_wall, &p, &at_x, &at_y);
+    if (first) {
+        V2_LOGD("walls", "slot %u: type $%02X of scene %u is an enemy's shot, at %d, %d%s",
+                (unsigned)index, o_rd16(r, fields - SLOT_FIELDS + SLOT_TYPE), v2r_peek16(r, V_STAGE),
+                x, y, s->shot.inside ? " in a wall" : "");
+    }
+    if (met) {
+        s->stopped = true;
+        V2_LOGD("walls", "slot %u: type $%02X meets a wall at %d, %d: it ends", (unsigned)index,
+                o_rd16(r, fields - SLOT_FIELDS + SLOT_TYPE), at_x, at_y);
+    }
+    v2r_untimed_end(r);
+    return met;
+}
+
+bool gameplay_block_object(v2r_ctx *r, uint32_t fields)
+{
+    bool block;
+
+    if (!g_enhanced || !g_blocks_for_yuko || !v2r_running(r)) {
+        return false;
+    }
+    v2r_untimed_begin(r);
+    block = o_rd8(r, fields + F_FLAG_B4) != 0;
+    v2r_untimed_end(r);
+    return block;
+}
+
+bool gameplay_block_wall(v2r_ctx *r, uint16_t x, uint16_t y)
+{
+    if (!g_enhanced || !g_blocks_for_yuko || g_blocks.count == 0 || !v2r_running(r)) {
+        return false;
+    }
+    return v2_walls_blocks_at(&g_blocks, (int16_t)(uint16_t)(x + v2r_peek16(r, V_SCENERY_X)),
+                              (int16_t)(uint16_t)(y + v2r_peek16(r, V_SCENERY_Y)));
+}
+
+/*
  * The camera. Its own reads and writes of the game's variables take no time:
  * they are the program's, not the game's.
  */
@@ -678,6 +854,9 @@ bool gameplay_act_frame(v2r_ctx *r)
     }
     g_on_enemy_before = g_on_enemy;
     g_on_enemy = false;
+    if (g_enhanced) {
+        blocks_note(r);
+    }
     if (!g_view.changed) {
         g_view.slid = false;
         return false;
