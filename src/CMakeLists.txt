@@ -256,15 +256,18 @@ set(V2_FRONTEND_SOURCES
 foreach(target valis2 valis2_dev)
     set(rc_sources "")
     if(WIN32 AND CMAKE_RC_COMPILER)
-        # The version information shown in the file's properties.
+        # The program's icon and the version information shown in the file's properties.
         set(V2_RC_NAME ${target})
         if(target STREQUAL "valis2")
             set(V2_RC_DESCRIPTION "Valis II (Sharp X68000), native recompilation")
         else()
             set(V2_RC_DESCRIPTION "Valis II (Sharp X68000), native recompilation: developer build")
         endif()
-        configure_file(frontend/version.rc.in "${PROJECT_BINARY_DIR}/generated/${target}.rc" @ONLY)
+        set(V2_RC_ICON "${PROJECT_SOURCE_DIR}/artwork/icon.ico")
+        configure_file(frontend/resources.rc.in "${PROJECT_BINARY_DIR}/generated/${target}.rc" @ONLY)
         set(rc_sources "${PROJECT_BINARY_DIR}/generated/${target}.rc")
+        # The resource compiler reads the icon: compile again when it changes.
+        set_source_files_properties("${rc_sources}" PROPERTIES OBJECT_DEPENDS "${V2_RC_ICON}")
     endif()
     add_executable(${target} ${V2_FRONTEND_SOURCES} ${rc_sources})
     target_link_libraries(${target} PRIVATE v2_app v2_hle v2_video v2_sound v2_font v2_game

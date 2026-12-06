@@ -63,6 +63,12 @@ The executables and `SDL3.dll` are written to `build/release/bin/`. Use the
 `debug` preset for a debug build. The unit tests need no game data. `valis2`
 is a windowed program (no console); `valis2_dev` is a console program.
 
+Both executables carry the program's icon (`artwork/icon.ico`) and their
+version information as Windows resources (`src/frontend/resources.rc.in`). The
+icon is the first of the file: SDL gives it to the window too (title bar,
+taskbar), the program sets none itself. The icon holds a single 256 × 256
+picture, which Windows scales down for the smaller sizes.
+
 The build takes these locations from CMake cache variables (`-DNAME=VALUE`):
 
 | Variable | Default | What it is |

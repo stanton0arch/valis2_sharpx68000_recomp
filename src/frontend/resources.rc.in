@@ -1,6 +1,11 @@
-/* Version information of the Windows executables (shown in the file's properties). */
+/* Resources of the Windows executables: their icon and their version information. */
 #include <winver.h>
 
+/* The program's icon, shown by the file explorer; being the first icon of the file, SDL also
+   gives it to the window (title bar, taskbar). */
+1 ICON "@V2_RC_ICON@"
+
+/* The version information, shown in the file's properties. */
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
 PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0

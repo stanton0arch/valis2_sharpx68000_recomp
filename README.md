@@ -78,7 +78,8 @@ Windows 10 or 11, 64-bit. Linux and macOS are not supported yet.
 | `third_party/ymfm/` | a clone of [ymfm](https://github.com/aaronsgiles/ymfm) |
 | `third_party/bdf/` | the Shinonome bitmap fonts (BDF files; `shnmk16.bdf`, `shnm8x16r.bdf` and `shnm8x16a.bdf` are the ones used) |
 
-The start menu's picture comes with the repository (`artwork/title.png`).
+The start menu's picture and the program's icon come with the repository
+(`artwork/title.png`, `artwork/icon.ico`).
 The disk images, the patch and the picture can be taken from elsewhere with
 `-DV2_ROM_DIR=...`, `-DV2_TRANSLATION_PATCH=...` and `-DV2_MENU_PICTURE=...`
 (a PNG, with transparency) on the first command below.
@@ -110,6 +111,7 @@ options of the developer executable `valis2_dev`, the unit tests): see
   menu (`artwork/title.png`), belong to their rights holders. This project is
   unofficial and contains none of the game's code, pictures or sounds; only a
   French translation of its texts (`lang/fr/`).
+- The program's icon (`artwork/icon.ico`) was drawn for this project.
 - The English translation patch by M.I.J.E.T. (2009): the source of the English
   texts, scripts and subtitles, and of the French translation made from them.
 - [SDL3](https://libsdl.org) (zlib licence): window, rendering, input and audio
