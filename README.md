@@ -48,7 +48,9 @@ floppy disks.
     action;
   - enemy shots stopped by the walls (the heroine's still go through);
   - the breakable blocks of act 3 walked on and run into like the rest of
-    the scenery, without a lift or a slowdown.
+    the scenery, without a lift or a slowdown;
+  - the small laser-firing flyers of act 5 downed in three strikes, and
+    safe to land and stand on.
 - **Tutorial** in the in-game menu: what the status bar, the jewels, the
   magics, the weapons, the suits and the items are for, shown with the game's
   own pictures; the weapons, magics and suits not found yet stay hidden.

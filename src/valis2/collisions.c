@@ -13,7 +13,9 @@
  * place, less for her body (12 to 20 dots across, 18 to 48 down).
  * With the enhanced gameplay, the enemies are ground only from above, and
  * the blocks of act 3 (flag B4) are walls of the map instead of solid
- * objects (gameplay.h).
+ * objects (gameplay.h); the small flyers of act 5 that fire lasers fall at
+ * their third strike, and neither they nor their lasers hurt Yuko as she
+ * comes onto them from above (strikes.h).
  */
 #include "valis2/scenery.h"
 
@@ -445,8 +447,13 @@ void object_touches_yuko(v2r_ctx *r)
     }
     if (rd16(r, V_MAGIC_SHIELD) == 0 && rd16(r, V_MAGIC_BLAST) == 0 &&
         (rd16(r, V_SWORD_OUT) == 0 || rd16(r, V_SWORD_HITS) == 0)) {
-        const uint8_t strength = o_rd8(r, fields + F_HEALTH_MAX);
+        uint8_t strength;
 
+        if (gameplay_enemy_harmless(r, fields, b.top)) {
+            wr16(r, V_HIT_BY_YUKO, 0); /* enhanced: she comes onto it from above */
+            return;
+        }
+        strength = o_rd8(r, fields + F_HEALTH_MAX);
         wr16(r, V_YUKO_HURT, 0xFF);
         wr16(r, V_DAMAGE, (uint16_t)(rd16(r, V_DAMAGE) + 1u));
         wr16(r, V_HIT_BY_YUKO, 0);
@@ -462,18 +469,21 @@ void object_touches_yuko(v2r_ctx *r)
         wr16(r, fields + F_HEALTH, health);
         if (rd16(r, V_MAGIC_BLAST) != 0) {
             wr16(r, fields + F_HEALTH, 0xFFFF);
+        } else {
+            gameplay_enemy_struck(r, fields, 0); /* enhanced: a flyer's strikes */
         }
     }
 }
 
 /*
- * A shot (V_SHOT_X, V_SHOT_Y, V_SHOT_STRENGTH) against the object's box
- * D2-D5: a hit takes the strength off its health (an object of flag B4
- * only by weapon 4), and leaves the strength left over ($FFFF: spent).
- * A0 is left on the object's fields after a hit.
+ * A shot (V_SHOT_X, V_SHOT_Y, V_SHOT_STRENGTH; its entry of the table at
+ * A0) against the object's box D2-D5: a hit takes the strength off its
+ * health (an object of flag B4 only by weapon 4), and leaves the strength
+ * left over ($FFFF: spent). A0 is left on the object's fields after a hit.
  */
 static void object_hit_by_shot(v2r_ctx *r)
 {
+    const uint32_t shot = v2r_a(r, 0); /* the shot's entry in the table */
     const uint16_t left = (uint16_t)v2r_d(r, 2);
     const uint16_t top = (uint16_t)v2r_d(r, 3);
     const uint16_t right = (uint16_t)v2r_d(r, 4);
@@ -507,6 +517,9 @@ static void object_hit_by_shot(v2r_ctx *r)
     before = rd16(r, fields + F_HEALTH);
     health = (uint16_t)(before - d6);
     wr16(r, fields + F_HEALTH, health);
+    if (d6 != 0) {
+        gameplay_enemy_struck(r, fields, shot); /* enhanced: a flyer's strikes */
+    }
     if ((int16_t)before < 0) {
         before = 0;
     }

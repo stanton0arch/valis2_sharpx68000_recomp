@@ -73,14 +73,21 @@ static void yuko_air_direction(v2r_ctx *r)
     }
 }
 
-/* The attack key held: the sword is out, and the action D0 becomes its stroke if it has one. */
+/*
+ * The attack key held: the sword is out, and the action D0 becomes its stroke
+ * if it has one. Whether it is held is told to the enhanced gameplay (its
+ * presses counted).
+ */
 static void yuko_stroke(v2r_ctx *r)
 {
     uint32_t stroke;
     uint16_t offset;
+    bool held;
 
     wr16(r, V_SWORD_OUT, 0);
-    if (rd16(r, V_ATTACK_KEY) == 0) {
+    held = rd16(r, V_ATTACK_KEY) != 0;
+    gameplay_attack_key(held);
+    if (!held) {
         return;
     }
     wr16(r, V_SWORD_OUT, 0xFF);

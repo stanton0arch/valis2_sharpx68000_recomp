@@ -4,6 +4,7 @@
  * ($08324E). A handler starts with A0 on the step's arguments and A1 on the
  * object's fields; most set a field from the first argument.
  */
+#include "valis2/gameplay.h"
 #include "valis2/objects.h"
 #include "valis2/scenery.h"
 
@@ -72,6 +73,7 @@ static uint32_t signed_byte(v2r_ctx *r, uint32_t at)
  * A free entry of the table of shots taken for the object running (one of
  * Yuko's shots): its number (the count left in the search; 0 for the last
  * entry, which then looks free), position and strength (by weapon and level).
+ * With the enhanced gameplay, the entry takes the stroke the shot comes from.
  */
 static void shot_take(v2r_ctx *r)
 {
@@ -93,6 +95,7 @@ static void shot_take(v2r_ctx *r)
         return; /* table full */
     }
     fields = fields_in_a1(r);
+    gameplay_shot_taken(fields, at); /* the entry of the shot's stroke (strikes.h) */
     o_wr16(r, fields + F_SHOT, count);
     o_wr16(r, at, count);
     o_wr16(r, at + 2, o_rd16(r, fields + F_X));
@@ -542,7 +545,10 @@ static void cmd_listed(v2r_ctx *r)
     o_wr16(r, at, number);
 }
 
-/* 37: an object spawned after this one (type, X and Y offsets), with its fields. */
+/*
+ * 37: an object spawned after this one (type, X and Y offsets), with its
+ * fields (and, with the enhanced gameplay, its strikes: gameplay.h).
+ */
 static void cmd_spawn_child(v2r_ctx *r)
 {
     const uint32_t from = args(r);
@@ -565,7 +571,9 @@ static void cmd_spawn_child(v2r_ctx *r)
     o_wr16(r, V_SPAWN_NUMBER, 0xFFFF);
     v2r_set_a(r, 1, fields - SLOT_FIELDS);
     o_wr32(r, V_SPAWN_PARENT, fields - SLOT_FIELDS);
+    gameplay_child_spawn(fields);
     object_spawn_after(r);
+    gameplay_child_spawn(0);
 }
 
 /* 38: the type of its remains. */

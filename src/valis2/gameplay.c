@@ -1,7 +1,7 @@
 ﻿/*
  * The program's choice of gameplay, Yuko's body in the air, the camera's
- * state, the flyers', how the enemies come into sight, the pace and the walls
- * (gameplay.h).
+ * state, the flyers', how the enemies come into sight, the pace, the walls
+ * and the strikes (gameplay.h).
  */
 #include "valis2/gameplay.h"
 
@@ -10,6 +10,7 @@
 #include "base/log.h"
 #include "valis2/appear.h"
 #include "valis2/flight.h"
+#include "valis2/strikes.h"
 #include "valis2/walls.h"
 #include "valis2/yuko.h"
 
@@ -19,7 +20,9 @@ enum {
     YUKO_SCRIPTS = 0x0ACAD6 + 0x200, /* the bank of types 1-$1E: offsets (low byte first), scripts */
     JUMP_STEPS = 64,                 /* steps of its script read at most (the game's have 50) */
     JUMP_STEP_SIZE = 16,
-    DIRECTION_WORDS = 64 /* the game's 32 steps of direction (V_DIRECTIONS) */
+    DIRECTION_WORDS = 64, /* the game's 32 steps of direction (V_DIRECTIONS) */
+    SHOTS = 200,          /* the entries of the table of Yuko's shots (V_SHOTS) */
+    SHOT_SIZE = 8
 };
 
 static bool g_enhanced;
@@ -30,7 +33,8 @@ static bool g_on_enemy_before; /* in the frame before */
 
 /*
  * The objects, one a slot: a flyer's flight, how an enemy came into sight
- * (appear.h), an enemy's shot's way (walls.h).
+ * (appear.h), an enemy's shot's way (walls.h), the strikes an enemy took
+ * (strikes.h).
  */
 typedef struct slot_state {
     v2_flight flight;
@@ -44,10 +48,16 @@ typedef struct slot_state {
     uint8_t fade;         /* the frame of its fade in, 0 without one */
     v2_walls_track shot;  /* an enemy's shot: its way */
     bool stopped;         /* an enemy's shot that met a wall: it ends, neither drawn nor tested */
+    v2_strikes strikes;   /* the strikes it took */
+    uint32_t stroke;      /* the stroke of Yuko's it comes from (one of her shots) */
 } slot_state;
 
 static slot_state g_slots[OBJECT_SLOT_COUNT];
 static bool g_map_spawning;     /* the objects spawned now come from the map */
+static uint32_t g_spawn_parent = OBJECT_SLOT_COUNT; /* the slot of their parent, or none */
+static uint32_t g_stroke;              /* Yuko's strokes (presses of the attack) counted */
+static bool g_attack_held;             /* the attack key held as her last action was chosen */
+static uint32_t g_shot_strokes[SHOTS]; /* the stroke of each entry of the table of shots */
 static v2_sprite_alpha g_alpha; /* the opacity of the sprites of the enemies fading in */
 static unsigned g_full_pace;    /* the boss's scene last told to be made at full pace, 0 none */
 static v2_walls_blocks g_blocks; /* the blocks of the act that are walls, as the act's frame started */
@@ -67,6 +77,8 @@ static void slot_forget(slot_state *s)
     s->fade = 0;
     v2_walls_track_reset(&s->shot);
     s->stopped = false;
+    v2_strikes_reset(&s->strikes);
+    s->stroke = 0;
 }
 
 static void slots_forget(void)
@@ -74,6 +86,9 @@ static void slots_forget(void)
     for (size_t i = 0; i < OBJECT_SLOT_COUNT; ++i) {
         slot_forget(&g_slots[i]);
     }
+    g_stroke = 0;
+    g_attack_held = false;
+    memset(g_shot_strokes, 0, sizeof g_shot_strokes);
     memset(&g_alpha, 0, sizeof g_alpha);
     memset(g_alpha.alpha, V2_SPRITE_OPAQUE, sizeof g_alpha.alpha);
     v2_walls_blocks_clear(&g_blocks);
@@ -137,11 +152,12 @@ const v2_sprite_alpha *v2_gameplay_sprite_alpha(void)
 }
 
 enum {
-    STATE_VERSION = 5,   /* the enemies' shots' ways added */
-    STATE_NO_SHOTS = 4,  /* still read: the shots start their ways again */
-    STATE_NO_SHAPE = 3,  /* still read: a jump under way goes on as a low one */
-    STATE_NO_ENTRY = 2,  /* still read: the flyers are taken as in sight, the enemies as come */
-    STATE_NO_FLYERS = 1  /* still read: the flyers start again */
+    STATE_VERSION = 6,    /* the enemies' strikes added */
+    STATE_NO_STRIKES = 5, /* still read: the enemies have taken no strike yet */
+    STATE_NO_SHOTS = 4,   /* still read: the shots start their ways again */
+    STATE_NO_SHAPE = 3,   /* still read: a jump under way goes on as a low one */
+    STATE_NO_ENTRY = 2,   /* still read: the flyers are taken as in sight, the enemies as come */
+    STATE_NO_FLYERS = 1   /* still read: the flyers start again */
 };
 
 static void put_int(v2_blob *b, int value)
@@ -207,6 +223,16 @@ void v2_gameplay_save_state(v2_blob *b)
         put_int(b, s->shot.x);
         put_int(b, s->shot.y);
         v2_blob_bool(b, s->stopped);
+        v2_blob_u16(b, (uint16_t)s->strikes.count);
+        for (size_t k = 0; k < V2_STRIKES_FATAL; ++k) {
+            v2_blob_u32(b, s->strikes.strokes[k]);
+        }
+        v2_blob_u32(b, s->stroke);
+    }
+    v2_blob_u32(b, g_stroke);
+    v2_blob_bool(b, g_attack_held);
+    for (size_t i = 0; i < SHOTS; ++i) {
+        v2_blob_u32(b, g_shot_strokes[i]);
     }
 }
 
@@ -214,8 +240,8 @@ bool v2_gameplay_load_state(v2_blob_reader *r)
 {
     const unsigned version = v2_blob_get_u16(r);
 
-    if (version != STATE_VERSION && version != STATE_NO_SHOTS && version != STATE_NO_SHAPE &&
-        version != STATE_NO_ENTRY && version != STATE_NO_FLYERS) {
+    if (version != STATE_VERSION && version != STATE_NO_STRIKES && version != STATE_NO_SHOTS &&
+        version != STATE_NO_SHAPE && version != STATE_NO_ENTRY && version != STATE_NO_FLYERS) {
         return false;
     }
     g_body.airborne = v2_blob_get_bool(r);
@@ -277,12 +303,28 @@ bool v2_gameplay_load_state(v2_blob_reader *r)
         s->x = (int16_t)v2_blob_get_u16(r);
         s->y = (int16_t)v2_blob_get_u16(r);
         s->fade = (uint8_t)v2_blob_get_u16(r);
-        if (version == STATE_VERSION) {
+        if (version >= STATE_NO_STRIKES) {
             s->shot.known = v2_blob_get_bool(r);
             s->shot.inside = v2_blob_get_bool(r);
             s->shot.x = get_int(r);
             s->shot.y = get_int(r);
             s->stopped = v2_blob_get_bool(r);
+        }
+        if (version == STATE_VERSION) {
+            const unsigned count = v2_blob_get_u16(r);
+
+            s->strikes.count = count < V2_STRIKES_FATAL ? count : V2_STRIKES_FATAL;
+            for (size_t k = 0; k < V2_STRIKES_FATAL; ++k) {
+                s->strikes.strokes[k] = v2_blob_get_u32(r);
+            }
+            s->stroke = v2_blob_get_u32(r);
+        }
+    }
+    if (version == STATE_VERSION) {
+        g_stroke = v2_blob_get_u32(r);
+        g_attack_held = v2_blob_get_bool(r);
+        for (size_t i = 0; i < SHOTS; ++i) {
+            g_shot_strokes[i] = v2_blob_get_u32(r);
         }
     }
     return !r->failed;
@@ -502,12 +544,43 @@ void gameplay_object_spawned(uint32_t slot)
     if (index < OBJECT_SLOT_COUNT) {
         slot_forget(&g_slots[index]);
         g_slots[index].from_map = g_map_spawning;
+        g_slots[index].stroke = g_stroke;
+        if (g_spawn_parent < OBJECT_SLOT_COUNT) {
+            g_slots[index].strikes = g_slots[g_spawn_parent].strikes;
+            g_slots[index].stroke = g_slots[g_spawn_parent].stroke;
+        }
     }
 }
 
 void gameplay_map_spawn(bool on)
 {
     g_map_spawning = on;
+}
+
+void gameplay_child_spawn(uint32_t fields)
+{
+    g_spawn_parent = fields != 0 ? slot_of(fields) : OBJECT_SLOT_COUNT;
+}
+
+void gameplay_attack_key(bool held)
+{
+    if (held && !g_attack_held) {
+        ++g_stroke;
+        if (g_stroke == 0) {
+            g_stroke = 1; /* (0: before any) */
+        }
+    }
+    g_attack_held = held;
+}
+
+void gameplay_shot_taken(uint32_t fields, uint32_t entry)
+{
+    const uint32_t index = slot_of(fields);
+    const uint32_t shot = (entry - V_SHOTS) / SHOT_SIZE;
+
+    if (index < OBJECT_SLOT_COUNT && entry >= V_SHOTS && shot < SHOTS) {
+        g_shot_strokes[shot] = g_slots[index].stroke;
+    }
 }
 
 /*
@@ -832,6 +905,78 @@ bool gameplay_block_wall(v2r_ctx *r, uint16_t x, uint16_t y)
     }
     return v2_walls_blocks_at(&g_blocks, (int16_t)(uint16_t)(x + v2r_peek16(r, V_SCENERY_X)),
                               (int16_t)(uint16_t)(y + v2r_peek16(r, V_SCENERY_Y)));
+}
+
+/*
+ * The strikes (strikes.h). The reads of the game's variables and of its
+ * objects, and the write of a flyer's health, take no time: they are the
+ * program's, not the game's.
+ */
+
+/* What the enemy (fields at FIELDS) is to the strikes in the scene; its type in *TYPE. */
+static v2_strikes_kind strikes_kind(v2r_ctx *r, uint32_t fields, unsigned stage, uint16_t *type)
+{
+    v2r_untimed_begin(r);
+    *type = o_rd16(r, fields - SLOT_FIELDS + SLOT_TYPE);
+    v2r_untimed_end(r);
+    return v2_strikes_kind_of(stage, *type);
+}
+
+void gameplay_enemy_struck(v2r_ctx *r, uint32_t fields, uint32_t shot)
+{
+    const uint32_t index = slot_of(fields);
+    const uint32_t entry = (shot - V_SHOTS) / SHOT_SIZE;
+    const char *way = shot != 0 ? "a shot" : "the sword";
+    uint32_t stroke = g_stroke;
+    unsigned stage;
+    uint16_t type;
+    v2_strikes *s;
+
+    if (!g_enhanced || !v2r_running(r) || index >= OBJECT_SLOT_COUNT) {
+        return;
+    }
+    stage = v2r_peek16(r, V_STAGE);
+    if (!v2_strikes_stage(stage) || strikes_kind(r, fields, stage, &type) != V2_STRIKES_FLYER) {
+        return;
+    }
+    if (shot != 0 && shot >= V_SHOTS && entry < SHOTS) {
+        stroke = g_shot_strokes[entry];
+    }
+    s = &g_slots[index].strikes;
+    if (!v2_strikes_hit(s, stroke)) {
+        return; /* (that stroke has struck it already: the game's hit alone) */
+    }
+    if (!v2_strikes_fatal(s)) {
+        V2_LOGD("strikes", "slot %u: type $%02X struck by %s of stroke %u: strike %u of %u",
+                (unsigned)index, type, way, (unsigned)stroke, s->count, (unsigned)V2_STRIKES_FATAL);
+        return;
+    }
+    V2_LOGD("strikes", "slot %u: type $%02X struck by %s of stroke %u: strike %u, it falls",
+            (unsigned)index, type, way, (unsigned)stroke, s->count);
+    v2r_untimed_begin(r);
+    o_wr16(r, fields + F_HEALTH, 0xFFFF);
+    v2r_untimed_end(r);
+}
+
+bool gameplay_enemy_harmless(v2r_ctx *r, uint32_t fields, uint16_t top)
+{
+    unsigned stage;
+    uint16_t type;
+    int depth;
+
+    if (!g_enhanced || !v2r_running(r) || v2r_peek16(r, V_GRAVITY) == 0) {
+        return false;
+    }
+    stage = v2r_peek16(r, V_STAGE);
+    depth = (int16_t)(uint16_t)(v2r_peek16(r, V_YUKO_Y) + 0x30u - top);
+    if (!v2_strikes_stage(stage) || depth <= 0 || depth > GAMEPLAY_ENEMY_TOP ||
+        !gameplay_enemy_may_carry() ||
+        strikes_kind(r, fields, stage, &type) == V2_STRIKES_NONE) {
+        return false;
+    }
+    V2_LOGD("strikes", "slot %u: type $%02X touches her feet (%d dots into its top): no hurt",
+            (unsigned)slot_of(fields), type, depth);
+    return true;
 }
 
 /*

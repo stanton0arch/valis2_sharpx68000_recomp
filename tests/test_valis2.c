@@ -7,7 +7,8 @@
  * And the model of the enhanced jumps (jump.h): their measures against the
  * game's (both its sets of scripts), their controls; the walls of the
  * enhanced gameplay (walls.h): which objects are enemies' shots, their ways
- * against the map and the blocks of act 3.
+ * against the map and the blocks of act 3; the flyers of act 5 that fall at
+ * their third strike (strikes.h).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,6 +25,7 @@
 #include "valis2/jump.h"
 #include "valis2/opening_parts.h"
 #include "valis2/scenery.h"
+#include "valis2/strikes.h"
 #include "valis2/title_music.h"
 #include "valis2/valis2.h"
 #include "valis2/visual.h"
@@ -923,6 +925,54 @@ static void test_walls(void)
     }
 }
 
+/* The flyers of act 5 that fall at their third strike (strikes.h). */
+static void test_strikes(void)
+{
+    v2_strikes s;
+
+    /* The flyers and their lasers, in scenes 13 and 14 only. */
+    for (unsigned type = 0x32; type <= 0x35; ++type) {
+        CHECK(v2_strikes_kind_of(13, type) == V2_STRIKES_FLYER);
+        CHECK(v2_strikes_kind_of(14, type) == V2_STRIKES_FLYER);
+        CHECK(v2_strikes_kind_of(16, type) == V2_STRIKES_NONE);
+        CHECK(v2_strikes_kind_of(12, type) == V2_STRIKES_NONE);
+    }
+    CHECK(v2_strikes_kind_of(13, 0x51) == V2_STRIKES_LASER);
+    CHECK(v2_strikes_kind_of(14, 0x51) == V2_STRIKES_LASER);
+    CHECK(v2_strikes_kind_of(13, 0x31) == V2_STRIKES_NONE);
+    CHECK(v2_strikes_kind_of(13, 0x36) == V2_STRIKES_NONE);
+    CHECK(v2_strikes_kind_of(13, 0x50) == V2_STRIKES_NONE);
+    CHECK(v2_strikes_kind_of(2, 0x51) == V2_STRIKES_NONE);
+    CHECK(v2_strikes_stage(13) && v2_strikes_stage(14));
+    CHECK(!v2_strikes_stage(12) && !v2_strikes_stage(15) && !v2_strikes_stage(0));
+
+    /* A stroke counts once, whatever hits with it; the third falls. */
+    v2_strikes_reset(&s);
+    CHECK(s.count == 0 && !v2_strikes_fatal(&s));
+    CHECK(v2_strikes_hit(&s, 7));
+    CHECK(!v2_strikes_hit(&s, 7)); /* the sword held in it, or the stroke's shot */
+    CHECK(!v2_strikes_hit(&s, 7));
+    CHECK(s.count == 1 && !v2_strikes_fatal(&s));
+    CHECK(v2_strikes_hit(&s, 9));
+    CHECK(!v2_strikes_hit(&s, 7)); /* a shot of the first stroke, late */
+    CHECK(s.count == 2 && !v2_strikes_fatal(&s));
+    CHECK(v2_strikes_hit(&s, 10));
+    CHECK(s.count == 3 && v2_strikes_fatal(&s));
+    CHECK(!v2_strikes_hit(&s, 11)); /* fallen: none more */
+    CHECK(s.count == V2_STRIKES_FATAL);
+
+    /* A child taken from its parent goes on from its strikes. */
+    {
+        v2_strikes child;
+
+        v2_strikes_reset(&s);
+        CHECK(v2_strikes_hit(&s, 1) && v2_strikes_hit(&s, 2));
+        child = s;
+        CHECK(!v2_strikes_hit(&child, 2));
+        CHECK(v2_strikes_hit(&child, 3) && v2_strikes_fatal(&child));
+    }
+}
+
 /* The reads of a direction held (or of none) the music mode goes to another song at. */
 static unsigned music_mode_moves(v2_music_mode_held *held, uint32_t way, unsigned reads,
                                  unsigned *first, unsigned *last)
@@ -1474,6 +1524,7 @@ void test_valis2(void)
     test_flight();
     test_appear();
     test_walls();
+    test_strikes();
     test_music_mode();
     test_title_music();
     test_facts();

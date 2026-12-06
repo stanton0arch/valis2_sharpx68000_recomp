@@ -13,6 +13,9 @@
  *    into one whose top is at her feet, no longer throws her up and back (it
  *    hurts her as in the game, unless her sword hits first). The platforms
  *    (objects of flag A8) stay as the game has them;
+ *  - the small flyers of act 5 that fire lasers (strikes.h): they fall at
+ *    their third strike, and neither they nor their lasers hurt Yuko as she
+ *    comes down onto them or stands on them;
  *  - the walls (walls.h): an enemy's shot ends as it meets one (Yuko's go on
  *    through them, as in the game); the blocks of act 3 that the explosive
  *    breaks (flag B4) are walls of the map for her, no longer solid objects
@@ -38,10 +41,11 @@
  * her move, her script's steps, the solid objects, the act's frame: no
  * slowdown while she is in the air, nor while the camera slides, nor in a
  * boss's scene; her hurt and the items, for the gauge; an enemy's frame, the
- * objects found on the map; her tests of the map, for the blocks), only while
- * they run in place of the translated code and, for Yuko and the camera, only
- * in the scenes with a gravity: compared with the translated code, and in the
- * scenes where Yuko floats, she plays as the game makes her.
+ * objects found on the map; her tests of the map, for the blocks; her
+ * attack key, her shots, their hits and an enemy's touch, for the flyers), only
+ * while they run in place of the translated code and, for Yuko and the
+ * camera, only in the scenes with a gravity: compared with the translated
+ * code, and in the scenes where Yuko floats, she plays as the game makes her.
  *
  * The setting, Yuko's body, the camera's state, the flyers', the enemies' and
  * their shots' are kept by the program beside the machine, as the phase
@@ -112,11 +116,55 @@ void gameplay_reset(void);
  */
 void gameplay_enemy_moved(v2r_ctx *r, uint32_t fields);
 
-/* An object put in the slot at SLOT: a flight of its own, come from the map or not. */
+/*
+ * An object put in the slot at SLOT: a flight of its own, come from the map
+ * or not; the strikes of its parent (gameplay_child_spawn) or none; the
+ * stroke of Yuko's it comes from (strikes.h): its parent's, else her last
+ * (her shots are spawned during their stroke).
+ */
 void gameplay_object_spawned(uint32_t slot);
 
 /* The objects spawned from gameplay_map_spawn(true) to (false) come from the map of the scene. */
 void gameplay_map_spawn(bool on);
+
+/*
+ * The objects spawned from gameplay_child_spawn(FIELDS) to
+ * gameplay_child_spawn(0) are children of the object whose fields are at
+ * FIELDS: they take its strikes and its stroke (strikes.h).
+ */
+void gameplay_child_spawn(uint32_t fields);
+
+/*
+ * Whether the attack key is HELD as Yuko's action of the frame is chosen: a
+ * new press is a new stroke (strikes.h).
+ */
+void gameplay_attack_key(bool held);
+
+/*
+ * The object whose fields are at FIELDS (one of Yuko's shots) has taken the
+ * entry at ENTRY of the table of shots: the entry is of its stroke.
+ */
+void gameplay_shot_taken(uint32_t fields, uint32_t entry);
+
+/*
+ * An enemy (fields at FIELDS) hurt by a hit of Yuko's: the shot of the entry
+ * at SHOT of the table of shots, else (SHOT 0) her sword or a magic by touch,
+ * of her last stroke. When the enhanced gameplay is chosen and the rewrites
+ * run, and it is one of the flyers that fall at their third strike
+ * (strikes.h): the strike counted, and its health spent ($FFFF) at that one.
+ * Its reads and its write take no time, and none is made otherwise.
+ */
+void gameplay_enemy_struck(v2r_ctx *r, uint32_t fields, uint32_t shot);
+
+/*
+ * True when the touch of an enemy (fields at FIELDS, its top at TOP on the
+ * screen) does not hurt Yuko: the enhanced gameplay moves her, it is one of
+ * the flyers of strikes.h or their lasers, and she comes down onto it or
+ * stands on it (her feet at most GAMEPLAY_ENEMY_TOP dots into its top, as an
+ * enemy may carry her: gameplay_enemy_may_carry). Its reads take no time, and
+ * none is made when the enhanced gameplay is not chosen.
+ */
+bool gameplay_enemy_harmless(v2r_ctx *r, uint32_t fields, uint16_t top);
 
 /*
  * True when the enemies come into sight as the enhanced gameplay has them
@@ -155,7 +203,7 @@ bool gameplay_enemy_kept(v2r_ctx *r, uint32_t fields);
 
 /*
  * An enemy's place of the frame is made (V_SCREEN_X, V_SCREEN_Y), just
- * before it is drawn: whether it comes into sight, and how.
+ * before it is drawn and tested: whether it comes into sight, and how.
  */
 void gameplay_enemy_placed(v2r_ctx *r, uint32_t fields);
 
