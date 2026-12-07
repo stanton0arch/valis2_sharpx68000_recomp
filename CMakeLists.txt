@@ -100,6 +100,7 @@ add_custom_target(valis2_package
             "-DV2_YMFM_DIR=${V2_YMFM_DIR}"
             "-DV2_TRANSLATION_PATCH=${V2_TRANSLATION_PATCH}"
             "-DV2_README=${PROJECT_SOURCE_DIR}/cmake/package_readme.txt"
+            "-DV2_LAUNCHER_FILE=${PROJECT_SOURCE_DIR}/recomplauncher.json"
             "-DV2_VERSION=${PROJECT_VERSION}"
             -P "${PROJECT_SOURCE_DIR}/cmake/package.cmake"
     DEPENDS valis2

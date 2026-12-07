@@ -107,9 +107,10 @@ makes `build/release/package/Valis2/`, a folder that runs from anywhere:
 `valis2.exe`, `SDL3.dll`, the disk images (`rom/`), the three Shinonome fonts
 the game's texts are drawn with (`fonts/`), the languages (`lang/`), the start
 menu's picture when there is one (`artwork/`), the licences of what it holds
-(`licenses/`) and a `README.txt` for the player (`cmake/package_readme.txt`:
+(`licenses/`), a `README.txt` for the player (`cmake/package_readme.txt`:
 the disk images the game needs in `rom/`, with the names, sizes, SHA-1 and
-SHA-256 of those the project was made with, and the folder's files). It
+SHA-256 of those the project was made with, and the folder's files) and
+RecompLauncher's `recomplauncher.json` (see [RecompLauncher](#recomplauncher)). It
 needs, at build time, the disk images in `rom/` (the native code and the
 languages are made from them), the English translation patch for English (see
 [Languages](#languages)) and the packages of `third_party/` (the fonts from
@@ -123,7 +124,8 @@ cmake --build --preset release --target valis2_release
 then makes the release archive, `build/release/Valis2-<platform>-<version>.zip`
 (`Valis2-win-x64-1.2.0.zip` for this version on 64-bit Windows), from that
 folder (`cmake/release.cmake`): a `Valis2/` folder with only `valis2.exe`,
-`SDL3.dll`, `README.txt`, `fonts/`, `lang/`, `artwork/` and `licenses/`, and
+`SDL3.dll`, `README.txt`, `recomplauncher.json`, `fonts/`, `lang/`, `artwork/`
+and `licenses/`, and
 a `rom/` folder that holds nothing but a note on what to put there. Neither the
 disk images nor what the player made in the folder (`save/`, the log) go in;
 the archive is refused if a disk image is found in it.
@@ -156,6 +158,10 @@ launcher's repository, and its JSON schema,
   launcher writes them.
 - The game neither updates itself nor goes on the network: nothing has to be
   turned off when the launcher starts it (`RECOMPLAUNCHER=1`).
+
+The launcher reads the file of each release, never the repository's: the
+folder ready to play and the release archive carry it beside `valis2.exe`
+(above).
 
 ## Extracting the disk images
 
@@ -1270,6 +1276,7 @@ only some layers (`t` text, `g` graphics, `s` sprites, `b` BG).
 | `tools/common/` | Shared by the tools: running another program |
 | `tests/` | Unit tests; `tests/cpu/` holds the sources of the 68000 test programs |
 | `cmake/` | The making of the folder ready to play, and its README |
+| `recomplauncher.json` | How RecompLauncher sets the game up, copied into the folder ready to play |
 | `third_party/` | Locally provided third-party packages (not versioned) |
 
 The third-party components and their licences are listed in

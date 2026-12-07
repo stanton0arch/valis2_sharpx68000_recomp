@@ -1,12 +1,12 @@
 # Makes the folder ready to play (the valis2_package target runs it with cmake -P): the game,
 # SDL3.dll, the disk images, the fonts, the languages, the start menu's picture (V2_ARTWORK_FILE,
-# when given), the licences and a README. The release archive (release.cmake) is this folder
-# without the disk images.
+# when given), the licences, a README and RecompLauncher's manifest (V2_LAUNCHER_FILE). The
+# release archive (release.cmake) is this folder without the disk images.
 #
 # What the player made there (save/, the log) is kept from one making to the next.
 
 foreach(var V2_PACKAGE_DIR V2_EXE V2_ROM_DIR V2_FONT_DIR V2_LANG_DIR V2_SDL3_DIR V2_YMFM_DIR
-        V2_README V2_VERSION)
+        V2_README V2_LAUNCHER_FILE V2_VERSION)
     if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
         message(FATAL_ERROR "package.cmake: ${var} is not given")
     endif()
@@ -35,7 +35,7 @@ foreach(old rom fonts lang artwork licenses)
     file(REMOVE_RECURSE "${V2_PACKAGE_DIR}/${old}")
 endforeach()
 file(REMOVE "${V2_PACKAGE_DIR}/valis2.exe" "${V2_PACKAGE_DIR}/SDL3.dll"
-     "${V2_PACKAGE_DIR}/README.txt")
+     "${V2_PACKAGE_DIR}/README.txt" "${V2_PACKAGE_DIR}/recomplauncher.json")
 file(MAKE_DIRECTORY "${V2_PACKAGE_DIR}")
 
 # The game and the library beside it.
@@ -122,4 +122,10 @@ endif()
 file(WRITE "${licenses}/README.txt" "${list_text}")
 
 configure_file("${V2_README}" "${V2_PACKAGE_DIR}/README.txt" @ONLY NEWLINE_STYLE CRLF)
+
+# How RecompLauncher sets the game up, beside the program as the launcher looks for it.
+if(NOT EXISTS "${V2_LAUNCHER_FILE}")
+    message(FATAL_ERROR "${V2_LAUNCHER_FILE} is missing")
+endif()
+file(COPY_FILE "${V2_LAUNCHER_FILE}" "${V2_PACKAGE_DIR}/recomplauncher.json")
 message(STATUS "Folder ready to play: ${V2_PACKAGE_DIR}")

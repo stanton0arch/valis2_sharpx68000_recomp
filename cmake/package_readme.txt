@@ -60,3 +60,6 @@ Files
   fonts/, lang/     the fonts and the languages of the game's texts
   artwork/          the picture of the start menu
   licenses/         the licences and credits of what the folder holds
+  recomplauncher.json
+                    how RecompLauncher sets the game up (it puts the disk
+                    images in rom\ itself)
