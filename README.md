@@ -1,5 +1,7 @@
 # Valis II X68000 Recomp
 
+Trailer : https://www.youtube.com/watch?v=_N1NzVcw9J0
+
 A native Windows version of *Mugen Senshi Valis II* (Telenet, 1989), as
 released on the Sharp X68000.
 
