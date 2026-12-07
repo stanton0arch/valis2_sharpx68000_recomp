@@ -67,7 +67,7 @@ floppy disks.
 
 Each version is on the
 [Releases page](https://github.com/stanton0arch/valis2_sharpx68000_recomp/releases)
-as `Valis2-win-x64-<version>.zip`, without the disk images: unzip it, put the
+as `Valis2-windows-x64-<version>.zip`, without the disk images: unzip it, put the
 five disk images of your own copy of the game in its `rom/` folder (their names
 and SHA-1 are listed under [What you need](#what-you-need)), then run
 `valis2.exe`. With [RecompLauncher](https://recomplauncher.com), its setup asks
@@ -126,7 +126,7 @@ from anywhere, its disk images in its own `rom/` folder; its `README.txt`
 names them, with their SHA-1 and SHA-256.
 
 `cmake --build --preset release --target valis2_release` then makes
-`build/release/Valis2-win-x64-<version>.zip`: the same folder without the disk
+`build/release/Valis2-windows-x64-<version>.zip`: the same folder without the disk
 images.
 
 ## Technical details

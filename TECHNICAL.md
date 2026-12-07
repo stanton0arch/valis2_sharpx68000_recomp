@@ -122,7 +122,7 @@ cmake --build --preset release --target valis2_release
 ```
 
 then makes the release archive, `build/release/Valis2-<platform>-<version>.zip`
-(`Valis2-win-x64-1.2.0.zip` for this version on 64-bit Windows), from that
+(`Valis2-windows-x64-1.2.1.zip` for this version on 64-bit Windows), from that
 folder (`cmake/release.cmake`): a `Valis2/` folder with only `valis2.exe`,
 `SDL3.dll`, `README.txt`, `recomplauncher.json`, `fonts/`, `lang/`, `artwork/`
 and `licenses/`, and

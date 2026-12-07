@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.29)
 
 project(valis2_recomp
-    VERSION 1.2.0
+    VERSION 1.2.1
     DESCRIPTION "Native recompilation of Valis II for the Sharp X68000"
     LANGUAGES C CXX)
 
@@ -119,7 +119,7 @@ endif()
 # The release archive (cmake --build --preset release --target valis2_release): the folder ready
 # to play without the disk images, Valis2-<platform>-<version>.zip in the build directory.
 if(WIN32)
-    set(V2_RELEASE_OS "win")
+    set(V2_RELEASE_OS "windows")
 elseif(APPLE)
     set(V2_RELEASE_OS "mac")
 else()
