@@ -71,7 +71,17 @@ Windows 10 or 11, 64-bit. Linux and macOS are not supported yet.
   libraries (from Visual Studio or its Build Tools, "Desktop development with
   C++"), CMake 3.29 or later, and Ninja, all in the `PATH`.
 - **The game**: the five disk images of *Mugen Senshi Valis II* for the
-  X68000, as DIM files, in `rom/`.
+  X68000, as DIM files, in `rom/` (the game finds each disk by what it holds,
+  whatever its name). The images the project was made and checked with:
+
+| Disk image | SHA-1 |
+|---|---|
+| `Mugen Senshi Valis II (1989)(Telenet)(Disk 1 of 5)(Disk A).dim` | `fa208a73a12a44e8dfeb5dfeb55feb670bdb07a4` |
+| `Mugen Senshi Valis II (1989)(Telenet)(Disk 2 of 5)(Disk B).dim` | `80bb57573970bcac0643ff3c63aa212ea976d5cb` |
+| `Mugen Senshi Valis II (1989)(Telenet)(Disk 3 of 5)(Disk C).dim` | `f35b293e71edde0fc9791a53052bbf1c3f51bd55` |
+| `Mugen Senshi Valis II (1989)(Telenet)(Disk 4 of 5)(Disk D).dim` | `771f6a34295dbc273d0780139dcac7f590dbbd67` |
+| `Mugen Senshi Valis II (1989)(Telenet)(Disk 5 of 5)(Disk E).dim` | `bf6161123907e756a671f791705e8a485e71dd42` |
+
 - **The English translation** (optional; without it there is no English, and
   the French status bar keeps the original labels): the IPS patch of the fan
   translation by M.I.J.E.T., named
@@ -100,7 +110,8 @@ cmake --build --preset release --target valis2_package
 
 The first build translates the game's code into C and takes a while. The game
 is then in `build/release/package/Valis2/`: run `valis2.exe`. That folder runs
-from anywhere, and its `README.txt` explains the menu and the controls.
+from anywhere, its disk images in its own `rom/` folder; its `README.txt`
+names them, with their SHA-1 and SHA-256.
 
 The folder holds the game's disk images and code translated from them: it is
 meant for whoever built it from their own disks, not to be distributed.

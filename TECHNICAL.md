@@ -104,7 +104,9 @@ makes `build/release/package/Valis2/`, a folder that runs from anywhere:
 `valis2.exe`, `SDL3.dll`, the disk images (`rom/`), the three Shinonome fonts
 the game's texts are drawn with (`fonts/`), the languages (`lang/`), the start
 menu's picture when there is one (`artwork/`), the licences of what it holds
-(`licenses/`) and a `README.txt` for the player. It
+(`licenses/`) and a `README.txt` for the player (`cmake/package_readme.txt`:
+the disk images the game needs in `rom/`, with the names, sizes, SHA-1 and
+SHA-256 of those the project was made with, and the folder's files). It
 needs, at build time, the disk images in `rom/` (the native code and the
 languages are made from them), the English translation patch for English (see
 [Languages](#languages)) and the packages of `third_party/` (the fonts from
