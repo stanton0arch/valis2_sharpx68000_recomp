@@ -1,7 +1,7 @@
 # Makes the folder ready to play (the valis2_package target runs it with cmake -P): the game,
 # SDL3.dll, the disk images, the fonts, the languages, the start menu's picture (V2_ARTWORK_FILE,
-# when given), the licences and a README. It holds the game's data and code translated from it:
-# it is for its maker's own use, never to be passed on.
+# when given), the licences and a README. The release archive (release.cmake) is this folder
+# without the disk images.
 #
 # What the player made there (save/, the log) is kept from one making to the next.
 
@@ -111,12 +111,13 @@ if(DEFINED V2_TRANSLATION_PATCH AND EXISTS "${V2_TRANSLATION_PATCH}")
     endif()
 endif()
 string(APPEND list_text
-       "- rom/ and the code of valis2.exe translated from it: the game Mugen Senshi Valis II "
-       "(Telenet, 1989), from its owner's own disk images; for that owner's use only\n")
+       "- the code of valis2.exe translated from the game's programs, lang/ja/ and the disk "
+       "images of rom/: the game Mugen Senshi Valis II (Telenet, 1989), belonging to its "
+       "rights holders\n")
 if(artwork_copied)
     string(APPEND list_text
            "- artwork/title.png: artwork of the game Mugen Senshi Valis II, belonging to its "
-           "rights holders; for the folder's owner's use only\n")
+           "rights holders\n")
 endif()
 file(WRITE "${licenses}/README.txt" "${list_text}")
 

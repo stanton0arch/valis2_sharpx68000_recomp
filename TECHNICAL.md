@@ -32,8 +32,11 @@ options of the developer executable. To build the game and play it, see
 
 ## Game data
 
-No game data is included or distributed. The programs read the original five
-floppy disk images (DIM or XDF), which must be supplied separately.
+The repository holds no game data. The programs read the original five floppy
+disk images (DIM or XDF), which must be supplied separately. The release
+archives hold none of them either, but their `valis2.exe` holds the native code
+translated from the game's programs, and their `lang/ja` and `lang/en` the
+texts the build wrote from the disk images and from the translation patch.
 
 The game also reads its texts from the X68000 character ROM, which is not part
 of the game either. `valis2` builds an equivalent image from free 16-dot
@@ -90,7 +93,7 @@ When the disk images are in the `rom` directory at build time (or in the
 directory given by the CMake variable `V2_ROM_DIR`), the build translates the
 game's programs into C with `valis2_recomp` and compiles them into `valis2`
 (see [Native code](#native-code)). The generated sources (`build/*/native/`)
-derive from the game's code: they are never versioned or distributed. Without
+derive from the game's code: they are never versioned. Without
 the images, or with `-DV2_NATIVE=OFF`, `valis2` has no native code and
 interprets the game.
 
@@ -113,9 +116,17 @@ languages are made from them), the English translation patch for English (see
 `third_party/bdf`, or `-DV2_FONT_DIR=<path>`). Making it again keeps what the
 player made there (`save/`, the log).
 
-The folder holds the game's data and the code translated from it: it is for
-the use of whoever made it from their own disk images, and is never to be
-distributed.
+```
+cmake --build --preset release --target valis2_release
+```
+
+then makes the release archive, `build/release/Valis2-<platform>-<version>.zip`
+(`Valis2-win-x64-1.2.0.zip` for this version on 64-bit Windows), from that
+folder (`cmake/release.cmake`): a `Valis2/` folder with only `valis2.exe`,
+`SDL3.dll`, `README.txt`, `fonts/`, `lang/`, `artwork/` and `licenses/`, and
+a `rom/` folder that holds nothing but a note on what to put there. Neither the
+disk images nor what the player made in the folder (`save/`, the log) go in;
+the archive is refused if a disk image is found in it.
 
 ## Extracting the disk images
 

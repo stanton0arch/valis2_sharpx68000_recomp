@@ -84,8 +84,7 @@ else()
 endif()
 
 # The folder ready to play, made locally from one's own disk images (cmake --build --preset
-# release --target valis2_package): never distributed, it holds the game's data and the code
-# translated from it.
+# release --target valis2_package): it holds the disk images and the code translated from them.
 set(V2_FONT_DIR "${PROJECT_SOURCE_DIR}/third_party/bdf"
     CACHE PATH "BDF fonts copied into the folder ready to play")
 set(V2_PACKAGE_DIR "${PROJECT_BINARY_DIR}/package/Valis2")
@@ -115,6 +114,33 @@ endif()
 if(TARGET valis2_artwork)
     add_dependencies(valis2_package valis2_artwork)
 endif()
+
+# The release archive (cmake --build --preset release --target valis2_release): the folder ready
+# to play without the disk images, Valis2-<platform>-<version>.zip in the build directory.
+if(WIN32)
+    set(V2_RELEASE_OS "win")
+elseif(APPLE)
+    set(V2_RELEASE_OS "mac")
+else()
+    set(V2_RELEASE_OS "linux")
+endif()
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" V2_RELEASE_ARCH)
+if(V2_RELEASE_ARCH MATCHES "^(amd64|x86_64|x64)$")
+    set(V2_RELEASE_ARCH "x64")
+elseif(V2_RELEASE_ARCH MATCHES "^(arm64|aarch64)$")
+    set(V2_RELEASE_ARCH "arm64")
+endif()
+set(V2_RELEASE_ZIP
+    "${PROJECT_BINARY_DIR}/Valis2-${V2_RELEASE_OS}-${V2_RELEASE_ARCH}-${PROJECT_VERSION}.zip")
+add_custom_target(valis2_release
+    COMMAND "${CMAKE_COMMAND}"
+            "-DV2_PACKAGE_DIR=${V2_PACKAGE_DIR}"
+            "-DV2_STAGE_DIR=${PROJECT_BINARY_DIR}/release_stage"
+            "-DV2_ZIP=${V2_RELEASE_ZIP}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/release.cmake"
+    COMMENT "Making the release archive"
+    VERBATIM)
+add_dependencies(valis2_release valis2_package)
 
 if(V2_BUILD_TESTS)
     enable_testing()

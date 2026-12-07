@@ -2,11 +2,8 @@ Valis II X68000 Recomp @V2_VERSION@
 ============================
 
 Mugen Senshi Valis II (Telenet, 1989), the Sharp X68000 version, recompiled
-to run natively on Windows.
-
-This folder was made from its owner's own disk images: it holds the game's
-data and code translated from it, for that owner's use only. Do not pass it
-on.
+to run natively on Windows. It runs from the disk images of your own copy of
+the game, in the rom folder (below).
 
 
 The disk images

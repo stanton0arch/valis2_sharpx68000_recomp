@@ -61,6 +61,15 @@ floppy disks.
 - **Music mode**, window or fullscreen, and the title screen's music on the
   start menu.
 
+## Download
+
+Each version is on the
+[Releases page](https://github.com/stanton0arch/valis2_sharpx68000_recomp/releases)
+as `Valis2-win-x64-<version>.zip`, without the disk images: unzip it, put the
+five disk images of your own copy of the game in its `rom/` folder (their names
+and SHA-1 are listed under [What you need](#what-you-need)), then run
+`valis2.exe`.
+
 ## Build
 
 Windows 10 or 11, 64-bit. Linux and macOS are not supported yet.
@@ -113,8 +122,9 @@ is then in `build/release/package/Valis2/`: run `valis2.exe`. That folder runs
 from anywhere, its disk images in its own `rom/` folder; its `README.txt`
 names them, with their SHA-1 and SHA-256.
 
-The folder holds the game's disk images and code translated from them: it is
-meant for whoever built it from their own disks, not to be distributed.
+`cmake --build --preset release --target valis2_release` then makes
+`build/release/Valis2-win-x64-<version>.zip`: the same folder without the disk
+images.
 
 ## Technical details
 
@@ -127,8 +137,8 @@ options of the developer executable `valis2_dev`, the unit tests): see
 
 - *Mugen Senshi Valis II* (Telenet, 1989) and its box art, shown on the start
   menu (`artwork/title.png`), belong to their rights holders. This project is
-  unofficial and contains none of the game's code, pictures or sounds; only a
-  French translation of its texts (`lang/fr/`).
+  unofficial; its repository contains none of the game's code, pictures or
+  sounds, only a French translation of its texts (`lang/fr/`).
 - The program's icon (`artwork/icon.ico`) was drawn for this project.
 - The English translation patch by M.I.J.E.T. (2009): the source of the English
   texts, scripts and subtitles, and of the French translation made from them.

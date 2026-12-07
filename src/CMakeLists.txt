@@ -183,7 +183,7 @@ add_library(v2_valis2 STATIC
 target_link_libraries(v2_valis2 PUBLIC v2_native v2_lang PRIVATE v2_options)
 
 # Native code of the game's programs, translated at build time from the disk
-# images by valis2_recomp (derived from the game's code: never distributed).
+# images by valis2_recomp (derived from the game's code: never versioned).
 # Without the images the executable has no native code and interprets the game.
 file(GLOB V2_DISK_IMAGES "${V2_ROM_DIR}/*.dim")
 if(V2_NATIVE AND V2_DISK_IMAGES)

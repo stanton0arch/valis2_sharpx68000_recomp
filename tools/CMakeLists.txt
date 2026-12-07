@@ -61,7 +61,7 @@ target_include_directories(valis2_lang PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(valis2_lang PRIVATE v2_lang v2_game v2_disk v2_formats v2_base v2_options)
 
 # The languages written next to the executable at build time when the disk images are
-# present (never distributed: they hold the game's texts and the translators' work).
+# present (never versioned: they hold the game's texts and the translators' work).
 set(V2_TRANSLATION_PATCH "${PROJECT_SOURCE_DIR}/docs/traduction/Mugen Senshi Valis II Jap-Eng Translation.ips"
     CACHE FILEPATH "English translation patch the English language is written from (IPS)")
 file(GLOB V2_LANG_IMAGES "${V2_ROM_DIR}/*.dim")
