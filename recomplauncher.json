@@ -1,0 +1,106 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Valis II X68000 Recomp",
+  "repo": "stanton0arch/valis2_sharpx68000_recomp",
+  "inputs": [
+    {
+      "id": "disc1",
+      "label": "Disc 1",
+      "help": "Disk 1 of 5 (Disk A) of Mugen Senshi Valis II for the Sharp X68000, a .dim floppy image.",
+      "role": "disc",
+      "formats": [{ "type": "file", "extensions": ["dim", "xdf"] }],
+      "dumps": [{ "name": "Japan", "size": 1261824, "crc32": "238b48ea" }],
+      "destination": "rom/disk1.dim"
+    },
+    {
+      "id": "disc2",
+      "label": "Disc 2",
+      "help": "Disk 2 of 5 (Disk B) of Mugen Senshi Valis II for the Sharp X68000, a .dim floppy image.",
+      "role": "disc",
+      "formats": [{ "type": "file", "extensions": ["dim", "xdf"] }],
+      "dumps": [{ "name": "Japan", "size": 1261824, "crc32": "fa666c44" }],
+      "destination": "rom/disk2.dim"
+    },
+    {
+      "id": "disc3",
+      "label": "Disc 3",
+      "help": "Disk 3 of 5 (Disk C) of Mugen Senshi Valis II for the Sharp X68000, a .dim floppy image.",
+      "role": "disc",
+      "formats": [{ "type": "file", "extensions": ["dim", "xdf"] }],
+      "dumps": [{ "name": "Japan", "size": 1261824, "crc32": "9f0cfa03" }],
+      "destination": "rom/disk3.dim"
+    },
+    {
+      "id": "disc4",
+      "label": "Disc 4",
+      "help": "Disk 4 of 5 (Disk D) of Mugen Senshi Valis II for the Sharp X68000, a .dim floppy image.",
+      "role": "disc",
+      "formats": [{ "type": "file", "extensions": ["dim", "xdf"] }],
+      "dumps": [{ "name": "Japan", "size": 1261824, "crc32": "76fcc576" }],
+      "destination": "rom/disk4.dim"
+    },
+    {
+      "id": "disc5",
+      "label": "Disc 5",
+      "help": "Disk 5 of 5 (Disk E) of Mugen Senshi Valis II for the Sharp X68000, a .dim floppy image.",
+      "role": "disc",
+      "formats": [{ "type": "file", "extensions": ["dim", "xdf"] }],
+      "dumps": [{ "name": "Japan", "size": 1261824, "crc32": "385b7ef7" }],
+      "destination": "rom/disk5.dim"
+    }
+  ],
+  "start": {
+    "program": ["valis2.exe"]
+  },
+  "saves": ["{install}/save"],
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{install}/save/settings.dat" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "display",
+      "label": "Display",
+      "help": "How the game opens. Alt+Enter or the game's Settings switch it while playing.",
+      "choices": [
+        { "label": "Window", "set": { "fullscreen": "\"off\"" } },
+        { "label": "Full screen", "set": { "fullscreen": "\"on\"" } }
+      ],
+      "defaults": { "fullscreen": "\"off\"" }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "help": "The music, the voices and the sound effects.",
+      "choices": [
+        { "label": "0%", "set": { "volume": "\"0\"" } },
+        { "label": "10%", "set": { "volume": "\"10\"" } },
+        { "label": "20%", "set": { "volume": "\"20\"" } },
+        { "label": "30%", "set": { "volume": "\"30\"" } },
+        { "label": "40%", "set": { "volume": "\"40\"" } },
+        { "label": "50%", "set": { "volume": "\"50\"" } },
+        { "label": "60%", "set": { "volume": "\"60\"" } },
+        { "label": "70%", "set": { "volume": "\"70\"" } },
+        { "label": "80%", "set": { "volume": "\"80\"" } },
+        { "label": "90%", "set": { "volume": "\"90\"" } },
+        { "label": "100%", "set": { "volume": "\"100\"" } }
+      ],
+      "defaults": { "volume": "\"100\"" }
+    }
+  ],
+  "folders": {
+    "saves": [{ "path": "{install}/save" }]
+  },
+  "actions": [
+    {
+      "id": "saves",
+      "label": "Open Saves Folder",
+      "help": "The settings and the games, a folder each.",
+      "open": "saves"
+    }
+  ]
+}

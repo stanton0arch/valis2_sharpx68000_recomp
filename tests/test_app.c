@@ -106,6 +106,35 @@ static void test_settings(void)
         v2_settings_parse(&back, earlier, sizeof earlier - 1);
         CHECK(back.enhanced_gameplay && back.volume == 50 && !back.savestates);
     }
+    /*
+     * The lines RecompLauncher writes (recomplauncher.json, "settings"): the values of its
+     * choices, in a new file with only them too, without a final line break; and the defaults it
+     * shows, as the program writes them.
+     */
+    {
+        static const char made[] = "fullscreen = \"on\"\r\nvolume = \"30\"";
+        static const char window[] = "fullscreen = \"off\"\n";
+        char line[32];
+
+        v2_settings_default(&back);
+        v2_settings_parse(&back, made, sizeof made - 1);
+        CHECK(back.fullscreen && back.volume == 30 && back.enhanced_gameplay);
+        for (unsigned volume = 0; volume <= 100; volume += V2_SETTINGS_VOLUME_STEP) {
+            snprintf(line, sizeof line, "volume = \"%u\"\n", volume);
+            v2_settings_default(&back);
+            back.volume = 100 - volume / 2; /* any other value */
+            v2_settings_parse(&back, line, strlen(line));
+            CHECK(back.volume == volume);
+        }
+        v2_settings_default(&back);
+        back.fullscreen = true;
+        v2_settings_parse(&back, window, sizeof window - 1);
+        CHECK(!back.fullscreen);
+        v2_settings_default(&back);
+        length = v2_settings_format(&back, text, sizeof text);
+        CHECK(strstr(text, "\nfullscreen = \"off\"\n") != NULL);
+        CHECK(strstr(text, "\nvolume = \"100\"\n") != NULL);
+    }
     /* Not text at all. */
     v2_settings_default(&back);
     v2_settings_parse(&back, "\x01\x02\xFF", 3);

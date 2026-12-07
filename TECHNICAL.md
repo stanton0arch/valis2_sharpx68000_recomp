@@ -128,6 +128,35 @@ a `rom/` folder that holds nothing but a note on what to put there. Neither the
 disk images nor what the player made in the folder (`save/`, the log) go in;
 the archive is refused if a disk image is found in it.
 
+### RecompLauncher
+
+`recomplauncher.json`, at the top of the repository, tells
+[RecompLauncher](https://recomplauncher.com) how to set the game up, start it
+and show some of its settings (the format: `docs/DEVELOPERS.md` of the
+launcher's repository, and its JSON schema,
+`https://recomplauncher.com/schema/recomplauncher.json`):
+
+- **The disk images**: five inputs of role `disc` (`disc1` to `disc5`, a
+  `.dim` or `.xdf` file each), which the launcher places in the game's `rom/`
+  folder as `disk1.dim` to `disk5.dim` (`destination`). The game finds its
+  disks there and tells them apart by what they hold, so it needs no option;
+  images put there by hand do no harm (the game keeps one image of each
+  disk). Each input gives the image the project was made with (`dumps`: the
+  size and CRC32 of the images whose SHA-1 the player's `README.txt` lists),
+  for the launcher's verified badge; another image of the same disk still
+  plays.
+- **The start**: `valis2.exe`, without arguments (it takes none). No
+  `prepare` step: once the five images are picked, the game is set up.
+- **Saves**: `save/` beside the program (`{install}/save`), the settings and
+  the games, backed up by the launcher; a button opens it.
+- **Settings**: Display (`fullscreen`) and Volume (`volume`), written by the
+  launcher in `save/settings.dat` before each start. The file's lines of
+  `key = "value"` read as TOML and are edited one by one, the others left as
+  they are; `test_settings` checks that the program reads them as the
+  launcher writes them.
+- The game neither updates itself nor goes on the network: nothing has to be
+  turned off when the launcher starts it (`RECOMPLAUNCHER=1`).
+
 ## Extracting the disk images
 
 ```
