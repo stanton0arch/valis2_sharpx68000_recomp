@@ -1,5 +1,7 @@
 # Valis II X68000 Recomp
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 Trailer : https://www.youtube.com/watch?v=_N1NzVcw9J0
 
 A native Windows version of *Mugen Senshi Valis II* (Telenet, 1989), as
@@ -68,7 +70,8 @@ Each version is on the
 as `Valis2-win-x64-<version>.zip`, without the disk images: unzip it, put the
 five disk images of your own copy of the game in its `rom/` folder (their names
 and SHA-1 are listed under [What you need](#what-you-need)), then run
-`valis2.exe`.
+`valis2.exe`. With [RecompLauncher](https://recomplauncher.com), its setup asks
+for the five disk images and puts them in `rom/` itself.
 
 ## Build
 
