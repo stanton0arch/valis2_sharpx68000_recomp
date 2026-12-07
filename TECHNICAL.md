@@ -563,6 +563,27 @@ texts and of the subtitles are kept with a recording (options `lang`,
 continue (greyed when there is none), the music mode, the settings (the volume,
 the window or fullscreen: every game's), quit.
 
+The start menu stands on black: at its top the game's artwork
+(`artwork/title.png` next to the executable, from `V2_MENU_PICTURE`), as large
+as the page's longest panel lets it (a new game's page keeps it at the size its
+cheats leave it), the line "Valis 2 - Sharp X68000 - Native recompilation" in
+yellow under it, the panel just below; without the picture, the game's name in
+large letters. The menu gives the picture its place (`v2_menu_artwork_place`
+in `menu.c`); the display draws it at the window's resolution, made smaller by
+area averaging with premultiplied alpha (`src/frontend/artwork.h`), kept until
+its size changes. The pages of the games to continue and of the controls, and
+the menu over a game, show none. Behind it the music of the game's title
+screen plays once, never looped (about 88 s; `src/valis2/title_music.h`): a
+session of its own, the game booted as for a game with an opening script of
+the program's in place of the disk's (the opening's sound driver started, the
+song 43.0B asked for without its loop, then only waiting, on a black screen
+never shown, with no key read); its end is read in GLANG's memory (every track
+stopped), then 12 silent frames. It starts again each time the start menu
+comes back, stops as a game or the music mode starts, and waits while the
+window is in the background. `valis2_dev --no-window --title-music` plays it
+alone (`--wav FILE` to keep it), the run ending once it has been heard to its
+end.
+
 Each game is made in its own page and keeps its own settings, cheats and saves
 (`src/frontend/games.h`): the gameplay (enhanced or classic, below; it may
 change during the game), the language (of the texts, and of the subtitles of
@@ -956,10 +977,11 @@ valis2_dev [--rom DIR] [--patch FILE] [--lang CODE] [--lang-dir DIR] [--subtitle
            [--original-loading] [--fast-disk] [--gameplay enhanced|classic]
            [--opening-skip parts|whole] [--no-sound] [--volume N]
            [--skip-opening] [--stage N] [--dev-menu] [--full-equipment] [--music-mode]
-           [--interpreter] [--native-check]
+           [--title-music] [--interpreter] [--native-check]
            [--rewrites run|run-check|check|probe|off]
            [--wav FILE] [--font-dir DIR] [--cgrom FILE] [--ram MB] [--save-dir DIR]
            [--no-image-save] [--state-out FILE] [--state-in FILE]
+           [--save-slot FRAME:FILE] [--load-slot FRAME:FILE]
            [--trace FILE] [--no-trace] [--log FILE] [--log-level LEVEL]
            [--fullscreen] [--no-vsync] [--record FILE] [--replay FILE] [--frames N]
            [--no-window] [--press FRAME:CODE[:N]] [--capture FRAME:FILE]
