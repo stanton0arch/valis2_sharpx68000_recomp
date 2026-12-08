@@ -2,7 +2,7 @@
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-<a href="https://playported.com/ports/3326-mugen-senshi-valis-ii/"><img src="https://playported.com/email-badge.png" height="48" alt="Listed on PlayPorted" ></a>
+<a href="https://playported.com/ports/3326-mugen-senshi-valis-ii/"><img src="https://playported.com/email-badge.png" width="168" height="24" alt="Listed on PlayPorted" ></a>
 
 Trailer : https://www.youtube.com/watch?v=_N1NzVcw9J0
 
